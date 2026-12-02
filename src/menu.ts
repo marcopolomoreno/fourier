@@ -1,0 +1,148 @@
+/**
+ * Comandos, menu nativo do macOS (no Tauri) e atalhos de teclado no navegador.
+ */
+import type { App } from './app';
+import { inTauri, isMac } from './platform';
+import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, pearsonCommand } from './ui/analysis';
+
+export interface Command { id: string; text: string; accel?: string; run(app: App): void }
+
+const C = (id: string, text: string, run: (a: App) => void, accel?: string): Command => ({ id, text, run, accel });
+
+export const COMMANDS: Record<string, Command[]> = {
+  file: [
+    C('new', 'Novo projeto', (a) => void a.newProjectCmd(), 'CmdOrCtrl+N'),
+    C('open', 'Abrir projeto…', (a) => void a.open(), 'CmdOrCtrl+O'),
+    C('import', 'Importar dados (.txt, .csv)…', (a) => void a.importData(), 'CmdOrCtrl+I'),
+    C('save', 'Salvar', (a) => void a.save(), 'CmdOrCtrl+S'),
+    C('saveas', 'Salvar como…', (a) => void a.saveAs(), 'CmdOrCtrl+Shift+S'),
+    C('export-png', 'Exportar gráfico como PNG…', (a) => void a.exportGraph('png'), 'CmdOrCtrl+E'),
+    C('export-svg', 'Exportar gráfico como SVG…', (a) => void a.exportGraph('svg')),
+  ],
+  edit: [
+    C('undo', 'Desfazer', (a) => a.undo(), 'CmdOrCtrl+Z'),
+    C('redo', 'Refazer', (a) => a.redo(), 'CmdOrCtrl+Shift+Z'),
+  ],
+  sheet: [
+    C('new-sheet', 'Nova planilha', (a) => a.newSheetCmd(), 'CmdOrCtrl+Shift+N'),
+    C('add-col', 'Adicionar coluna', (a) => a.addColumn(), 'CmdOrCtrl+Shift+C'),
+    C('ins-col', 'Inserir coluna antes', (a) => a.insertColumn()),
+    C('del-col', 'Apagar coluna(s)', (a) => void a.deleteColumns()),
+    C('role-x', 'Definir como X', (a) => a.setRole('X')),
+    C('role-y', 'Definir como Y', (a) => a.setRole('Y')),
+    C('role-yerr', 'Definir como erro em Y', (a) => a.setRole('yErr')),
+    C('role-xerr', 'Definir como erro em X', (a) => a.setRole('xErr')),
+    C('role-l', 'Definir como rótulo', (a) => a.setRole('L')),
+    C('formula', 'Valores por fórmula…', (a) => void a.columnFormula(), 'CmdOrCtrl+Shift+F'),
+    C('recalc', 'Recalcular fórmulas', (a) => a.recalculate()),
+    C('col-props', 'Propriedades da coluna…', (a) => void a.columnProperties()),
+  ],
+  plot: [
+    C('plot-scatter', 'Dispersão', (a) => a.plot('scatter')),
+    C('plot-line', 'Linha', (a) => a.plot('line')),
+    C('plot-ls', 'Linha + símbolo', (a) => a.plot('linesymbol')),
+    C('add-to-graph', 'Adicionar colunas a um gráfico…', (a) => void a.addToGraph()),
+    C('rescale', 'Reescalar (automático)', (a) => a.rescale(), 'CmdOrCtrl+R'),
+    C('axis-x', 'Eixo X…', (a) => void a.axisDialog(0, 'x')),
+    C('axis-y', 'Eixo Y…', (a) => void a.axisDialog(0, 'y')),
+    C('legend', 'Legenda…', (a) => void a.legendDialog(0)),
+    C('page', 'Página e fontes…', (a) => void a.graphDialog()),
+    C('copy-image', 'Copiar imagem do gráfico', (a) => void a.copyGraphImage(), 'CmdOrCtrl+Shift+K'),
+  ],
+  analysis: [
+    C('fit-line', 'Ajuste linear…', (a) => void fitCommand(a, 'line'), 'CmdOrCtrl+L'),
+    C('fit-poly', 'Ajuste polinomial…', (a) => void fitCommand(a, 'poly')),
+    C('fit-nl', 'Ajuste não linear…', (a) => void fitCommand(a, 'gauss'), 'CmdOrCtrl+Shift+L'),
+    C('stats', 'Estatística descritiva', (a) => descriptiveCommand(a)),
+    C('pearson', 'Correlação de Pearson', (a) => pearsonCommand(a)),
+    C('xcorr', 'Correlação cruzada…', (a) => void correlationCommand(a, false)),
+    C('acorr', 'Autocorrelação…', (a) => void correlationCommand(a, true)),
+    C('fft', 'FFT…', (a) => void fftCommand(a)),
+  ],
+};
+
+const ALL = Object.values(COMMANDS).flat();
+export const commandById = (id: string) => ALL.find((c) => c.id === id);
+
+const ABOUT_CREDITS = [
+  'Análise de dados e gráficos científicos, sem internet.',
+  'Desenvolvido por Marco Polo Moreno de Souza\ncom o Claude, da Anthropic.',
+  'Feito com Tauri.',
+].join('\n\n');
+
+const SYSTEM_ITEMS = {
+  Hide: 'Ocultar Fourier', HideOthers: 'Ocultar outros', ShowAll: 'Mostrar tudo',
+  Cut: 'Recortar', Copy: 'Copiar', Paste: 'Colar', SelectAll: 'Selecionar tudo',
+  Minimize: 'Minimizar', Fullscreen: 'Tela cheia',
+} as const;
+
+export async function installMenus(app: App): Promise<void> {
+  if (inTauri && isMac) await installNativeMenu(app);
+  installKeyboard(app);
+}
+
+async function installNativeMenu(app: App): Promise<void> {
+  const { Menu, MenuItem, PredefinedMenuItem, Submenu } = await import('@tauri-apps/api/menu');
+  const item = (c: Command) => MenuItem.new({ id: c.id, text: c.text, accelerator: c.accel, action: () => runGuarded(app, c) });
+  const items = (ids: string[]) => Promise.all(ids.map((id) => (id === '-' ? PredefinedMenuItem.new({ item: 'Separator' }) : item(commandById(id)!))));
+  const pre = (it: keyof typeof SYSTEM_ITEMS) => PredefinedMenuItem.new({ item: it, text: SYSTEM_ITEMS[it] });
+  const sep = () => PredefinedMenuItem.new({ item: 'Separator' });
+  const { getVersion } = await import('@tauri-apps/api/app');
+  const about = await PredefinedMenuItem.new({
+    text: 'Sobre o Fourier',
+    item: { About: { name: 'Fourier', version: await getVersion(), shortVersion: '', credits: ABOUT_CREDITS } },
+  });
+  const menu = await Menu.new({
+    items: [
+      await Submenu.new({
+        text: 'Fourier',
+        items: [about, await sep(), await pre('Hide'), await pre('HideOthers'), await pre('ShowAll'), await sep(),
+          await MenuItem.new({ id: 'quit', text: 'Encerrar Fourier', accelerator: 'CmdOrCtrl+Q', action: () => void app.quit() })],
+      }),
+      await Submenu.new({ text: 'Arquivo', items: await items(['new', 'open', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg']) }),
+      await Submenu.new({
+        text: 'Editar',
+        items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
+      }),
+      await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
+      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'add-to-graph', '-', 'rescale', 'axis-x', 'axis-y', 'legend', 'page', '-', 'copy-image']) }),
+      await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
+      await Submenu.new({ text: 'Janela', items: [await pre('Minimize'), await pre('Fullscreen')] }),
+    ],
+  });
+  await menu.setAsAppMenu();
+}
+
+/** Com um campo de texto em foco, desfazer/refazer são do campo; com um diálogo aberto, nada roda. */
+function runGuarded(app: App, c: Command): void {
+  const a = document.activeElement;
+  const typing = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement;
+  if (typing && (c.id === 'undo' || c.id === 'redo')) { document.execCommand(c.id); return; }
+  if (document.querySelector('.modal-back')) return;
+  c.run(app);
+}
+
+function matches(e: KeyboardEvent, accel: string): boolean {
+  const parts = accel.split('+');
+  const key = parts.pop()!;
+  const wantMod = parts.includes('CmdOrCtrl');
+  if ((isMac ? e.metaKey : e.ctrlKey) !== wantMod || e.shiftKey !== parts.includes('Shift') || e.altKey) return false;
+  return e.key.toUpperCase() === key.toUpperCase();
+}
+
+/**
+ * Atalhos tratados pela página: no navegador e no Windows todos; no Mac com menu nativo, só os
+ * que o WebKit não repassa ao menu quando o foco está num campo de texto (desfazer fica nativo).
+ */
+function installKeyboard(app: App): void {
+  window.addEventListener('keydown', (e) => {
+    if (document.querySelector('.modal-back')) return;
+    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+    const cmd = ALL.find((c) => c.accel && matches(e, c.accel));
+    if (!cmd) return;
+    if (typing && (cmd.id === 'undo' || cmd.id === 'redo')) return; // desfazer do próprio campo
+    if (inTauri && isMac) return; // o menu nativo recebe o atalho
+    e.preventDefault();
+    runGuarded(app, cmd);
+  });
+}

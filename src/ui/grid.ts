@@ -1,0 +1,548 @@
+/**
+ * Planilha: colunas com cabeçalhos (nome curto e papel, nome longo, unidade, fórmula), linhas
+ * virtualizadas (só as visíveis existem no DOM), seleção, edição, copiar e colar (TSV, como o
+ * Excel; aceita vírgula decimal).
+ */
+import { parseNumber } from '../core/importer';
+import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, type Column, type Project, type Sheet } from '../core/project';
+
+export interface GridHost {
+  project(): Project;
+  /** Antes de alterar a planilha (para desfazer). */
+  beginChange(): void;
+  /** Depois de alterar. */
+  changed(): void;
+  columnMenu(x: number, y: number): void;
+  cellMenu(x: number, y: number): void;
+  error(msg: string): void;
+  status(msg: string): void;
+}
+
+const ROW_H = 22;
+const HEAD_ROWS: { key: 'name' | 'longName' | 'units' | 'formula'; label: string }[] = [
+  { key: 'name', label: '' },
+  { key: 'longName', label: 'Nome longo' },
+  { key: 'units', label: 'Unidade' },
+  { key: 'formula', label: 'F(x) =' },
+];
+const HEAD_H = ROW_H * HEAD_ROWS.length;
+const ROW_HEAD_W = 80;
+const COL_W = 116;
+const EXTRA_ROWS = 40;
+
+/** Seleção: retângulo de células; `cols`/`rows` = colunas ou linhas inteiras. */
+export interface Selection { r0: number; c0: number; r1: number; c1: number; cols?: boolean; rows?: boolean }
+
+export function formatValue(v: number): string {
+  if (!Number.isFinite(v)) return Number.isNaN(v) ? '' : v > 0 ? '∞' : '−∞';
+  if (Number.isInteger(v) && Math.abs(v) < 1e15) return String(v);
+  const a = Math.abs(v);
+  if (a !== 0 && (a < 1e-4 || a >= 1e12)) return v.toExponential(6).replace(/\.?0+e/, 'e');
+  const s = String(v);
+  return s.length <= 13 ? s : String(Number(v.toPrecision(10)));
+}
+
+export class Grid {
+  private scroller: HTMLElement;
+  private inner: HTMLElement;
+  private head: HTMLElement;
+  private body: HTMLElement;
+  private editor: HTMLInputElement | null = null;
+  private editorCommit: (() => boolean) | null = null;
+  private dragging: 'cells' | 'cols' | 'rows' | null = null;
+  sheet: Sheet | null = null;
+  sel: Selection = { r0: 0, c0: 0, r1: 0, c1: 0 };
+  private anchor = { r: 0, c: 0 };
+
+  constructor(private root: HTMLElement, private host: GridHost) {
+    root.classList.add('grid');
+    root.tabIndex = 0;
+    this.scroller = document.createElement('div');
+    this.scroller.className = 'grid-scroll';
+    this.inner = document.createElement('div');
+    this.inner.className = 'grid-inner';
+    this.head = document.createElement('div');
+    this.head.className = 'grid-head';
+    this.body = document.createElement('div');
+    this.body.className = 'grid-body';
+    this.inner.append(this.head, this.body);
+    this.scroller.append(this.inner);
+    root.append(this.scroller);
+    this.scroller.addEventListener('scroll', () => this.renderBody());
+    root.addEventListener('keydown', (e) => this.onKey(e));
+    root.addEventListener('mousedown', (e) => this.onMouseDown(e));
+    root.addEventListener('contextmenu', (e) => this.onContext(e));
+    window.addEventListener('mousemove', (e) => this.onMouseMove(e));
+    window.addEventListener('mouseup', () => { this.dragging = null; });
+    root.addEventListener('copy', (e) => this.onCopy(e, false));
+    root.addEventListener('cut', (e) => this.onCopy(e, true));
+    root.addEventListener('paste', (e) => this.onPaste(e));
+    new ResizeObserver(() => this.renderBody()).observe(this.scroller);
+  }
+
+  setSheet(sheet: Sheet | null): void {
+    if (sheet !== this.sheet) {
+      this.sheet = sheet;
+      this.sel = { r0: 0, c0: 0, r1: 0, c1: 0 };
+      this.anchor = { r: 0, c: 0 };
+      this.scroller.scrollTop = 0;
+      this.scroller.scrollLeft = 0;
+    }
+    this.render();
+  }
+
+  focus(): void { this.root.focus({ preventScroll: true }); }
+
+  // ------------------------------------------------------------ desenho
+
+  private get nrows(): number { return this.sheet ? rowCount(this.sheet) : 0; }
+
+  render(): void {
+    this.closeEditor(false);
+    const s = this.sheet;
+    if (!s) { this.head.replaceChildren(); this.body.replaceChildren(); return; }
+    const width = ROW_HEAD_W + s.columns.length * COL_W;
+    const rows = this.nrows + EXTRA_ROWS;
+    this.inner.style.width = `${width}px`;
+    this.inner.style.height = `${HEAD_H + rows * ROW_H}px`;
+    // cabeçalho
+    const frag = document.createDocumentFragment();
+    HEAD_ROWS.forEach((h, i) => {
+      const lab = this.div('gh-label', h.label, 0, i * ROW_H, ROW_HEAD_W, ROW_H);
+      if (i === 0) { lab.classList.add('corner'); lab.title = 'Selecionar tudo'; lab.dataset.corner = '1'; }
+      frag.append(lab);
+    });
+    s.columns.forEach((c, j) => {
+      const x = ROW_HEAD_W + j * COL_W;
+      const selCol = this.colSelected(j);
+      HEAD_ROWS.forEach((h, i) => {
+        let text: string;
+        if (h.key === 'name') text = `${c.name}(${c.role === 'N' ? '—' : c.role === 'L' ? 'L' : ROLE_LABEL[c.role]})`;
+        else text = (h.key === 'formula' ? c.formula : c[h.key]) ?? '';
+        const d = this.div(`gh-cell gh-${h.key}${selCol ? ' sel' : ''}${c.role === 'X' && i === 0 ? ' role-x' : ''}`, text, x, i * ROW_H, COL_W, ROW_H);
+        d.dataset.col = String(j);
+        d.dataset.head = h.key;
+        if (h.key === 'formula' && c.formula) d.title = `${c.name} = ${c.formula}`;
+        frag.append(d);
+      });
+    });
+    this.head.replaceChildren(frag);
+    this.head.style.width = `${width}px`;
+    this.renderBody();
+  }
+
+  private renderBody(): void {
+    const s = this.sheet;
+    if (!s) return;
+    const top = this.scroller.scrollTop;
+    const h = this.scroller.clientHeight;
+    const first = Math.max(0, Math.floor(top / ROW_H) - 2);
+    const last = Math.min(this.nrows + EXTRA_ROWS, Math.ceil((top + h) / ROW_H) + 2);
+    const frag = document.createDocumentFragment();
+    for (let r = first; r < last; r++) {
+      const y = HEAD_H + r * ROW_H;
+      const rh = this.div(`gr-head${this.rowSelected(r) ? ' sel' : ''}`, String(r + 1), 0, y, ROW_HEAD_W, ROW_H);
+      rh.dataset.row = String(r);
+      frag.append(rh);
+      s.columns.forEach((c, j) => {
+        const v = cell(c, r);
+        const text = c.text?.[r] && Number.isNaN(v) ? c.text[r] : formatValue(v);
+        const inSel = this.inSel(r, j);
+        const isAnchor = r === this.anchor.r && j === this.anchor.c;
+        const d = this.div(`g-cell${inSel ? ' sel' : ''}${isAnchor ? ' anchor' : ''}${c.text?.[r] && Number.isNaN(v) ? ' txt' : ''}`, text, ROW_HEAD_W + j * COL_W, y, COL_W, ROW_H);
+        d.dataset.row = String(r);
+        d.dataset.col = String(j);
+        frag.append(d);
+      });
+    }
+    this.body.replaceChildren(frag);
+  }
+
+  private div(cls: string, text: string, x: number, y: number, w: number, h: number): HTMLDivElement {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = text;
+    d.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+    return d;
+  }
+
+  // ------------------------------------------------------------ seleção
+
+  private norm(): { r0: number; r1: number; c0: number; c1: number } {
+    const s = this.sel;
+    return { r0: Math.min(s.r0, s.r1), r1: Math.max(s.r0, s.r1), c0: Math.min(s.c0, s.c1), c1: Math.max(s.c0, s.c1) };
+  }
+  private inSel(r: number, c: number): boolean {
+    const n = this.norm();
+    if (this.sel.cols) return c >= n.c0 && c <= n.c1;
+    if (this.sel.rows) return r >= n.r0 && r <= n.r1;
+    return r >= n.r0 && r <= n.r1 && c >= n.c0 && c <= n.c1;
+  }
+  private colSelected(c: number): boolean { const n = this.norm(); return !!this.sel.cols && c >= n.c0 && c <= n.c1; }
+  private rowSelected(r: number): boolean { const n = this.norm(); return !!this.sel.rows && r >= n.r0 && r <= n.r1; }
+
+  /** Colunas selecionadas (inteiras, ou as tocadas pela seleção de células). */
+  selectedColumns(): Column[] {
+    if (!this.sheet) return [];
+    const n = this.norm();
+    return this.sheet.columns.slice(n.c0, n.c1 + 1);
+  }
+
+  /** Faixa de linhas selecionada, ou null se forem colunas inteiras. */
+  selectedRows(): [number, number] | null {
+    if (this.sel.cols) return null;
+    const n = this.norm();
+    if (n.r0 === n.r1) return null;
+    return [n.r0, n.r1];
+  }
+
+  selectColumns(c0: number, c1 = c0): void {
+    this.sel = { r0: 0, r1: 0, c0, c1, cols: true };
+    this.anchor = { r: 0, c: c0 };
+    this.render();
+  }
+
+  private setAnchor(r: number, c: number, extend: boolean): void {
+    if (!this.sheet) return;
+    c = Math.max(0, Math.min(this.sheet.columns.length - 1, c));
+    r = Math.max(0, r);
+    if (extend) { this.sel = { ...this.sel, r1: r, c1: c, cols: false, rows: false }; }
+    else { this.sel = { r0: r, r1: r, c0: c, c1: c }; this.anchor = { r, c }; }
+    if (!extend) this.anchor = { r, c };
+    this.scrollTo(extend ? this.sel.r1 : r, extend ? this.sel.c1 : c);
+    this.render();
+    this.reportSelection();
+  }
+
+  private reportSelection(): void {
+    const n = this.norm();
+    if (this.sel.cols) this.host.status(`${n.c1 - n.c0 + 1} coluna(s) selecionada(s)`);
+    else if (n.r0 !== n.r1 || n.c0 !== n.c1) this.host.status(`${n.r1 - n.r0 + 1} × ${n.c1 - n.c0 + 1} células`);
+    else this.host.status('');
+  }
+
+  private scrollTo(r: number, c: number): void {
+    const sc = this.scroller;
+    const y = HEAD_H + r * ROW_H;
+    if (y - HEAD_H < sc.scrollTop) sc.scrollTop = y - HEAD_H;
+    else if (y + ROW_H > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + ROW_H - sc.clientHeight;
+    const x = ROW_HEAD_W + c * COL_W;
+    if (x - ROW_HEAD_W < sc.scrollLeft) sc.scrollLeft = x - ROW_HEAD_W;
+    else if (x + COL_W > sc.scrollLeft + sc.clientWidth) sc.scrollLeft = x + COL_W - sc.clientWidth;
+  }
+
+  /**
+   * O que está sob o mouse, calculado pela posição (e não pelo alvo do evento: o mousedown redesenha
+   * a planilha e o duplo clique chegaria a um elemento que já não existe).
+   */
+  private hit(e: MouseEvent): { r?: number; c?: number; head?: string; corner?: boolean } {
+    const s = this.sheet;
+    const rect = this.scroller.getBoundingClientRect();
+    const vx = e.clientX - rect.left, vy = e.clientY - rect.top;
+    if (!s || vx < 0 || vy < 0 || vx >= this.scroller.clientWidth || vy >= this.scroller.clientHeight) return {};
+    const inRowHead = vx < ROW_HEAD_W, inHead = vy < HEAD_H;
+    if (inRowHead && inHead) return vy < ROW_H ? { corner: true } : {};
+    const cx = Math.floor((vx + this.scroller.scrollLeft - ROW_HEAD_W) / COL_W);
+    const c = inRowHead || cx >= s.columns.length ? undefined : cx;
+    if (inHead) return c === undefined ? {} : { c, head: HEAD_ROWS[Math.floor(vy / ROW_H)].key };
+    const r = Math.floor((vy + this.scroller.scrollTop - HEAD_H) / ROW_H);
+    if (!inRowHead && c === undefined) return {};
+    return { r, c };
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    if (e.target === this.editor) return;
+    this.closeEditor(true);
+    const h = this.hit(e);
+    // duplo clique tratado aqui: o redesenho do 1º clique troca os elementos e o navegador
+    // deixaria de gerar o evento dblclick
+    if (e.button === 0 && e.detail === 2 && !e.shiftKey) {
+      e.preventDefault();
+      this.onDouble(h, e);
+      return;
+    }
+    if (e.button === 2) {
+      // botão direito: mantém a seleção se o clique cair nela
+      if (h.c !== undefined && h.r !== undefined && this.inSel(h.r, h.c)) return;
+      if (h.c !== undefined && h.head && this.colSelected(h.c)) return;
+    }
+    if (h.corner) { e.preventDefault(); this.focus(); this.selectAll(); return; }
+    if (h.c === undefined && h.r === undefined) return;
+    e.preventDefault();
+    this.focus();
+    if (h.head && h.c !== undefined) {
+      if (h.head !== 'name') { this.selectColumns(h.c); return; }
+      if (e.shiftKey && this.sel.cols) this.sel = { ...this.sel, c1: h.c };
+      else this.selectColumns(h.c);
+      this.dragging = 'cols';
+      this.render();
+      this.reportSelection();
+    } else if (h.c === undefined && h.r !== undefined) {
+      if (e.shiftKey && this.sel.rows) this.sel = { ...this.sel, r1: h.r };
+      else this.sel = { r0: h.r, r1: h.r, c0: 0, c1: (this.sheet?.columns.length ?? 1) - 1, rows: true };
+      this.dragging = 'rows';
+      this.render();
+      this.reportSelection();
+    } else if (h.r !== undefined && h.c !== undefined) {
+      this.setAnchor(h.r, h.c, e.shiftKey);
+      this.dragging = 'cells';
+    }
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    if (!this.dragging || !this.sheet) return;
+    const rect = this.scroller.getBoundingClientRect();
+    const x = e.clientX - rect.left + this.scroller.scrollLeft - ROW_HEAD_W;
+    const y = e.clientY - rect.top + this.scroller.scrollTop - HEAD_H;
+    const c = Math.max(0, Math.min(this.sheet.columns.length - 1, Math.floor(x / COL_W)));
+    const r = Math.max(0, Math.floor(y / ROW_H));
+    if (this.dragging === 'cols') { if (this.sel.c1 !== c) { this.sel = { ...this.sel, c1: c }; this.render(); this.reportSelection(); } }
+    else if (this.dragging === 'rows') { if (this.sel.r1 !== r) { this.sel = { ...this.sel, r1: r }; this.render(); this.reportSelection(); } }
+    else if (this.sel.r1 !== r || this.sel.c1 !== c) { this.sel = { ...this.sel, r1: r, c1: c }; this.renderBody(); this.reportSelection(); }
+  }
+
+  private onDouble(h: { r?: number; c?: number; head?: string }, e: MouseEvent): void {
+    if (h.c === undefined) return;
+    if (h.head) {
+      if (h.head === 'name') { this.host.columnMenu(e.clientX, e.clientY); return; }
+      this.openEditor(-1, h.c, null, h.head as 'longName' | 'units' | 'formula');
+    } else if (h.r !== undefined) this.openEditor(h.r, h.c, null);
+  }
+
+  private onContext(e: MouseEvent): void {
+    e.preventDefault();
+    const h = this.hit(e);
+    if (h.c === undefined && h.r === undefined) return;
+    if (h.head || this.sel.cols) this.host.columnMenu(e.clientX, e.clientY);
+    else this.host.cellMenu(e.clientX, e.clientY);
+  }
+
+  selectAll(): void {
+    if (!this.sheet) return;
+    this.sel = { r0: 0, r1: 0, c0: 0, c1: this.sheet.columns.length - 1, cols: true };
+    this.render();
+    this.reportSelection();
+  }
+
+  // ------------------------------------------------------------ teclado
+
+  private onKey(e: KeyboardEvent): void {
+    if (this.editor || !this.sheet) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const { r, c } = this.sel.cols ? { r: 0, c: this.sel.c1 } : { r: this.sel.r1, c: this.sel.c1 };
+    const move = (dr: number, dc: number) => { e.preventDefault(); this.setAnchor(r + dr, c + dc, e.shiftKey); };
+    switch (e.key) {
+      case 'ArrowUp': return move(mod ? -r : -1, 0);
+      case 'ArrowDown': return move(mod ? Math.max(0, this.nrows - 1) - r : 1, 0);
+      case 'ArrowLeft': return move(0, mod ? -c : -1);
+      case 'ArrowRight': return move(0, mod ? this.sheet.columns.length : 1);
+      case 'PageDown': return move(Math.floor(this.scroller.clientHeight / ROW_H) - 1, 0);
+      case 'PageUp': return move(-Math.floor(this.scroller.clientHeight / ROW_H) + 1, 0);
+      case 'Home': return move(-r, mod ? 0 : -c);
+      case 'Enter': e.preventDefault(); this.setAnchor(this.anchor.r + (e.shiftKey ? -1 : 1), this.anchor.c, false); return;
+      case 'Tab': e.preventDefault(); this.setAnchor(this.anchor.r, this.anchor.c + (e.shiftKey ? -1 : 1), false); return;
+      case 'F2': e.preventDefault(); this.openEditor(this.anchor.r, this.anchor.c, null); return;
+      case 'Delete': case 'Backspace': e.preventDefault(); this.clearSelection(); return;
+    }
+    if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); this.selectAll(); return; }
+    if (!mod && !e.altKey && e.key.length === 1) {
+      e.preventDefault();
+      this.openEditor(this.anchor.r, this.anchor.c, e.key);
+    }
+  }
+
+  // ------------------------------------------------------------ edição
+
+  private openEditor(r: number, c: number, initial: string | null, head?: 'longName' | 'units' | 'formula'): void {
+    const s = this.sheet;
+    if (!s || c >= s.columns.length) return;
+    this.closeEditor(true);
+    const col = s.columns[c];
+    const input = document.createElement('input');
+    input.className = 'cell-editor';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    const x = ROW_HEAD_W + c * COL_W;
+    let y: number;
+    if (head) {
+      y = HEAD_ROWS.findIndex((h) => h.key === head) * ROW_H + this.scroller.scrollTop;
+      input.value = (head === 'formula' ? col.formula : col[head]) ?? '';
+      input.classList.add('head');
+      if (head === 'formula') input.placeholder = 'ex.: 2*A + sin(B)';
+    } else {
+      y = HEAD_H + r * ROW_H;
+      const v = cell(col, r);
+      input.value = initial ?? (col.text?.[r] && Number.isNaN(v) ? col.text[r] : formatValue(v).replace('∞', 'Infinity').replace('−', '-'));
+    }
+    input.style.cssText = `left:${x}px;top:${y}px;width:${head === 'formula' ? Math.max(COL_W, 260) : COL_W}px;height:${ROW_H}px`;
+    this.inner.append(input);
+    this.editor = input;
+    this.editorCommit = () => this.commit(r, c, head);
+    input.focus();
+    if (initial === null) input.select();
+    else input.setSelectionRange(input.value.length, input.value.length);
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); this.closeEditor(false); this.focus(); }
+      else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        if (!this.commit(r, c, head)) return;
+        this.closeEditor(false);
+        this.focus();
+        if (!head) {
+          if (e.key === 'Enter') this.setAnchor(r + (e.shiftKey ? -1 : 1), c, false);
+          else this.setAnchor(r, c + (e.shiftKey ? -1 : 1), false);
+        }
+      }
+    });
+    input.addEventListener('blur', () => { if (this.editor === input) this.closeEditor(true); });
+  }
+
+  private closeEditor(commit: boolean): void {
+    const ed = this.editor;
+    if (!ed) return;
+    if (commit) this.editorCommit?.();
+    this.editor = null;
+    this.editorCommit = null;
+    ed.remove();
+  }
+
+  /** Grava o editor; false se o valor for inválido (o editor continua aberto). */
+  private commit(r: number, c: number, head?: 'longName' | 'units' | 'formula'): boolean {
+    const s = this.sheet, ed = this.editor;
+    if (!s || !ed) return true;
+    const col = s.columns[c];
+    const text = ed.value;
+    if (head === 'formula') {
+      const f = text.trim();
+      if (f === (col.formula ?? '')) return true;
+      if (!f) { this.host.beginChange(); delete col.formula; this.host.changed(); return true; }
+      let values: number[];
+      try { values = evaluateFormula(s, f); } catch (err) { this.host.error(`Fórmula: ${(err as Error).message}`); return false; }
+      this.host.beginChange();
+      col.formula = f;
+      col.values = values;
+      delete col.text;
+      this.host.changed();
+      return true;
+    }
+    if (head) {
+      if (col[head] === text.trim()) return true;
+      this.host.beginChange();
+      col[head] = text.trim();
+      this.host.changed();
+      return true;
+    }
+    const old = cell(col, r);
+    const t = text.trim();
+    const v = t === '' ? NaN : parseNumber(t, t.includes(',') && !t.includes('.') ? ',' : '.');
+    // texto numa coluna numérica fica guardado como rótulo (em cinza, ignorado nos cálculos)
+    if (Object.is(old, v) && (col.text?.[r] ?? '') === (Number.isNaN(v) ? t : (col.text?.[r] ?? ''))) return true;
+    this.host.beginChange();
+    setCell(col, r, v, Number.isNaN(v) ? t : '');
+    this.host.changed();
+    return true;
+  }
+
+  clearSelection(): void {
+    const s = this.sheet;
+    if (!s) return;
+    const n = this.norm();
+    const [r0, r1] = this.sel.cols ? [0, this.nrows - 1] : [n.r0, n.r1];
+    this.host.beginChange();
+    for (let c = n.c0; c <= n.c1; c++) {
+      const col = s.columns[c];
+      for (let r = r0; r <= r1 && r < Math.max(col.values.length, col.text?.length ?? 0); r++) setCell(col, r, NaN, '');
+      trim(col);
+      if (this.sel.cols) delete col.formula;
+    }
+    this.host.changed();
+  }
+
+  // ------------------------------------------------------------ copiar e colar
+
+  private onCopy(e: ClipboardEvent, cut: boolean): void {
+    if (this.editor || !this.sheet) return;
+    e.preventDefault();
+    const n = this.norm();
+    const [r0, r1] = this.sel.cols ? [0, this.nrows - 1] : [n.r0, n.r1];
+    const lines: string[] = [];
+    for (let r = r0; r <= r1; r++) {
+      const cells: string[] = [];
+      for (let c = n.c0; c <= n.c1; c++) {
+        const col = this.sheet.columns[c];
+        const v = cell(col, r);
+        cells.push(Number.isNaN(v) ? (col.text?.[r] ?? '') : String(v));
+      }
+      lines.push(cells.join('\t'));
+    }
+    e.clipboardData?.setData('text/plain', lines.join('\n') + '\n');
+    if (cut) this.clearSelection();
+  }
+
+  private onPaste(e: ClipboardEvent): void {
+    if (this.editor || !this.sheet) return;
+    e.preventDefault();
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (text) this.pasteText(text);
+  }
+
+  pasteText(text: string): void {
+    const s = this.sheet;
+    if (!s) return;
+    const rows = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => l.split(l.includes('\t') ? '\t' : /;/.test(l) ? ';' : /\s+/));
+    const flat = rows.flat().map((x) => x.trim()).filter(Boolean);
+    const comma = flat.some((x) => /^[+-]?\d*,\d+([eE][+-]?\d+)?$/.test(x)) && !flat.some((x) => /^[+-]?\d*\.\d+([eE][+-]?\d+)?$/.test(x));
+    const dec = comma ? ',' : '.';
+    const n = this.norm();
+    const r0 = this.sel.cols ? 0 : n.r0;
+    const c0 = n.c0;
+    this.host.beginChange();
+    // primeira linha com texto colada no topo das colunas: vira o nome longo
+    let start = 0;
+    if (r0 === 0 && rows.length > 1 && rows[0].every((x) => x.trim() === '' || Number.isNaN(parseNumber(x, dec))) && rows[1].some((x) => !Number.isNaN(parseNumber(x, dec)))) {
+      rows[0].forEach((name, k) => { this.ensureColumn(c0 + k).longName = name.trim(); });
+      start = 1;
+    }
+    for (let i = start; i < rows.length; i++) {
+      rows[i].forEach((x, k) => {
+        const col = this.ensureColumn(c0 + k);
+        const t = x.trim();
+        const v = t === '' ? NaN : parseNumber(t, dec);
+        setCell(col, r0 + i - start, v, Number.isNaN(v) ? t : '');
+      });
+    }
+    for (const col of s.columns) { trim(col); delete col.formula; }
+    this.sel = { r0, c0, r1: r0 + rows.length - 1 - start, c1: c0 + Math.max(...rows.map((r) => r.length)) - 1 };
+    this.host.changed();
+    this.host.status(`${rows.length - start} linha(s) colada(s)`);
+  }
+
+  private ensureColumn(c: number): Column {
+    const s = this.sheet!;
+    while (s.columns.length <= c) s.columns.push(newColumn(this.host.project(), s, 'Y'));
+    return s.columns[c];
+  }
+}
+
+/** Grava uma célula (número ou texto) estendendo a coluna se preciso. */
+export function setCell(col: Column, r: number, v: number, text: string): void {
+  while (col.values.length <= r) col.values.push(NaN);
+  col.values[r] = v;
+  if (text) {
+    col.text ??= [];
+    while (col.text.length <= r) col.text.push('');
+    col.text[r] = text;
+  } else if (col.text && r < col.text.length) col.text[r] = '';
+}
+
+/** Remove células vazias no fim da coluna. */
+export function trim(col: Column): void {
+  let n = col.values.length;
+  while (n > 0 && Number.isNaN(col.values[n - 1]) && !col.text?.[n - 1]) n--;
+  col.values.length = n;
+  if (col.text) {
+    col.text.length = Math.min(col.text.length, n);
+    if (col.text.every((t) => !t)) delete col.text;
+  }
+}

@@ -1,0 +1,64 @@
+/** Vista de relatório: título, notas e tabelas (com botão para copiar cada uma). */
+import type { ReportItem, ReportTable } from '../core/project';
+
+export function fmtNum(v: number | string): string {
+  if (typeof v === 'string') return v;
+  if (!Number.isFinite(v)) return Number.isNaN(v) ? '—' : v > 0 ? '∞' : '−∞';
+  if (Number.isInteger(v) && Math.abs(v) < 1e12) return String(v);
+  const a = Math.abs(v);
+  if (a !== 0 && (a < 1e-4 || a >= 1e7)) return v.toExponential(6);
+  return String(Number(v.toPrecision(8)));
+}
+
+export function tableTsv(t: ReportTable): string {
+  return [t.header, ...t.rows.map((r) => r.map((c) => (typeof c === 'number' ? String(c) : c)))].map((r) => r.join('\t')).join('\n') + '\n';
+}
+
+export function tableElement(t: ReportTable): HTMLElement {
+  const wrap = document.createElement('section');
+  wrap.className = 'rep-section';
+  const head = document.createElement('div');
+  head.className = 'rep-head';
+  if (t.title) { const h = document.createElement('h3'); h.textContent = t.title; head.append(h); }
+  const copy = document.createElement('button');
+  copy.className = 'rep-copy';
+  copy.textContent = 'Copiar';
+  copy.title = 'Copiar a tabela (cola no Excel ou numa planilha)';
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(tableTsv(t)); copy.textContent = 'Copiado'; setTimeout(() => (copy.textContent = 'Copiar'), 1200); }
+    catch { copy.textContent = 'Falhou'; }
+  });
+  head.append(copy);
+  const table = document.createElement('table');
+  const tr = document.createElement('tr');
+  for (const h of t.header) { const th = document.createElement('th'); th.textContent = h; tr.append(th); }
+  const thead = document.createElement('thead');
+  thead.append(tr);
+  const tbody = document.createElement('tbody');
+  for (const row of t.rows) {
+    const r = document.createElement('tr');
+    row.forEach((c) => {
+      const td = document.createElement('td');
+      td.textContent = fmtNum(c);
+      if (typeof c === 'number') { td.className = 'num'; td.title = String(c); }
+      r.append(td);
+    });
+    tbody.append(r);
+  }
+  table.append(thead, tbody);
+  wrap.append(head, table);
+  return wrap;
+}
+
+export function renderReport(host: HTMLElement, r: ReportItem): void {
+  const frag = document.createDocumentFragment();
+  const h = document.createElement('h2');
+  h.textContent = r.title;
+  frag.append(h);
+  for (const n of r.notes) { const p = document.createElement('p'); p.className = 'rep-note'; p.textContent = n; frag.append(p); }
+  for (const t of r.tables) frag.append(tableElement(t));
+  const page = document.createElement('div');
+  page.className = 'rep-page';
+  page.append(frag);
+  host.replaceChildren(page);
+}
