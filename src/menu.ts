@@ -3,7 +3,7 @@
  */
 import type { App } from './app';
 import { inTauri, isMac } from './platform';
-import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, pearsonCommand } from './ui/analysis';
+import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
 
 export interface Command { id: string; text: string; accel?: string; run(app: App): void }
 
@@ -18,6 +18,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('saveas', 'Salvar como…', (a) => void a.saveAs(), 'CmdOrCtrl+Shift+S'),
     C('export-png', 'Exportar gráfico como PNG…', (a) => void a.exportGraph('png'), 'CmdOrCtrl+E'),
     C('export-svg', 'Exportar gráfico como SVG…', (a) => void a.exportGraph('svg')),
+    C('export-pdf', 'Exportar gráfico como PDF…', (a) => void a.exportGraph('pdf')),
   ],
   edit: [
     C('undo', 'Desfazer', (a) => a.undo(), 'CmdOrCtrl+Z'),
@@ -45,8 +46,14 @@ export const COMMANDS: Record<string, Command[]> = {
     C('rescale', 'Reescalar (automático)', (a) => a.rescale(), 'CmdOrCtrl+R'),
     C('axis-x', 'Eixo X…', (a) => void a.axisDialog(0, 'x')),
     C('axis-y', 'Eixo Y…', (a) => void a.axisDialog(0, 'y')),
+    C('extra-axes', 'Eixo Y direito e X do topo…', (a) => void a.extraAxesDialog(0)),
+    C('inset', 'Gráfico inserido…', (a) => void a.insetDialog(0)),
+    C('text', 'Adicionar texto…', (a) => void a.textDialog(null)),
+    C('shift', 'Curvas deslocadas…', (a) => void a.shiftDialog(0)),
+    C('bands', 'Faixas sombreadas…', (a) => void a.bandsDialog(0)),
     C('legend', 'Legenda…', (a) => void a.legendDialog(0)),
     C('page', 'Página e fontes…', (a) => void a.graphDialog()),
+    C('panels', 'Painéis e rótulos…', (a) => void a.panelsDialog()),
     C('copy-image', 'Copiar imagem do gráfico', (a) => void a.copyGraphImage(), 'CmdOrCtrl+Shift+K'),
   ],
   analysis: [
@@ -54,10 +61,19 @@ export const COMMANDS: Record<string, Command[]> = {
     C('fit-poly', 'Ajuste polinomial…', (a) => void fitCommand(a, 'poly')),
     C('fit-nl', 'Ajuste não linear…', (a) => void fitCommand(a, 'gauss'), 'CmdOrCtrl+Shift+L'),
     C('stats', 'Estatística descritiva', (a) => descriptiveCommand(a)),
+    C('hist', 'Histograma…', (a) => void histogramCommand(a)),
     C('pearson', 'Correlação de Pearson', (a) => pearsonCommand(a)),
     C('xcorr', 'Correlação cruzada…', (a) => void correlationCommand(a, false)),
     C('acorr', 'Autocorrelação…', (a) => void correlationCommand(a, true)),
     C('fft', 'FFT…', (a) => void fftCommand(a)),
+  ],
+  window: [
+    C('win-tile', 'Lado a lado', (a) => a.tileWindows()),
+    C('win-cascade', 'Cascata', (a) => a.cascadeWindows()),
+    C('win-max', 'Maximizar / restaurar janelas', (a) => a.toggleMaximize()),
+    C('win-rename', 'Renomear janela…', (a) => { if (a.current) void a.renameItem(a.current); }),
+    C('win-close', 'Fechar janela',(a) => a.closeWindow(), 'CmdOrCtrl+W'),
+    C('win-close-all', 'Fechar todas as janelas', (a) => a.closeAllWindows()),
   ],
 };
 
@@ -99,15 +115,18 @@ async function installNativeMenu(app: App): Promise<void> {
         items: [about, await sep(), await pre('Hide'), await pre('HideOthers'), await pre('ShowAll'), await sep(),
           await MenuItem.new({ id: 'quit', text: 'Encerrar Fourier', accelerator: 'CmdOrCtrl+Q', action: () => void app.quit() })],
       }),
-      await Submenu.new({ text: 'Arquivo', items: await items(['new', 'open', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg']) }),
+      await Submenu.new({ text: 'Arquivo', items: await items(['new', 'open', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf']) }),
       await Submenu.new({
         text: 'Editar',
         items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
       }),
       await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
-      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'add-to-graph', '-', 'rescale', 'axis-x', 'axis-y', 'legend', 'page', '-', 'copy-image']) }),
-      await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
-      await Submenu.new({ text: 'Janela', items: [await pre('Minimize'), await pre('Fullscreen')] }),
+      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'add-to-graph', '-', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
+      await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
+      await Submenu.new({
+        text: 'Janela',
+        items: [...(await items(['win-tile', 'win-cascade', 'win-max', '-', 'win-close', 'win-close-all'])), await sep(), await pre('Minimize'), await pre('Fullscreen')],
+      }),
     ],
   });
   await menu.setAsAppMenu();

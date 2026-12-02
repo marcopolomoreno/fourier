@@ -33,13 +33,23 @@ export function autoRange(lo: number, hi: number, log: boolean): [number, number
 
 export function ticksFor(ax: Axis, lo: number, hi: number, lengthPx: number): Ticks {
   if (ax.scale === 'log') return logTicks(lo, hi, lengthPx);
-  const target = Math.max(2, Math.min(10, Math.round(lengthPx / 90)));
-  let step = ax.step && ax.step > 0 ? ax.step : niceStep(hi - lo, target);
-  if ((hi - lo) / step > 200) step = niceStep(hi - lo, target);
-  const major: number[] = [];
+  let target = Math.max(2, Math.min(10, Math.round(lengthPx / 90)));
+  const user = !!(ax.step && ax.step > 0 && (hi - lo) / ax.step <= 200);
+  let step = user ? ax.step! : niceStep(hi - lo, target);
+  const majors = (st: number) => {
+    const out: number[] = [];
+    const e = st * 1e-9;
+    for (let k = Math.ceil((lo - e) / st); k * st <= hi + e; k++) out.push(cleanZero(k * st));
+    return out;
+  };
+  let major = majors(step);
+  // eixos curtos (painel de resíduos): pelo menos três números, se o passo for automático,
+  // descendo pelos passos "redondos" um a um (… 0,5 → 0,25 → 0,2 → 0,1 …)
+  for (let k = 0; !user && major.length < 3 && k < 8; k++) {
+    step = smallerNice(step);
+    major = majors(step);
+  }
   const eps = step * 1e-9;
-  const start = Math.ceil((lo - eps) / step);
-  for (let k = start; k * step <= hi + eps; k++) major.push(cleanZero(k * step));
   const minor: number[] = [];
   const nm = Math.max(0, Math.min(9, ax.minor));
   if (nm > 0) {
@@ -50,6 +60,13 @@ export function ticksFor(ax: Axis, lo: number, hi: number, lengthPx: number): Ti
     }
   }
   return { major, minor, step };
+}
+
+/** O passo "redondo" imediatamente menor (de 1, 2, 2,5, 5 × 10ⁿ). */
+function smallerNice(step: number): number {
+  const p = Math.pow(10, Math.floor(Math.log10(step) + 1e-9));
+  const i = NICE.findIndex((n) => Math.abs(step / p - n) < 1e-6);
+  return i > 0 ? NICE[i - 1] * p : 0.5 * p;
 }
 
 const cleanZero = (v: number) => (Math.abs(v) < 1e-12 * Math.max(1, Math.abs(v)) ? 0 : v);

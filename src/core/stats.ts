@@ -153,7 +153,7 @@ export function histogram(values: ArrayLike<number>, bins?: number, range?: [num
   for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) v.push(values[i]);
   if (v.length === 0) throw new Error('a coluna não tem valores');
   const k = bins ?? Math.max(1, Math.ceil(Math.log2(v.length) + 1));
-  let [lo, hi] = range ?? [Math.min(...v), Math.max(...v)];
+  let [lo, hi] = range ?? v.reduce<[number, number]>((r, x) => [Math.min(r[0], x), Math.max(r[1], x)], [Infinity, -Infinity]);
   if (lo === hi) { lo -= 0.5; hi += 0.5; }
   const w = (hi - lo) / k;
   const counts = new Float64Array(k);

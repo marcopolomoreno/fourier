@@ -4,6 +4,7 @@
 
 export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
+  | { kind: 'area'; key: string; label: string; value: string; rows?: number; hint?: string }
   | { kind: 'number'; key: string; label: string; value: number | null; placeholder?: string; hint?: string }
   | { kind: 'select'; key: string; label: string; value: string; options: [string, string][] }
   | { kind: 'check'; key: string; label: string; value: boolean }
@@ -68,9 +69,9 @@ export function readNumber(s: string): number | null {
   return Number.isFinite(v) ? v : NaN;
 }
 
-export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, HTMLInputElement | HTMLSelectElement> } {
+export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement> } {
   const root = el('div', 'form');
-  const inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  const inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
   for (const f of fields) {
     if (f.kind === 'heading') { root.append(el('h3', 'form-heading', f.label)); continue; }
     if (f.kind === 'note') { root.append(el('p', 'form-note', f.label)); continue; }
@@ -84,8 +85,14 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
       inputs.set(f.key, i);
     } else {
       row.append(el('span', 'form-label', f.label));
-      let input: HTMLInputElement | HTMLSelectElement;
-      if (f.kind === 'select') {
+      let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+      if (f.kind === 'area') {
+        const ta = el('textarea', 'form-area');
+        ta.rows = f.rows ?? 3;
+        ta.value = f.value;
+        ta.spellcheck = false;
+        input = ta;
+      } else if (f.kind === 'select') {
         input = el('select');
         for (const [v, l] of f.options) { const o = el('option', '', l); o.value = v; input.append(o); }
         input.value = f.value;
@@ -102,7 +109,7 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
         }
       }
       row.append(input);
-      if ((f.kind === 'text' || f.kind === 'number') && f.hint) row.append(el('span', 'form-hint', f.hint));
+      if ((f.kind === 'text' || f.kind === 'number' || f.kind === 'area') && f.hint) row.append(el('span', 'form-hint', f.hint));
       inputs.set(f.key, input);
     }
     root.append(row);

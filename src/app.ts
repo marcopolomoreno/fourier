@@ -2,18 +2,20 @@
  * O app: projeto aberto, explorador (planilhas, gráficos, relatórios), vista do item escolhido,
  * arquivos, desfazer/refazer e os comandos de planilha e gráfico.
  */
+import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
-  columnTitle, errFor, findItem, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, uid, uniqueName, xFor,
-  type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet,
+  columnTitle, errFor, explorerRows, findItem, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, uid, uniqueName, xFor,
+  type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
 import {
-  defaultSeries, KIND_LABEL, LINE_LABEL, newGraph, PALETTE, SYMBOL_LABEL,
-  type Axis, type Graph, type Layer, type Series, type SeriesKind,
+  addPanel, allLayers, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, SYMBOL_LABEL, usesX2, usesY2, xOwner,
+  type Axis, type Band, type BandKind, type Graph, type Layer, type PanelLabelPos, type PanelLabelStyle, type Series, type SeriesKind, type TextNote,
 } from './plot/model';
 import { renderGraph, type Resolver, type SeriesData } from './plot/render';
+import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
 import {
   APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenProject,
@@ -23,45 +25,51 @@ import { contextMenu, formDialog, type Field, type MenuItem } from './ui/dialogs
 import { Grid } from './ui/grid';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
+import { Workspace } from './ui/workspace';
 
 const UNDO_LIMIT = 40;
+const AXIS_NAME = { x: 'X', y: 'Y', x2: 'X do topo', y2: 'Y da direita' } as const;
+
+/** Conteúdo de uma janela: a vista do item. */
+type View =
+  | { kind: 'sheet'; grid: Grid }
+  | { kind: 'graph'; view: GraphView }
+  | { kind: 'report'; el: HTMLElement };
 
 export class App {
   project: Project = newProject();
   path: string | null = null;
   dirty = false;
+  /** Item da janela ativa (a da frente). */
   current: string | null = null;
   private undoStack: { project: Project; current: string | null }[] = [];
   private redoStack: { project: Project; current: string | null }[] = [];
-  readonly grid: Grid;
-  readonly graphView: GraphView;
+  readonly workspace: Workspace;
+  private views = new Map<string, View>();
+  /** Planilha sem janela, para os comandos não quebrarem quando a ativa não é planilha. */
+  private idleGrid: Grid | null = null;
 
   constructor(
     private explorer: HTMLElement,
-    private sheetEl: HTMLElement,
-    private graphEl: HTMLElement,
-    private reportEl: HTMLElement,
+    workspaceEl: HTMLElement,
     private emptyEl: HTMLElement,
     private statusEl: HTMLElement,
   ) {
-    this.grid = new Grid(sheetEl, {
-      project: () => this.project,
-      beginChange: () => this.beginChange(),
-      changed: () => this.changed(),
-      columnMenu: (x, y) => this.columnMenu(x, y),
-      cellMenu: (x, y) => this.cellMenu(x, y),
-      error: (m) => void showError(m),
-      status: (m) => this.status(m),
-    });
-    this.graphView = new GraphView(graphEl, {
-      zoom: (li, xr, yr) => this.zoom(li, xr, yr),
-      moveLegend: (li, fx, fy) => this.moveLegend(li, fx, fy),
-      edit: (hit) => this.editHit(hit),
-      menu: (x, y, hit) => this.graphMenu(x, y, hit),
-      status: (m) => this.status(m),
+    this.workspace = new Workspace(workspaceEl, {
+      activate: (id) => this.activate(id),
+      close: (id) => this.closeWindow(id),
+      titleMenu: (id, x, y) => {
+        contextMenu(x, y, [
+          { label: 'Renomear…', action: () => void this.renameItem(id) },
+          { label: 'Maximizar / restaurar', action: () => this.toggleMaximize() },
+          { separator: true, label: '' },
+          { label: 'Fechar janela', action: () => this.closeWindow(id) },
+        ]);
+      },
     });
     explorer.addEventListener('keydown', (e) => {
       if ((e.key === 'Backspace' || e.key === 'Delete') && this.current) { e.preventDefault(); void this.deleteItem(this.current); }
+      if (e.key === 'Enter' && this.current) { e.preventDefault(); this.select(this.current); }
     });
     this.newProject(true);
   }
@@ -71,6 +79,13 @@ export class App {
   get item(): Item | undefined { return this.current ? this.project.items.find((i) => i.id === this.current) : undefined; }
   get sheet(): Sheet | undefined { const i = this.item; return i?.kind === 'sheet' ? i : undefined; }
   get graphItem(): GraphItem | undefined { const i = this.item; return i?.kind === 'graph' ? i : undefined; }
+
+  /** Planilha da janela ativa (ou uma vazia, sem janela, se a ativa não for planilha). */
+  get grid(): Grid {
+    const v = this.current ? this.views.get(this.current) : undefined;
+    if (v?.kind === 'sheet') return v.grid;
+    return (this.idleGrid ??= new Grid(document.createElement('div'), this.gridHost()));
+  }
 
   status(msg: string): void { this.statusEl.textContent = msg; }
 
@@ -91,7 +106,7 @@ export class App {
     if (!s) return this.status('Nada para desfazer');
     this.redoStack.push({ project: this.project, current: this.current });
     this.project = s.project;
-    this.select(s.current && findItem(this.project, s.current) ? s.current : this.project.items[0]?.id ?? null);
+    this.current = s.current && findItem(this.project, s.current) ? s.current : null;
     this.dirty = true;
     this.refresh();
   }
@@ -101,31 +116,63 @@ export class App {
     if (!s) return this.status('Nada para refazer');
     this.undoStack.push({ project: this.project, current: this.current });
     this.project = s.project;
-    this.select(s.current && findItem(this.project, s.current) ? s.current : this.project.items[0]?.id ?? null);
+    this.current = s.current && findItem(this.project, s.current) ? s.current : null;
     this.dirty = true;
     this.refresh();
   }
 
-  /** Redesenha a vista atual, o explorador e o título. */
+  /**
+   * Põe as janelas de acordo com o projeto e redesenha todas: fecha as de itens que sumiram, abre
+   * (ou traz à frente) a do item atual e atualiza títulos, explorador e título da janela do app.
+   */
   refresh(): void {
+    const ws = this.workspace;
+    for (const id of ws.ids()) if (!findItem(this.project, id)) this.dropWindow(id);
+    if (this.current && !findItem(this.project, this.current)) this.current = null;
+    if (this.current) {
+      if (!ws.has(this.current)) this.openWindow(this.current);
+      if (ws.top() !== this.current) ws.raise(this.current);
+    } else this.current = ws.top();
+    for (const id of ws.ids()) {
+      const it = findItem(this.project, id)!;
+      const v = this.views.get(id)!;
+      ws.setTitle(id, it.name);
+      if (v.kind === 'sheet' && it.kind === 'sheet') v.grid.setSheet(it);
+      else if (v.kind === 'graph' && it.kind === 'graph') v.view.show(it.graph, this.resolver());
+      else if (v.kind === 'report' && it.kind === 'report') renderReport(v.el, it);
+    }
+    this.updateChrome();
+  }
+
+  /** Explorador, aviso de área vazia, barra de ferramentas e título (sem redesenhar as vistas). */
+  private updateChrome(): void {
     this.renderExplorer();
     const it = this.item;
-    this.sheetEl.hidden = it?.kind !== 'sheet';
-    this.graphEl.hidden = it?.kind !== 'graph';
-    this.reportEl.hidden = it?.kind !== 'report';
-    this.emptyEl.hidden = !!it;
-    if (it?.kind === 'sheet') this.grid.setSheet(it);
-    else if (it?.kind === 'graph') this.graphView.show(it.graph, this.resolver());
-    else if (it?.kind === 'report') renderReport(this.reportEl, it);
+    const none = this.workspace.ids().length === 0;
+    this.emptyEl.hidden = !none;
+    if (none) {
+      this.emptyEl.innerHTML = this.project.items.length
+        ? '<p>Nenhuma janela aberta.</p><p>Clique num item do projeto, à esquerda, para abri-lo.</p>'
+        : '<p>Projeto vazio.</p><p>Importe um arquivo de dados (⌘I) ou crie uma planilha.</p>';
+    }
     document.body.dataset.view = it?.kind ?? 'none';
     const name = this.path ? baseName(this.path) : 'Sem título';
     void setTitle(`${name}${this.dirty ? ' — editado' : ''} — ${APP_NAME}`);
   }
 
+  /** Abre (ou traz à frente) a janela do item e a ativa. */
   select(id: string | null): void {
     this.current = id;
     this.refresh();
     if (this.item?.kind === 'sheet') this.grid.focus();
+  }
+
+  /** Clique numa janela: só muda a ativa, sem redesenhar o conteúdo. */
+  activate(id: string): void {
+    if (!findItem(this.project, id)) return;
+    this.current = id;
+    this.workspace.raise(id);
+    this.updateChrome();
   }
 
   private add(item: Item, select = true): void {
@@ -133,31 +180,155 @@ export class App {
     if (select) this.current = item.id;
   }
 
+  // ============================================================ janelas
+
+  private gridHost() {
+    return {
+      project: () => this.project,
+      beginChange: () => this.beginChange(),
+      changed: () => this.changed(),
+      columnMenu: (x: number, y: number) => this.columnMenu(x, y),
+      cellMenu: (x: number, y: number) => this.cellMenu(x, y),
+      error: (m: string) => void showError(m),
+      status: (m: string) => this.status(m),
+    };
+  }
+
+  private openWindow(id: string, at?: WindowState): void {
+    const it = findItem(this.project, id);
+    if (!it || this.workspace.has(id)) return;
+    const size = it.kind === 'graph'
+      ? { w: Math.round(it.graph.width * 1.1 + 40), h: Math.round(it.graph.height * 1.1 + 40) }
+      : it.kind === 'sheet' ? { w: 600, h: 420 } : { w: 640, h: 460 };
+    const body = this.workspace.open(id, it.kind, it.name, size, at);
+    if (it.kind === 'sheet') this.views.set(id, { kind: 'sheet', grid: new Grid(body, this.gridHost()) });
+    else if (it.kind === 'graph') {
+      this.views.set(id, {
+        kind: 'graph',
+        view: new GraphView(body, {
+          zoom: (li, xr, yr, y2, x2) => this.zoom(li, xr, yr, y2, x2),
+          moveLegend: (li, fx, fy) => this.moveLegend(li, fx, fy),
+          moveInset: (li, box) => this.moveInset(li, box),
+          moveText: (id, fx, fy) => this.moveText(id, fx, fy),
+          edit: (hit) => this.editHit(hit),
+          menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
+          status: (m) => this.status(m),
+        }),
+      });
+    } else {
+      body.classList.add('report-view');
+      this.views.set(id, { kind: 'report', el: body });
+    }
+  }
+
+  /** Tira a janela e solta a vista dela (o item continua no projeto). */
+  private dropWindow(id: string): void {
+    const v = this.views.get(id);
+    if (v?.kind === 'sheet') v.grid.dispose();
+    else if (v?.kind === 'graph') v.view.dispose();
+    this.views.delete(id);
+    this.workspace.close(id);
+  }
+
+  /** Fecha a janela (o item fica no explorador; um clique nele reabre). */
+  closeWindow(id: string | null = this.current): void {
+    if (!id || !this.workspace.has(id)) return;
+    this.dropWindow(id);
+    if (this.current === id) this.current = this.workspace.top();
+    this.updateChrome();
+    if (this.item?.kind === 'sheet') this.grid.focus();
+  }
+
+  /** Fecha todas; `forget` (ao trocar de projeto) esquece também posições e maximização. */
+  closeAllWindows(forget = false): void {
+    for (const id of this.workspace.ids()) this.dropWindow(id);
+    if (forget) this.workspace.closeAll(true);
+    this.current = null;
+    this.updateChrome();
+  }
+
+  /** Ordem do explorador, para lado a lado e cascata ficarem previsíveis. */
+  private windowsInProjectOrder(): string[] {
+    const open = new Set(this.workspace.ids());
+    return this.project.items.map((i) => i.id).filter((id) => open.has(id));
+  }
+
+  tileWindows(): void { this.workspace.tile(this.windowsInProjectOrder()); }
+  cascadeWindows(): void { this.workspace.cascade(this.windowsInProjectOrder()); }
+  toggleMaximize(): void { this.workspace.toggleMax(); }
+
+  /** Reabre as janelas salvas no projeto; sem elas, abre o primeiro item. */
+  private restoreLayout(): void {
+    this.closeAllWindows(true);
+    const l = this.project.layout;
+    delete this.project.layout;
+    const wins = l?.windows.filter((w) => findItem(this.project, w.id)) ?? [];
+    if (wins.length) {
+      for (const w of wins) this.openWindow(w.id, w);
+      this.workspace.toggleMax(!!l?.maximized);
+      this.current = wins[wins.length - 1].id;
+    } else this.current = this.project.items[0]?.id ?? null;
+    this.refresh();
+  }
+
   // ============================================================ explorador
+
+  /** Planilhas recolhidas no explorador (só da tela; não vai para o arquivo). */
+  private collapsed = new Set<string>();
 
   private renderExplorer(): void {
     const frag = document.createDocumentFragment();
     const icon = { sheet: '▦', graph: '◢', report: '≣' } as const;
-    for (const it of this.project.items) {
+    const rows = explorerRows(this.project);
+    // o item ativo nunca fica escondido dentro de uma planilha recolhida
+    const cur = rows.find((r) => r.item.id === this.current);
+    if (cur?.parent) this.collapsed.delete(cur.parent);
+    for (const { item: it, parent, children } of rows) {
+      if (parent && this.collapsed.has(parent)) continue;
       const row = document.createElement('div');
-      row.className = `ex-item ex-${it.kind}${it.id === this.current ? ' active' : ''}`;
+      row.className = `ex-item ex-${it.kind}${parent ? ' ex-child' : ''}${it.id === this.current ? ' active' : ''}${this.workspace.has(it.id) ? '' : ' closed'}`;
       row.dataset.id = it.id;
+      const caret = document.createElement('span');
+      caret.className = 'ex-caret';
+      if (children > 0) {
+        const shut = this.collapsed.has(it.id);
+        caret.textContent = shut ? '▸' : '▾';
+        caret.title = shut ? 'Mostrar os gráficos desta planilha' : 'Esconder os gráficos desta planilha';
+        caret.addEventListener('mousedown', (e) => {
+          e.stopPropagation(); // só recolhe/expande; não abre a planilha
+          e.preventDefault();
+          if (this.collapsed.has(it.id)) this.collapsed.delete(it.id); else this.collapsed.add(it.id);
+          this.renderExplorer();
+        });
+      }
       const ic = document.createElement('span');
       ic.className = 'ex-icon';
       ic.textContent = icon[it.kind];
       const nm = document.createElement('span');
       nm.className = 'ex-name';
       nm.textContent = it.name;
-      row.append(ic, nm);
-      row.title = it.kind === 'sheet' ? 'Planilha' : it.kind === 'graph' ? 'Gráfico' : 'Relatório';
-      row.addEventListener('mousedown', () => { if (this.current !== it.id) this.select(it.id); this.explorer.focus(); });
+      row.append(caret, ic, nm);
+      row.title = `${it.kind === 'sheet' ? 'Planilha' : it.kind === 'graph' ? 'Gráfico' : 'Relatório'}${this.workspace.has(it.id) ? '' : ' (janela fechada: clique para abrir)'}`;
+      row.addEventListener('mousedown', (e) => {
+        // botão direito (ou ctrl+clique no Mac) só abre o menu: não abre nem traz a janela
+        if (e.button !== 0 || e.ctrlKey) return;
+        if (this.current !== it.id) this.select(it.id);
+        this.explorer.focus();
+      });
       row.addEventListener('dblclick', () => void this.renameItem(it.id));
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        this.select(it.id);
+        // janela aberta: traz à frente como antes; fechada: continua fechada
+        if (this.workspace.has(it.id) && this.current !== it.id) this.select(it.id);
+        this.explorer.focus();
+        row.classList.add('ctx');
+        const clear = () => row.classList.remove('ctx');
+        window.addEventListener('mousedown', clear, { once: true, capture: true });
+        window.addEventListener('keydown', clear, { once: true, capture: true });
         contextMenu(e.clientX, e.clientY, [
           { label: 'Renomear…', action: () => void this.renameItem(it.id) },
           { label: 'Duplicar', action: () => this.duplicateItem(it.id) },
+          ...(this.workspace.has(it.id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(it.id) }] : [{ label: 'Abrir janela', action: () => this.select(it.id) }]),
           { separator: true, label: '' },
           { label: 'Apagar', action: () => void this.deleteItem(it.id) },
         ]);
@@ -194,19 +365,19 @@ export class App {
   async deleteItem(id: string): Promise<void> {
     const it = findItem(this.project, id);
     if (!it) return;
-    const used = it.kind === 'sheet' && this.project.items.some((g) => g.kind === 'graph' && g.graph.layers.some((l) => l.series.some((s) => s.ref?.sheet === id)));
+    const used = it.kind === 'sheet' && this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.series.some((s) => s.ref?.sheet === id)));
     if (used && !(await askYesNo(`“${it.name}” é usada em gráficos; as curvas dela vão sumir. Apagar mesmo assim?`))) return;
     this.beginChange();
-    const idx = this.project.items.indexOf(it);
-    this.project.items.splice(idx, 1);
-    if (it.kind === 'sheet') for (const g of this.project.items) if (g.kind === 'graph') for (const l of g.graph.layers) l.series = l.series.filter((s) => s.ref?.sheet !== id);
-    this.current = this.project.items[Math.min(idx, this.project.items.length - 1)]?.id ?? null;
+    this.project.items.splice(this.project.items.indexOf(it), 1);
+    if (it.kind === 'sheet') for (const g of this.project.items) if (g.kind === 'graph') for (const l of allLayers(g.graph)) { l.series = l.series.filter((s) => s.ref?.sheet !== id); pruneBands(l); }
+    if (this.current === id) this.current = null; // a janela da frente que sobrar vira a ativa
     this.changed();
   }
 
   // ============================================================ arquivos
 
   newProject(initial = false): void {
+    this.closeAllWindows(true);
     this.project = newProject();
     this.path = null;
     this.undoStack = [];
@@ -255,8 +426,7 @@ export class App {
       this.dirty = false;
       this.undoStack = [];
       this.redoStack = [];
-      this.current = p.items[0]?.id ?? null;
-      this.refresh();
+      this.restoreLayout();
     } catch (e) {
       await showError(`Não foi possível abrir ${baseName(path)}:\n${(e as Error).message}`);
     }
@@ -275,7 +445,7 @@ export class App {
 
   private async writeTo(path: string): Promise<boolean> {
     try {
-      await writeText(path, serialize(this.project));
+      await writeText(path, serialize({ ...this.project, layout: this.workspace.layout() }));
       this.path = path;
       this.dirty = false;
       this.refresh();
@@ -368,14 +538,15 @@ export class App {
     const cols = this.grid.selectedColumns();
     if (!s || cols.length === 0) return;
     const ids = new Set(cols.map((c) => c.id));
-    const used = this.project.items.some((g) => g.kind === 'graph' && g.graph.layers.some((l) => l.series.some((x) => x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c)))));
+    const used = this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.series.some((x) => x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c)))));
     if (used && !(await askYesNo('Há gráficos usando essas colunas; as curvas vão sumir. Apagar mesmo assim?'))) return;
     this.beginChange();
     s.columns = s.columns.filter((c) => !ids.has(c.id));
     for (const g of this.project.items) {
       if (g.kind !== 'graph') continue;
-      for (const l of g.graph.layers) {
+      for (const l of allLayers(g.graph)) {
         l.series = l.series.filter((x) => !(x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c))));
+        pruneBands(l);
         for (const x of l.series) if (x.ref?.sheet === s.id) { if (x.ref.yErr && ids.has(x.ref.yErr)) x.ref.yErr = null; if (x.ref.xErr && ids.has(x.ref.xErr)) x.ref.xErr = null; }
       }
     }
@@ -431,7 +602,7 @@ export class App {
       { kind: 'note', label: `Colunas: ${names}. A variável i é o número da linha. Funções: sin, cos, tan, exp, ln, log, sqrt, abs, atan2, gauss(x,xc,σ), lorentz(x,xc,w), voigt(x,xc,wG,wL)…` },
     ], {
       validate: (vv) => {
-        try { values = evaluateFormula(s, String(vv.f), (vv.rows as number | null) ?? (/(^|\W)i(\W|$)/.test(String(vv.f)) && !s.columns.some((c) => c.values.length) ? 100 : undefined)); return null; }
+        try { values = evaluateFormula(s, String(vv.f), (vv.rows as number | null) ?? undefined); return null; }
         catch (e) { return (e as Error).message; }
       },
     });
@@ -560,30 +731,50 @@ export class App {
   async addToGraph(): Promise<void> {
     const graphs = this.project.items.filter((i): i is GraphItem => i.kind === 'graph');
     if (!this.sheet || graphs.length === 0) { void showError('Selecione colunas numa planilha; é preciso já haver um gráfico.'); return; }
+    const maxPanels = Math.max(...graphs.map((g) => g.graph.layers.length));
     const v = await formDialog('Adicionar ao gráfico', [
       { kind: 'select', key: 'g', label: 'Gráfico', value: graphs[graphs.length - 1].id, options: graphs.map((g) => [g.id, g.name]) },
       { kind: 'select', key: 'kind', label: 'Tipo', value: 'scatter', options: Object.entries(KIND_LABEL) },
+      { kind: 'select', key: 'panel', label: 'Painel', value: '0', options: [...Array.from({ length: maxPanels }, (_, i): [string, string] => [String(i), i === 0 ? 'Painel 1 (o primeiro)' : `Painel ${i + 1}`]), ['new', 'Novo painel']] },
+      { kind: 'note', label: 'Painéis só existem em gráficos que já os têm; um painel que não existe no gráfico escolhido cai no primeiro.' },
     ]);
     if (!v) return;
     const gi = graphs.find((g) => g.id === v.g)!;
-    const layer = gi.graph.layers[0];
-    const r = this.seriesFromSelection(v.kind as SeriesKind, layer.series.length);
+    const g = gi.graph;
+    const idx = v.panel === 'new' ? -1 : Number(v.panel);
+    const existing = idx >= 0 && idx < g.layers.length ? g.layers[idx] : g.layers[0];
+    const r = this.seriesFromSelection(v.kind as SeriesKind, v.panel === 'new' ? 0 : existing.series.length);
     if (!r) return;
     this.beginChange();
+    let layer = existing;
+    if (v.panel === 'new') {
+      layer = addPanel(g, uid(this.project, 'l'));
+      const firstY = this.sheet?.columns.find((c) => c.id === r.series[0].ref!.y);
+      if (firstY) layer.yAxis.title = columnTitle(firstY);
+      if (r.xCol && !layer.xAxis.title) layer.xAxis.title = columnTitle(r.xCol);
+    }
     layer.series.push(...r.series);
     layer.legend.show = layer.series.length > 1;
     this.current = gi.id;
     this.changed();
   }
 
-  private layerOf(li: number): Layer | undefined { return this.graphItem?.graph.layers[li]; }
+  private layerOf(li: number): Layer | undefined { const g = this.graphItem?.graph; return g ? allLayers(g)[li] : undefined; }
 
-  zoom(li: number, xr: [number, number], yr: [number, number]): void {
+  /** Camada cujo eixo X vale para a camada `li` (a de baixo, se os painéis estiverem empilhados). */
+  private xLayerOf(li: number): Layer | undefined {
+    const g = this.graphItem?.graph;
+    return g ? allLayers(g)[xOwner(g, li)] : undefined;
+  }
+
+  zoom(li: number, xr: [number, number], yr: [number, number], y2?: [number, number], x2?: [number, number]): void {
     const l = this.layerOf(li);
     if (!l) return;
     this.beginChange();
-    Object.assign(l.xAxis, { min: xr[0], max: xr[1], step: null });
+    Object.assign(this.xLayerOf(li)!.xAxis, { min: xr[0], max: xr[1], step: null });
     Object.assign(l.yAxis, { min: yr[0], max: yr[1], step: null });
+    if (y2 && l.y2) Object.assign(l.y2, { min: y2[0], max: y2[1], step: null });
+    if (x2 && l.x2 && !l.x2.expr.trim()) Object.assign(l.x2, { min: x2[0], max: x2[1], step: null });
     this.changed();
   }
 
@@ -591,7 +782,7 @@ export class App {
     const g = this.graphItem;
     if (!g) return;
     this.beginChange();
-    for (const l of g.graph.layers) for (const a of [l.xAxis, l.yAxis]) { a.min = null; a.max = null; a.step = null; }
+    for (const l of allLayers(g.graph)) for (const a of [l.xAxis, l.yAxis, ...(l.y2 ? [l.y2] : []), ...(l.x2 ? [l.x2] : [])]) { a.min = null; a.max = null; a.step = null; }
     this.changed();
   }
 
@@ -605,33 +796,126 @@ export class App {
   }
 
   private editHit(hit: GraphHit): void {
-    if (hit.kind === 'axis') void this.axisDialog(hit.layer, hit.axis);
+    if (hit.kind === 'text') void this.textDialog(hit.id);
+    else if (hit.kind === 'axis') void this.axisDialog(hit.layer, hit.axis);
     else if (hit.kind === 'series') void this.seriesDialog(hit.layer, hit.seriesId);
     else if (hit.kind === 'legend') void this.legendDialog(hit.layer);
     else if (hit.kind === 'plot') this.rescale();
     else void this.graphDialog();
   }
 
-  private graphMenu(x: number, y: number, hit: GraphHit): void {
+  private graphMenu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void {
     const items: MenuItem[] = [];
+    if (hit.kind === 'text') {
+      const id = hit.id;
+      items.push(
+        { label: 'Editar texto…', action: () => void this.textDialog(id) },
+        { label: 'Duplicar texto', action: () => this.duplicateText(id) },
+        { label: 'Remover texto', action: () => this.removeText(id) },
+        { separator: true, label: '' },
+      );
+    }
+    items.push({ label: 'Adicionar texto aqui…', action: () => void this.textDialog(null, at.fx, at.fy) }, { separator: true, label: '' });
     if (hit.kind === 'series') {
       items.push({ label: 'Propriedades da curva…', action: () => void this.seriesDialog(hit.layer, hit.seriesId) });
       items.push({ label: 'Remover curva', action: () => this.removeSeries(hit.layer, hit.seriesId) });
       items.push({ separator: true, label: '' });
     }
-    if (hit.kind === 'axis') items.push({ label: `Eixo ${hit.axis.toUpperCase()}…`, action: () => void this.axisDialog(hit.layer, hit.axis) }, { separator: true, label: '' });
+    if (hit.kind === 'axis') items.push({ label: `Eixo ${AXIS_NAME[hit.axis]}…`, action: () => void this.axisDialog(hit.layer, hit.axis) }, { separator: true, label: '' });
+    if ('layer' in hit && this.graphItem && isInset(this.graphItem.graph, hit.layer)) {
+      const li = hit.layer;
+      items.push({ label: 'Propriedades do inserido…', action: () => void this.insetDialog(li) }, { label: 'Remover o inserido', action: () => this.removeInset(li) }, { separator: true, label: '' });
+    } else if ('layer' in hit && (this.graphItem?.graph.layers.length ?? 0) > 1) {
+      const li = hit.layer;
+      items.push({ label: this.layerOf(li)?.role === 'residuals' ? 'Remover painel de resíduos' : `Remover o painel ${li + 1}`, action: () => this.removePanel(li) }, { separator: true, label: '' });
+    }
     items.push(
       { label: 'Reescalar (automático)', action: () => this.rescale() },
       { label: 'Eixo X…', action: () => void this.axisDialog(Math.max(0, 'layer' in hit ? hit.layer : 0), 'x') },
       { label: 'Eixo Y…', action: () => void this.axisDialog(Math.max(0, 'layer' in hit ? hit.layer : 0), 'y') },
+      { label: 'Eixo Y direito e X do topo…', action: () => void this.extraAxesDialog(Math.max(0, 'layer' in hit ? hit.layer : 0)) },
+      { label: 'Gráfico inserido…', action: () => void this.insetDialog(-1, Math.max(0, 'layer' in hit && !isInset(this.graphItem!.graph, hit.layer) ? hit.layer : 0)) },
+      { label: 'Curvas deslocadas…', action: () => void this.shiftDialog(Math.max(0, 'layer' in hit ? hit.layer : 0)) },
+      { label: 'Faixas sombreadas…', action: () => void this.bandsDialog(Math.max(0, 'layer' in hit ? hit.layer : 0)) },
       { label: 'Legenda…', action: () => void this.legendDialog('layer' in hit ? hit.layer : 0) },
       { label: 'Página e fontes…', action: () => void this.graphDialog() },
+      { label: 'Painéis e rótulos…', action: () => void this.panelsDialog() },
       { separator: true, label: '' },
       { label: 'Copiar imagem', action: () => void this.copyGraphImage() },
       { label: 'Exportar PNG…', action: () => void this.exportGraph('png') },
       { label: 'Exportar SVG…', action: () => void this.exportGraph('svg') },
+      { label: 'Exportar PDF…', action: () => void this.exportGraph('pdf') },
     );
     contextMenu(x, y, items);
+  }
+
+  /**
+   * Tira o painel `li`. Se ele era o de baixo da coluna, o eixo X dele (o que valia para a coluna)
+   * passa ao painel de cima, para a coluna não perder título nem faixa.
+   */
+  removePanel(li: number): void {
+    const g = this.graphItem?.graph;
+    if (!g || g.layers.length < 2 || !g.layers[li]) return;
+    this.beginChange();
+    const spec = panelSpec(g);
+    const wasOwner = xOwner(g, li) === li;
+    const [gone] = g.layers.splice(li, 1);
+    if (spec && wasOwner && spec.shareX && li - spec.cols >= 0) g.layers[li - spec.cols].xAxis = gone.xAxis;
+    if (g.stack) g.stack.weights.splice(li, 1);
+    if (g.layers.length < 2) { g.stack = null; g.grid = null; }
+    this.changed();
+  }
+
+  /** Disposição dos painéis (pilha ou grade) e rótulos (a), (b)… */
+  async panelsDialog(): Promise<void> {
+    const g = this.graphItem?.graph;
+    if (!g) { void showError('Escolha um gráfico.'); return; }
+    const spec = panelSpec(g);
+    const pl = g.panelLabels ?? { style: 'none' as PanelLabelStyle, pos: 'tl' as PanelLabelPos };
+    const fields: Field[] = [];
+    if (spec) {
+      fields.push(
+        { kind: 'heading', label: `Disposição dos ${g.layers.length} painéis` },
+        { kind: 'number', key: 'cols', label: 'Colunas', value: spec.cols, hint: '1 = empilhados' },
+        { kind: 'number', key: 'gapY', label: 'Espaço entre linhas (px)', value: spec.gapY },
+        { kind: 'number', key: 'gapX', label: 'Espaço entre colunas (px)', value: spec.cols === 1 && spec.gapX === 0 ? 12 : spec.gapX },
+        { kind: 'text', key: 'rows', label: 'Alturas relativas', value: spec.rowWeights.join(' '), hint: 'ex.: 3 1' },
+        { kind: 'text', key: 'colw', label: 'Larguras relativas', value: spec.colWeights.join(' ') },
+        { kind: 'check', key: 'share', label: 'Eixo X compartilhado em cada coluna', value: spec.shareX },
+      );
+    } else fields.push({ kind: 'note', label: 'Com um painel só não há disposição a escolher. Para ter vários, use “Adicionar colunas a um gráfico…” e escolha “Novo painel”.' });
+    fields.push(
+      { kind: 'heading', label: 'Rótulos dos painéis' },
+      { kind: 'select', key: 'style', label: 'Estilo', value: pl.style, options: [['none', 'Sem rótulos'], ['(a)', '(a), (b), (c)'], ['a)', 'a), b), c)'], ['a', 'a, b, c'], ['(A)', '(A), (B), (C)'], ['A', 'A, B, C']] },
+      { kind: 'select', key: 'pos', label: 'Posição', value: pl.pos, options: [['tl', 'Alto à esquerda'], ['tr', 'Alto à direita'], ['bl', 'Embaixo à esquerda'], ['br', 'Embaixo à direita']] },
+      { kind: 'number', key: 'size', label: 'Tamanho (px)', value: pl.size ?? null, placeholder: '1,1 × a base' },
+      { kind: 'check', key: 'bold', label: 'Negrito', value: !!pl.bold },
+    );
+    const weights = (t: unknown, k: number): number[] | null => {
+      const w = String(t).trim().split(/[\s;]+/).filter(Boolean).map((x) => Number(x.replace(',', '.')));
+      return w.length >= 1 && w.length <= k + 20 && w.every((x) => Number.isFinite(x) && x > 0) ? w : null;
+    };
+    const v = await formDialog('Painéis e rótulos', fields, {
+      validate: (vv) => {
+        if (spec) {
+          const c = vv.cols as number | null;
+          if (c === null || !Number.isInteger(c) || c < 1 || c > g.layers.length) return `Colunas: um inteiro de 1 a ${g.layers.length}.`;
+          if (!weights(vv.rows, g.layers.length) || !weights(vv.colw, g.layers.length)) return 'As alturas e larguras relativas são números positivos separados por espaço.';
+          if (((vv.gapX as number) ?? 0) < 0 || ((vv.gapY as number) ?? 0) < 0) return 'Os espaços não podem ser negativos.';
+        }
+        return vv.size !== null && (vv.size as number) < 4 ? 'O tamanho do rótulo deve ser pelo menos 4.' : null;
+      },
+    });
+    if (!v) return;
+    this.beginChange();
+    if (spec) {
+      const cols = v.cols as number, rw = weights(v.rows, g.layers.length)!, cw = weights(v.colw, g.layers.length)!;
+      const gapX = (v.gapX as number | null) ?? 0, gapY = (v.gapY as number | null) ?? 0;
+      if (cols === 1) { g.stack = { weights: rw, gap: gapY, shareX: !!v.share }; g.grid = null; }
+      else { g.grid = { cols, gapX, gapY, rowWeights: rw, colWeights: cw, shareX: !!v.share }; g.stack = null; }
+    }
+    g.panelLabels = { style: v.style as PanelLabelStyle, pos: v.pos as PanelLabelPos, bold: !!v.bold, ...(v.size !== null ? { size: v.size as number } : {}) };
+    this.changed();
   }
 
   removeSeries(li: number, id: string): void {
@@ -639,17 +923,320 @@ export class App {
     if (!l) return;
     this.beginChange();
     l.series = l.series.filter((s) => s.id !== id);
+    pruneBands(l);
     this.changed();
   }
 
-  async axisDialog(li: number, which: 'x' | 'y'): Promise<void> {
+  /** Move e redimensiona o inserido `li` (fração da página). */
+  moveInset(li: number, box: { x: number; y: number; w: number; h: number }): void {
     const l = this.layerOf(li);
-    if (!l) return;
-    const ax: Axis = which === 'x' ? l.xAxis : l.yAxis;
-    const v = await formDialog(`Eixo ${which.toUpperCase()}`, [
+    if (!l || !isInset(this.graphItem!.graph, li)) return;
+    this.beginChange();
+    l.box = box;
+    this.changed();
+  }
+
+  /** Texto livre: `id` nulo = novo, na posição (`fx`, `fy`) da página. */
+  async textDialog(id: string | null, fx = 0.1, fy = 0.08): Promise<void> {
+    const g = this.graphItem?.graph;
+    if (!g) { void showError('Escolha um gráfico.'); return; }
+    const old = id ? g.texts?.find((t) => t.id === id) : undefined;
+    if (id && !old) return;
+    const t: TextNote = old ?? newTextNote(uid(this.project, 't'), fx, fy, '');
+    const v = await formDialog(old ? 'Editar texto' : 'Novo texto', [
+      { kind: 'area', key: 'text', label: 'Texto', value: t.text, rows: 4, hint: 'Enter começa uma nova linha.' },
+      { kind: 'note', label: 'Letras gregas: \\alpha \\beta \\Delta \\mu \\omega … · Subscrito: I_0 ou I_{max} · Sobrescrito: x^2 ou 10^{-3} · Símbolos: \\pm \\times \\deg \\AA' },
+      { kind: 'number', key: 'size', label: 'Tamanho (px)', value: t.size ?? null, placeholder: `${g.fontSize} (padrão)` },
+      { kind: 'color', key: 'color', label: 'Cor', value: t.color },
+      { kind: 'select', key: 'align', label: 'Alinhamento', value: t.align, options: [['left', 'À esquerda'], ['center', 'Centralizado'], ['right', 'À direita']] },
+      { kind: 'check', key: 'bold', label: 'Negrito', value: !!t.bold },
+      { kind: 'check', key: 'italic', label: 'Itálico', value: !!t.italic },
+      { kind: 'check', key: 'frame', label: 'Moldura com fundo branco', value: !!t.frame },
+      ...(old ? [{ kind: 'check', key: 'remove', label: 'Remover este texto', value: false } as Field] : []),
+    ], {
+      validate: (vv) => {
+        if (vv.remove) return null;
+        if (!String(vv.text).trim()) return 'Escreva o texto.';
+        const sz = vv.size as number | null;
+        return sz !== null && !(sz >= 4 && sz <= 200) ? 'O tamanho vai de 4 a 200 px.' : null;
+      },
+    });
+    if (!v) return;
+    if (v.remove) { this.removeText(t.id); return; }
+    this.beginChange();
+    Object.assign(t, { text: String(v.text), color: String(v.color), align: v.align as TextNote['align'] });
+    for (const k of ['bold', 'italic', 'frame'] as const) { if (v[k]) t[k] = true; else delete t[k]; }
+    if (v.size === null) delete t.size; else t.size = v.size as number;
+    if (!old) (g.texts ??= []).push(t);
+    this.changed();
+  }
+
+  moveText(id: string, fx: number, fy: number): void {
+    const t = this.graphItem?.graph.texts?.find((n) => n.id === id);
+    if (!t) return;
+    this.beginChange();
+    t.x = fx;
+    t.y = fy;
+    this.changed();
+  }
+
+  duplicateText(id: string): void {
+    const g = this.graphItem?.graph, t = g?.texts?.find((n) => n.id === id);
+    if (!g || !t) return;
+    this.beginChange();
+    g.texts!.push({ ...t, id: uid(this.project, 't'), x: Math.min(0.95, t.x + 0.03), y: Math.min(0.95, t.y + 0.04) });
+    this.changed();
+  }
+
+  removeText(id: string): void {
+    const g = this.graphItem?.graph;
+    if (!g?.texts?.some((n) => n.id === id)) return;
+    this.beginChange();
+    g.texts = g.texts.filter((n) => n.id !== id);
+    if (g.texts.length === 0) delete g.texts;
+    this.changed();
+  }
+
+  removeInset(li: number): void {
+    const g = this.graphItem?.graph;
+    if (!g || !isInset(g, li)) return;
+    this.beginChange();
+    g.insets!.splice(li - g.layers.length, 1);
+    if (g.insets!.length === 0) delete g.insets;
+    this.changed();
+  }
+
+  /**
+   * Gráfico inserido. `li` < 0: cria um novo no painel `parent`, com cópias das curvas dele
+   * ampliadas na região dada; senão, edita o inserido `li` (índice de `allLayers`).
+   */
+  async insetDialog(li: number, parent = 0): Promise<void> {
+    const gi = this.graphItem;
+    if (!gi) { void showError('Escolha um gráfico.'); return; }
+    const g = gi.graph;
+    if (li === 0) {
+      // vindo do menu: novo, ou escolhe um dos que já existem
+      li = -1;
+      if (g.insets?.length) {
+        const pick = await formDialog('Gráfico inserido', [
+          { kind: 'select', key: 'which', label: 'Inserido', value: '-1', options: [['-1', 'Novo inserido'], ...g.insets.map((_, i): [string, string] => [String(g.layers.length + i), `Inserido ${i + 1}`])] },
+        ], { ok: 'Continuar' });
+        if (!pick) return;
+        li = Number(pick.which);
+      }
+    }
+    const editing = li >= g.layers.length;
+    const l = editing ? allLayers(g)[li] : null;
+    const src = editing ? g.layers[l!.inset?.parent ?? 0] : g.layers[parent];
+    if (!src) return;
+    if (!editing && src.series.length === 0) { void showError('O painel ainda não tem curvas para ampliar.'); return; }
+    const box = l?.box ?? newInset('', 0).box!;
+    const pct = (x: number) => Math.round(x * 1000) / 10;
+    const fields: Field[] = [
+      { kind: 'heading', label: 'Região mostrada' },
+      { kind: 'number', key: 'x0', label: 'X de', value: l?.xAxis.min ?? null, placeholder: 'automático' },
+      { kind: 'number', key: 'x1', label: 'X até', value: l?.xAxis.max ?? null, placeholder: 'automático' },
+      { kind: 'number', key: 'y0', label: 'Y de', value: l?.yAxis.min ?? null, placeholder: 'automático' },
+      { kind: 'number', key: 'y1', label: 'Y até', value: l?.yAxis.max ?? null, placeholder: 'automático' },
+      ...(editing ? [] : [{ kind: 'note', label: 'Y em branco: o programa usa a faixa das curvas dentro do X escolhido. X em branco mostra tudo.' } as Field]),
+      { kind: 'check', key: 'region', label: 'Marcar a região no gráfico principal', value: l?.inset?.region ?? true },
+      { kind: 'heading', label: 'Posição e tamanho (% da página)' },
+      { kind: 'number', key: 'bx', label: 'Esquerda', value: pct(box.x) },
+      { kind: 'number', key: 'by', label: 'Topo', value: pct(box.y) },
+      { kind: 'number', key: 'bw', label: 'Largura', value: pct(box.w) },
+      { kind: 'number', key: 'bh', label: 'Altura', value: pct(box.h) },
+      { kind: 'number', key: 'scale', label: 'Tamanho da fonte (% da página)', value: Math.round((l?.inset?.fontScale ?? 0.75) * 100) },
+      { kind: 'note', label: 'Com o mouse: arraste a borda do inserido para mover e o canto de baixo à direita para redimensionar.' },
+      ...(editing ? [{ kind: 'check', key: 'remove', label: 'Remover este inserido', value: false } as Field] : []),
+    ];
+    const v = await formDialog(editing ? 'Gráfico inserido' : 'Novo gráfico inserido', fields, {
+      validate: (vv) => {
+        if (vv.remove) return null;
+        const n = (k: string) => vv[k] as number | null;
+        if (n('x0') !== null && n('x1') !== null && n('x0') === n('x1')) return '“X de” e “X até” não podem ser iguais.';
+        if (n('y0') !== null && n('y1') !== null && n('y0') === n('y1')) return '“Y de” e “Y até” não podem ser iguais.';
+        if ((n('x0') === null) !== (n('x1') === null) || (n('y0') === null) !== (n('y1') === null)) return 'Preencha os dois limites de cada eixo, ou deixe os dois em branco.';
+        if (!(n('bw')! >= 5 && n('bh')! >= 5 && n('bw')! <= 100 && n('bh')! <= 100)) return 'Largura e altura de 5 a 100%.';
+        if (!(n('scale')! >= 30 && n('scale')! <= 200)) return 'Fonte entre 30 e 200%.';
+        return null;
+      },
+    });
+    if (!v) return;
+    this.beginChange();
+    if (editing && v.remove) {
+      g.insets!.splice(li - g.layers.length, 1);
+      if (g.insets!.length === 0) delete g.insets;
+      this.changed();
+      return;
+    }
+    const ins = l ?? newInset(uid(this.project, 'l'), parent);
+    const num = (k: string) => v[k] as number | null;
+    ins.box = { x: num('bx')! / 100, y: num('by')! / 100, w: num('bw')! / 100, h: num('bh')! / 100 };
+    ins.inset = { parent: ins.inset?.parent ?? parent, region: !!v.region, fontScale: num('scale')! / 100 };
+    if (!editing) {
+      // cópias das curvas do painel (mesmos dados), sem barras de erro pesadas na legenda
+      ins.series = src.series.map((s) => ({ ...structuredClone(s), id: uid(this.project, 'r') }));
+      ins.xAxis = { ...newAxis(), scale: src.xAxis.scale };
+      ins.yAxis = { ...newAxis(), scale: src.yAxis.scale };
+      (g.insets ??= []).push(ins);
+    }
+    const hasX = num('x0') !== null;
+    ins.xAxis.min = hasX ? num('x0') : null; ins.xAxis.max = hasX ? num('x1') : null;
+    if (num('y0') !== null) { ins.yAxis.min = num('y0'); ins.yAxis.max = num('y1'); }
+    else if (hasX) {
+      // Y automático dentro da região X (senão a faixa seria a de todos os dados)
+      const [lo, hi] = this.yExtentIn(ins, Math.min(num('x0')!, num('x1')!), Math.max(num('x0')!, num('x1')!));
+      ins.yAxis.min = lo; ins.yAxis.max = hi;
+    } else { ins.yAxis.min = null; ins.yAxis.max = null; }
+    this.changed();
+  }
+
+  /** Faixa de Y (com 6% de folga) das curvas da camada com x em [x0, x1]; null, null se não há pontos. */
+  private yExtentIn(l: Layer, x0: number, x1: number): [number | null, number | null] {
+    const resolve = this.resolver();
+    let lo = Infinity, hi = -Infinity;
+    for (const s of l.series) {
+      if (!s.visible || usesY2(l, s)) continue;
+      const d = resolve(s);
+      if (!d) continue;
+      const off = s.yOffset ?? 0;
+      for (let i = 0; i < Math.min(d.x.length, d.y.length); i++) {
+        const x = d.x[i], y = d.y[i] + off;
+        if (x < x0 || x > x1 || !Number.isFinite(y)) continue;
+        lo = Math.min(lo, y); hi = Math.max(hi, y);
+      }
+    }
+    if (!(lo <= hi)) return [null, null];
+    const pad = (hi - lo || Math.abs(hi) || 1) * 0.06;
+    return [lo - pad, hi + pad];
+  }
+
+  /** Curvas deslocadas verticalmente (cascata) com o rótulo junto a cada uma. */
+  async shiftDialog(li: number): Promise<void> {
+    const l = this.layerOf(li);
+    if (!l || l.series.length === 0) { void showError('Este painel ainda não tem curvas.'); return; }
+    const shown = l.series.filter((s) => s.visible);
+    const cur = shown.length > 1 ? (shown[1].yOffset ?? 0) - (shown[0].yOffset ?? 0) : 0;
+    const v = await formDialog('Curvas deslocadas', [
+      { kind: 'number', key: 'step', label: 'Deslocamento entre curvas', value: cur || null, hint: 'a 1ª fica onde está, a 2ª sobe este tanto, a 3ª o dobro… (negativo desce)' },
+      { kind: 'check', key: 'clear', label: 'Remover todos os deslocamentos', value: false },
+      { kind: 'select', key: 'lbl', label: 'Rótulo de cada curva', value: shown[0]?.label?.pos ?? 'none', options: [['none', 'Sem rótulo'], ['end', 'No fim da curva (nome da curva)'], ['start', 'No começo da curva (nome da curva)']] },
+      { kind: 'check', key: 'hideLegend', label: 'Esconder a legenda', value: !l.legend.show },
+      { kind: 'note', label: 'O rótulo usa o nome da curva; para outro texto, use o diálogo de cada curva. Em escala logarítmica o deslocamento é somado a Y (valores não positivos somem).' },
+    ]);
+    if (!v) return;
+    this.beginChange();
+    if (v.clear) for (const s of l.series) delete s.yOffset;
+    else if (v.step !== null && v.step !== 0) shown.forEach((s, k) => { const o = (v.step as number) * k + (shown[0].yOffset ?? 0); if (o) s.yOffset = o; else delete s.yOffset; });
+    for (const s of shown) {
+      if (v.lbl === 'none') delete s.label;
+      else s.label = { pos: v.lbl as 'end' | 'start', ...(s.label?.text ? { text: s.label.text } : {}) };
+    }
+    l.legend.show = !v.hideLegend;
+    this.changed();
+  }
+
+  /** Faixas sombreadas do painel: entre duas curvas, curva ± erro, curva ± valor fixo. */
+  async bandsDialog(li: number): Promise<void> {
+    const l = this.layerOf(li);
+    if (!l) { void showError('Escolha um gráfico.'); return; }
+    if (l.series.length === 0) { void showError('Este painel ainda não tem curvas.'); return; }
+    const serOpts = l.series.map((s, i): [string, string] => [s.id, s.name || `Curva ${i + 1}`]);
+    let target: Band | null = null;
+    const bands = l.bands ?? [];
+    if (bands.length > 0) {
+      const pick = await formDialog('Faixas sombreadas', [
+        { kind: 'select', key: 'band', label: 'Faixa', value: '+', options: [['+', 'Nova faixa'], ...bands.map((b, i): [string, string] => [b.id, b.name || `Faixa ${i + 1} (${BAND_LABEL[b.kind]})`])] },
+      ], { ok: 'Continuar' });
+      if (!pick) return;
+      target = bands.find((b) => b.id === pick.band) ?? null;
+    }
+    const editing = !!target;
+    const b: Band = target ?? newBand(uid(this.project, 'b'), l.series[0].id, l.series[0].color);
+    const v = await formDialog(editing ? 'Editar faixa' : 'Nova faixa', [
+      { kind: 'select', key: 'kind', label: 'Tipo', value: b.kind, options: Object.entries(BAND_LABEL) },
+      { kind: 'select', key: 'a', label: 'Curva', value: b.a, options: serOpts },
+      { kind: 'select', key: 'b', label: 'Até a curva', value: b.b ?? l.series[1]?.id ?? l.series[0].id, options: serOpts },
+      { kind: 'number', key: 'delta', label: '± valor fixo (em Y)', value: b.delta ?? null, hint: 'só no tipo “± valor fixo”' },
+      { kind: 'note', label: '“Entre duas curvas” usa a curva e a “Até a curva”; “± erro” usa a coluna de erro em Y da curva.' },
+      { kind: 'color', key: 'color', label: 'Cor', value: b.color },
+      { kind: 'number', key: 'opacity', label: 'Opacidade (%)', value: Math.round(b.opacity * 100) },
+      { kind: 'check', key: 'edge', label: 'Contorno fino nas bordas', value: !!b.edge },
+      { kind: 'text', key: 'name', label: 'Nome (legenda)', value: b.name, hint: 'vazio = fora da legenda' },
+      { kind: 'check', key: 'visible', label: 'Visível', value: b.visible },
+      ...(editing ? [{ kind: 'check', key: 'remove', label: 'Remover esta faixa', value: false } as Field] : []),
+    ], {
+      validate: (vv) => {
+        if (vv.remove) return null;
+        if (vv.kind === 'between' && vv.a === vv.b) return 'Escolha duas curvas diferentes.';
+        if (vv.kind === 'fixed' && !((vv.delta as number | null) !== null && (vv.delta as number) > 0)) return 'Informe um valor fixo positivo.';
+        const op = vv.opacity as number | null;
+        return op !== null && op >= 0 && op <= 100 ? null : 'A opacidade vai de 0 a 100%.';
+      },
+    });
+    if (!v) return;
+    this.beginChange();
+    if (v.remove) {
+      l.bands = (l.bands ?? []).filter((x) => x !== target);
+      if (l.bands.length === 0) delete l.bands;
+    } else {
+      const kind = v.kind as BandKind;
+      Object.assign(b, {
+        kind, a: String(v.a), color: String(v.color), opacity: (v.opacity as number) / 100, edge: !!v.edge || undefined,
+        name: String(v.name), visible: !!v.visible,
+      });
+      if (kind === 'between') b.b = String(v.b); else delete b.b;
+      if (kind === 'fixed') b.delta = v.delta as number; else delete b.delta;
+      if (!editing) (l.bands ??= []).push(b);
+    }
+    this.changed();
+  }
+
+  /** Eixo Y da direita (duplo eixo) e eixo X do topo (função do X de baixo, ou independente). */
+  async extraAxesDialog(li: number): Promise<void> {
+    const l = this.layerOf(li);
+    if (!l) { void showError('Escolha um gráfico.'); return; }
+    const mode = !l.x2 ? 'none' : l.x2.expr.trim() ? 'link' : 'own';
+    const v = await formDialog('Eixo Y direito e X do topo', [
+      { kind: 'heading', label: 'Eixo Y da direita' },
+      { kind: 'check', key: 'y2on', label: 'Duplo eixo Y', value: !!l.y2 },
+      { kind: 'text', key: 'y2title', label: 'Título', value: l.y2?.title ?? '' },
+      { kind: 'note', label: 'As curvas que usam o eixo da direita são escolhidas no diálogo da curva (campo “Eixo Y”).' },
+      { kind: 'heading', label: 'Eixo X do topo' },
+      { kind: 'select', key: 'x2mode', label: 'Escala', value: mode, options: [['none', 'Sem eixo extra'], ['link', 'Função do X de baixo (mesma grandeza em outra unidade)'], ['own', 'Independente (curvas escolhidas no diálogo da curva)']] },
+      { kind: 'text', key: 'expr', label: 'Função em x', value: l.x2?.expr ?? '', hint: 'ex.: 1239.84/x  (ponto decimal)' },
+      { kind: 'text', key: 'x2title', label: 'Título', value: l.x2?.title ?? '' },
+    ], {
+      validate: (vv) => {
+        if (vv.x2mode !== 'link') return null;
+        try {
+          const c = compile(String(vv.expr));
+          const bad = c.vars.filter((n) => n !== 'x');
+          return bad.length ? `A função só pode usar a variável x (achei: ${bad.join(', ')}).` : null;
+        } catch (e) { return `Função inválida: ${(e as Error).message}`; }
+      },
+    });
+    if (!v) return;
+    this.beginChange();
+    if (v.y2on) l.y2 = Object.assign(l.y2 ?? newAxis(), { title: String(v.y2title) });
+    else { l.y2 = null; for (const s of l.series) delete s.onY2; }
+    if (v.x2mode === 'none') { l.x2 = null; for (const s of l.series) delete s.onX2; }
+    else l.x2 = Object.assign(l.x2 ?? { ...newAxis(), expr: '' }, { title: String(v.x2title), expr: v.x2mode === 'link' ? String(v.expr).trim() : '' });
+    this.changed();
+  }
+
+  async axisDialog(li: number, which: 'x' | 'y' | 'x2' | 'y2'): Promise<void> {
+    const l = which === 'x' ? this.xLayerOf(li) : this.layerOf(li);
+    const ax: Axis | null | undefined = !l ? null : which === 'x' ? l.xAxis : which === 'y' ? l.yAxis : which === 'x2' ? l.x2 : l.y2;
+    if (!l || !ax) return;
+    // eixo do topo definido por função: faixa e posição dos ticks vêm do X de baixo
+    const linked = which === 'x2' && !!l.x2?.expr.trim();
+    const v = await formDialog(`Eixo ${AXIS_NAME[which]}`, [
       { kind: 'text', key: 'title', label: 'Título', value: ax.title, hint: 'x^{2}, I_{0}, \\Delta\\nu, \\mu{}s' },
-      { kind: 'number', key: 'min', label: 'De', value: ax.min },
-      { kind: 'number', key: 'max', label: 'Até', value: ax.max },
+      ...(linked ? [{ kind: 'note', label: 'Este eixo é função do X de baixo: os limites seguem o eixo de baixo.' } as Field] : [
+        { kind: 'number', key: 'min', label: 'De', value: ax.min } as Field,
+        { kind: 'number', key: 'max', label: 'Até', value: ax.max } as Field,
+      ]),
       { kind: 'select', key: 'scale', label: 'Escala', value: ax.scale, options: [['linear', 'Linear'], ['log', 'Logarítmica']] },
       { kind: 'number', key: 'step', label: 'Passo dos ticks', value: ax.step },
       { kind: 'select', key: 'minor', label: 'Ticks secundários', value: String(ax.minor), options: ['0', '1', '2', '3', '4', '9'].map((n) => [n, n]) },
@@ -657,7 +1244,7 @@ export class App {
       { kind: 'check', key: 'grid', label: 'Linhas de grade', value: ax.grid },
     ], {
       validate: (vv) => {
-        if (vv.min !== null && vv.max !== null && vv.min === vv.max) return '“De” e “Até” não podem ser iguais.';
+        if (vv.min !== undefined && vv.min !== null && vv.max !== null && vv.min === vv.max) return '“De” e “Até” não podem ser iguais.';
         if (vv.scale === 'log' && ((vv.min !== null && (vv.min as number) <= 0) || (vv.max !== null && (vv.max as number) <= 0))) return 'Na escala logarítmica os limites devem ser positivos.';
         if (vv.step !== null && (vv.step as number) <= 0) return 'O passo deve ser positivo.';
         return null;
@@ -666,7 +1253,7 @@ export class App {
     if (!v) return;
     this.beginChange();
     Object.assign(ax, {
-      title: String(v.title), min: v.min, max: v.max, scale: v.scale, step: v.step,
+      title: String(v.title), ...(linked ? {} : { min: v.min, max: v.max }), scale: v.scale, step: v.step,
       minor: Number(v.minor), ticks: v.ticks, grid: v.grid,
     });
     this.changed();
@@ -677,9 +1264,16 @@ export class App {
     const s = l?.series.find((x) => x.id === id);
     if (!l || !s) return;
     const colors = PALETTE.map((c) => c);
+    const g = this.graphItem!.graph;
     const v = await formDialog('Curva', [
       { kind: 'text', key: 'name', label: 'Nome (legenda)', value: s.name },
+      ...(allLayers(g).length > 1 ? [{ kind: 'select', key: 'panel', label: 'Painel', value: String(li), options: allLayers(g).map((_, i): [string, string] => [String(i), isInset(g, i) ? `Inserido ${i - g.layers.length + 1}` : `Painel ${i + 1}`]) } as Field] : []),
+      { kind: 'select', key: 'yax', label: 'Eixo Y', value: usesY2(l, s) ? 'right' : 'left', options: [['left', 'Esquerdo'], ['right', l.y2 ? 'Direito' : 'Direito (cria o eixo)']] },
+      ...(l.x2?.expr.trim() ? [] : [{ kind: 'select', key: 'xax', label: 'Eixo X', value: usesX2(l, s) ? 'top' : 'bottom', options: [['bottom', 'Embaixo'], ['top', l.x2 ? 'Topo' : 'Topo (cria o eixo)']] } as Field]),
       { kind: 'select', key: 'kind', label: 'Tipo', value: s.kind, options: Object.entries(KIND_LABEL) },
+      { kind: 'number', key: 'yOffset', label: 'Deslocamento em Y', value: s.yOffset ?? null, placeholder: '0', hint: 'soma a Y só no desenho; os dados não mudam' },
+      { kind: 'select', key: 'lblPos', label: 'Rótulo junto à curva', value: s.label?.pos ?? 'none', options: [['none', 'Sem rótulo'], ['end', 'No fim da curva'], ['start', 'No começo da curva']] },
+      { kind: 'text', key: 'lblText', label: 'Texto do rótulo', value: s.label?.text ?? '', hint: 'vazio = o nome da curva' },
       { kind: 'color', key: 'color', label: 'Cor', value: colors.includes(s.color) || /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#000000' },
       { kind: 'heading', label: 'Linha' },
       { kind: 'select', key: 'lineStyle', label: 'Estilo', value: s.lineStyle, options: Object.entries(LINE_LABEL) },
@@ -689,15 +1283,32 @@ export class App {
       { kind: 'number', key: 'symbolSize', label: 'Tamanho', value: s.symbolSize },
       { kind: 'select', key: 'symbolFill', label: 'Preenchimento', value: s.symbolFill, options: [['solid', 'Cheio'], ['hollow', 'Vazado']] },
       { kind: 'check', key: 'errorBars', label: 'Mostrar barras de erro', value: s.errorBars },
+      { kind: 'heading', label: 'Colunas (barras)' },
+      { kind: 'color', key: 'fill', label: 'Preenchimento', value: s.fillColor ?? lighten(s.color) },
     ], {
       validate: (vv) => ((vv.lineWidth as number) > 0 && (vv.symbolSize as number) > 0 ? null : 'Espessura e tamanho devem ser positivos.'),
     });
     if (!v) return;
     this.beginChange();
+    // preenchimento que segue a cor da curva até o usuário escolher outro
+    s.fillColor = v.fill === (s.fillColor ?? lighten(s.color)) && !s.fillColor ? undefined : String(v.fill);
     Object.assign(s, {
       name: String(v.name), kind: v.kind, color: v.color, lineStyle: v.lineStyle, lineWidth: v.lineWidth,
       symbol: v.symbol, symbolSize: v.symbolSize, symbolFill: v.symbolFill, errorBars: v.errorBars,
     });
+    if (v.yOffset) s.yOffset = v.yOffset as number; else delete s.yOffset;
+    if (v.lblPos === 'none') delete s.label;
+    else s.label = { pos: v.lblPos as 'end' | 'start', ...(String(v.lblText).trim() ? { text: String(v.lblText).trim() } : {}) };
+    // outro painel: a curva muda de camada (a legenda de cada painel só mostra o que é dele)
+    const dest = allLayers(g)[Number(v.panel ?? li)] ?? l;
+    if (dest !== l) {
+      l.series = l.series.filter((x) => x !== s);
+      pruneBands(l);
+      dest.series.push(s);
+    }
+    // eixos extras: escolher o da direita (ou o do topo) cria o eixo, se ainda não houver
+    if (v.yax === 'right') { s.onY2 = true; dest.y2 ??= newAxis(s.name); } else delete s.onY2;
+    if (v.xax !== undefined) { if (v.xax === 'top') { s.onX2 = true; dest.x2 ??= { ...newAxis(), expr: '' }; } else delete s.onX2; }
     this.changed();
   }
 
@@ -723,20 +1334,32 @@ export class App {
       { kind: 'number', key: 'width', label: 'Largura (px)', value: g.width },
       { kind: 'number', key: 'height', label: 'Altura (px)', value: g.height },
       { kind: 'select', key: 'font', label: 'Fonte', value: g.fontFamily, options: ['Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Palatino', 'Verdana', 'Courier New'].map((f) => [f, f]) },
-      { kind: 'number', key: 'fontSize', label: 'Tamanho da fonte', value: g.fontSize },
+      { kind: 'heading', label: 'Tamanho do texto (px)' },
+      { kind: 'number', key: 'fontSize', label: 'Base', value: g.fontSize },
+      { kind: 'number', key: 'tickSize', label: 'Números dos eixos', value: g.tickSize ?? null, placeholder: 'igual à base' },
+      { kind: 'number', key: 'titleSize', label: 'Títulos dos eixos', value: g.titleSize ?? null, placeholder: 'igual à base' },
+      { kind: 'number', key: 'legendSize', label: 'Legenda', value: g.legendSize ?? null, placeholder: '80% da base' },
+      { kind: 'heading', label: 'Linhas' },
       { kind: 'number', key: 'axisWidth', label: 'Espessura dos eixos', value: g.axisWidth },
       { kind: 'check', key: 'comma', label: 'Vírgula decimal nos eixos', value: g.decimalComma },
       { kind: 'note', label: '1 px = 0,75 pt na exportação. Uma coluna de artigo (8,6 cm) tem ~325 px.' },
     ], {
       validate: (vv) => {
         if (!((vv.width as number) >= 100 && (vv.height as number) >= 80)) return 'A página deve ter pelo menos 100 × 80 px.';
-        if (!((vv.fontSize as number) >= 4 && (vv.fontSize as number) <= 72)) return 'Tamanho de fonte entre 4 e 72.';
+        for (const [k, nome] of [['fontSize', 'base'], ['tickSize', 'dos números'], ['titleSize', 'dos títulos'], ['legendSize', 'da legenda']] as const) {
+          const t = vv[k] as number | null;
+          if ((t === null && k === 'fontSize') || (t !== null && !(t >= 4 && t <= 72))) return `Tamanho de fonte ${nome} entre 4 e 72.`;
+        }
         return (vv.axisWidth as number) > 0 ? null : 'A espessura dos eixos deve ser positiva.';
       },
     });
     if (!v) return;
     this.beginChange();
     Object.assign(g, { width: v.width, height: v.height, fontFamily: v.font, fontSize: v.fontSize, axisWidth: v.axisWidth, decimalComma: v.comma });
+    // tamanhos em branco voltam a seguir o tamanho base (campo ausente no .fpj)
+    for (const k of ['tickSize', 'titleSize', 'legendSize'] as const) {
+      if (v[k] === null) delete g[k]; else g[k] = v[k] as number;
+    }
     this.changed();
   }
 
@@ -750,7 +1373,7 @@ export class App {
     return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('falha ao gerar a imagem'))), 'image/png'));
   }
 
-  async exportGraph(fmt: 'png' | 'svg'): Promise<void> {
+  async exportGraph(fmt: 'png' | 'svg' | 'pdf'): Promise<void> {
     const gi = this.graphItem;
     if (!gi) { void showError('Escolha um gráfico para exportar.'); return; }
     let scale = 4;
@@ -768,6 +1391,10 @@ export class App {
         const p = new SvgPainter(gi.graph.width, gi.graph.height);
         renderGraph(gi.graph, p, this.resolver());
         await writeText(path, p.toString());
+      } else if (fmt === 'pdf') {
+        const p = new PdfPainter(gi.graph.width, gi.graph.height);
+        renderGraph(gi.graph, p, this.resolver());
+        await writeBytes(path, await p.toBytes());
       } else {
         const blob = await this.renderPng(gi.graph, scale);
         await writeBytes(path, new Uint8Array(await blob.arrayBuffer()));

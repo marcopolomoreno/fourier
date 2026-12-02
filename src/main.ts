@@ -6,7 +6,7 @@ import { isMac, onCloseRequested, onDropFiles, onOpenFiles } from './platform';
 const $ = (id: string) => document.getElementById(id)!;
 document.body.classList.toggle('mac', isMac);
 
-const app = new App($('explorer'), $('sheet-view'), $('graph-view'), $('report-view'), $('empty-view'), $('status'));
+const app = new App($('explorer'), $('content'), $('empty-view'), $('status'));
 
 for (const btn of document.querySelectorAll<HTMLButtonElement>('#toolbar [data-cmd]')) {
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // não rouba o foco da planilha

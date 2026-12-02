@@ -12,7 +12,8 @@ export interface Painter {
   measure(text: string, font: Font): number;
   /** Linha poligonal; `pts` = [x0, y0, x1, y1, …]; NaN quebra a linha. */
   polyline(pts: ArrayLike<number>, stroke: Stroke): void;
-  polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null): void;
+  /** `opacity` (0–1, padrão 1) vale só para o preenchimento. */
+  polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null, opacity?: number): void;
   circle(cx: number, cy: number, r: number, fill: string | null, stroke: Stroke | null): void;
   rect(x: number, y: number, w: number, h: number, fill: string | null, stroke: Stroke | null): void;
   /** Texto com a linha de base em y, alinhado à esquerda em x. */

@@ -2,7 +2,8 @@
  * Desenha um gráfico (modelo de `model.ts`) num Painter e devolve a geometria de cada camada,
  * usada pela tela para converter cliques em coordenadas e saber o que foi clicado.
  */
-import type { Axis, Graph, Layer, Series, SymbolShape } from './model';
+import { compile } from '../core/expr';
+import { cellOf, fontSizes, type Band, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type SymbolShape, type TextNote, type TopAxis } from './model';
 import { dashFor, type Font, type Painter, type Stroke } from './painter';
 import { parseRich, SCRIPT_SCALE, SCRIPT_SHIFT } from './richtext';
 import { autoRange, mapper, niceStep, tickLabel, ticksFor } from './scale';
@@ -31,14 +32,84 @@ export interface LayerGeom {
   legendRect: Rect | null;
   /** Pontos de cada curva em pixels (para achar a curva clicada). */
   seriesPx: Map<string, Float64Array>;
+  /** Eixo Y da direita, se a camada tem duplo eixo. */
+  y2?: { range: [number, number]; fromPy: (py: number) => number; rect: Rect };
+  /** Eixo X do topo; `linked` = calculado a partir do X de baixo (zoom não o altera). */
+  x2?: { range: [number, number]; linked: boolean; fromPx: (px: number) => number; rect: Rect };
 }
 
 const TICK = 8, MINOR = 4;
 const BLACK = '#000';
 
-export function renderGraph(g: Graph, painter: Painter, resolve: Resolver): LayerGeom[] {
+/** Resolvedor que já aplica o deslocamento vertical de cada curva (extensão dos eixos, faixas, tudo). */
+function withOffsets(resolve: Resolver): Resolver {
+  return (s) => {
+    const d = resolve(s);
+    const off = s.yOffset;
+    if (!d || !off || !Number.isFinite(off)) return d;
+    return { ...d, y: Array.from(d.y, (v) => v + off) };
+  };
+}
+
+export function renderGraph(g: Graph, painter: Painter, rawResolve: Resolver): LayerGeom[] {
+  const resolve = withOffsets(rawResolve);
   painter.rect(0, 0, g.width, g.height, '#fff', null);
-  return g.layers.map((layer) => renderLayer(g, layer, painter, resolve));
+  const spec = panelSpec(g);
+  const main = spec ? renderGrid(g, painter, resolve, spec) : g.layers.map((layer, li) => renderLayer(g, layer, painter, resolve, { label: panelLabel(g, li) }));
+  const geoms = [...main, ...renderInsets(g, painter, resolve, main)];
+  drawNotes(g, painter);
+  return geoms;
+}
+
+// ---------------------------------------------------------------- textos livres
+
+const NOTE_PAD = 4, NOTE_LINE = 1.3;
+
+/** Retângulo (px da página) e linhas de um texto livre; usado para desenhar e para achar o clique. */
+export function noteLayout(p: Painter, g: Graph, t: TextNote): { rect: Rect; lines: string[]; font: Font } {
+  const font: Font = { family: g.fontFamily, size: t.size ?? g.fontSize, bold: t.bold, italic: t.italic };
+  const lines = t.text.split('\n');
+  const w = Math.max(...lines.map((s) => richWidth(p, s, font)), font.size * 0.5);
+  const h = lines.length * font.size * NOTE_LINE;
+  const x0 = t.x * g.width - (t.align === 'center' ? w / 2 : t.align === 'right' ? w : 0);
+  const pad = t.frame ? NOTE_PAD : 0;
+  return { rect: { x: x0 - pad, y: t.y * g.height - pad, w: w + 2 * pad, h: h + 2 * pad }, lines, font };
+}
+
+function drawNotes(g: Graph, p: Painter): void {
+  for (const t of g.texts ?? []) {
+    if (!t.text.trim()) continue;
+    const { rect, lines, font } = noteLayout(p, g, t);
+    if (t.frame) p.rect(rect.x, rect.y, rect.w, rect.h, '#fff', { color: '#000', width: 0.8 });
+    const pad = t.frame ? NOTE_PAD : 0;
+    const ax = t.align === 'center' ? rect.x + rect.w / 2 : t.align === 'right' ? rect.x + rect.w - pad : rect.x + pad;
+    lines.forEach((s, i) => drawRich(p, s, ax, rect.y + pad + i * font.size * NOTE_LINE, font, t.color, t.align, 'top'));
+  }
+}
+
+/** Gráficos inseridos: retângulo da região no painel, fundo branco e fonte menor. */
+function renderInsets(g: Graph, p: Painter, resolve: Resolver, main: LayerGeom[]): LayerGeom[] {
+  const insets = (g.insets ?? []).filter((l) => l.box);
+  // retângulo tracejado no painel de origem, onde o inserido amplia (antes dele, que pode cobri-lo)
+  for (const l of insets) {
+    const parent = main[l.inset?.parent ?? 0];
+    if (!l.inset?.region || !parent) continue;
+    const xr = axisRange(l, resolve, 'x'), yr = axisRange(l, resolve, 'y');
+    const [xa, ya] = parent.toPx(xr[0], yr[0]), [xb, yb] = parent.toPx(xr[1], yr[1]);
+    if (![xa, ya, xb, yb].every(Number.isFinite)) continue;
+    const bx = parent.box;
+    p.clip(bx.x - 0.5, bx.y - 0.5, bx.w + 1, bx.h + 1);
+    p.rect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya), null, { color: '#555', width: 0.8, dash: [4, 3] });
+    p.unclip();
+  }
+  const fs = fontSizes(g);
+  return insets.map((l) => {
+    const k = l.inset?.fontScale ?? 0.75;
+    const gi: Graph = { ...g, fontSize: g.fontSize * k, tickSize: fs.ticks * k, titleSize: fs.title * k, legendSize: fs.legend * k, axisWidth: Math.max(0.75, g.axisWidth * Math.max(k, 0.8)) };
+    const b = l.box!;
+    p.rect(b.x * g.width, b.y * g.height, b.w * g.width, b.h * g.height, '#fff', null);
+    return renderLayer(gi, l, p, resolve, {});
+  });
 }
 
 // ---------------------------------------------------------------- texto rico
@@ -72,19 +143,78 @@ export function drawRich(p: Painter, src: string, x: number, y: number, font: Fo
 
 // ---------------------------------------------------------------- faixas
 
-function dataExtent(layer: Layer, resolve: Resolver, axis: 'x' | 'y', log: boolean): [number, number] | null {
+/** Ponto (em pixels) onde ancorar o rótulo: o último (ou primeiro) ponto visível da curva em x. */
+export function labelAnchor(px: ArrayLike<number>, box: Rect, pos: 'end' | 'start'): [number, number] | null {
+  let best: [number, number] | null = null;
+  for (let i = 0; i + 1 < px.length; i += 2) {
+    const x = px[i], y = px[i + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h) continue;
+    if (!best || (pos === 'end' ? x >= best[0] : x <= best[0])) best = [x, y];
+  }
+  return best;
+}
+
+/** Uma borda de faixa: pontos em coordenadas de dados, em ordem crescente de x. */
+interface Edge { x: number[]; y: number[] }
+export interface BandEdges { a: Edge; b: Edge; sa: Series; sb: Series }
+
+function sortedEdge(x: ArrayLike<number>, y: (i: number) => number, n: number): Edge {
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) if (Number.isFinite(x[i]) && Number.isFinite(y(i))) idx.push(i);
+  idx.sort((i, j) => x[i] - x[j]);
+  return { x: idx.map((i) => x[i]), y: idx.map((i) => y(i)) };
+}
+
+/**
+ * As duas bordas de uma faixa, ou null se ela não se aplica (curva ausente ou oculta, sem coluna
+ * de erro, valor fixo inválido). Em `between` as curvas não precisam ter os mesmos x.
+ */
+export function bandEdges(layer: Layer, band: Band, resolve: Resolver): BandEdges | null {
+  if (!band.visible) return null;
+  const sa = layer.series.find((s) => s.id === band.a);
+  if (!sa) return null;
+  const da = resolve(sa);
+  if (!da) return null;
+  const na = Math.min(da.x.length, da.y.length);
+  if (band.kind === 'between') {
+    const sb = layer.series.find((s) => s.id === band.b);
+    const db = sb && resolve(sb);
+    if (!sb || !db) return null;
+    return { a: sortedEdge(da.x, (i) => da.y[i], na), b: sortedEdge(db.x, (i) => db.y[i], Math.min(db.x.length, db.y.length)), sa, sb };
+  }
+  let half: (i: number) => number;
+  if (band.kind === 'fixed') {
+    const dl = Math.abs(band.delta ?? 0);
+    if (!(dl > 0)) return null;
+    half = () => dl;
+  } else {
+    const e = da.yErr;
+    if (!e) return null;
+    half = (i) => (Number.isFinite(e[i]) ? Math.abs(e[i]) : NaN);
+  }
+  return {
+    a: sortedEdge(da.x, (i) => da.y[i] + half(i), na),
+    b: sortedEdge(da.x, (i) => da.y[i] - half(i), na),
+    sa, sb: sa,
+  };
+}
+
+function dataExtent(series: Series[], resolve: Resolver, axis: 'x' | 'y', log: boolean): [number, number] | null {
   let lo = Infinity, hi = -Infinity;
-  for (const s of layer.series) {
+  for (const s of series) {
     if (!s.visible) continue;
     const d = resolve(s);
     if (!d) continue;
     const v = axis === 'x' ? d.x : d.y;
     const other = axis === 'x' ? d.y : d.x;
     const e = s.errorBars ? (axis === 'x' ? d.xErr : d.yErr) : null;
+    const half = s.kind === 'bar' && axis === 'x' ? barWidth(d.x) / 2 : 0;
+    if (s.kind === 'bar' && axis === 'y' && !log) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
     for (let i = 0; i < v.length; i++) {
       const a = v[i];
       if (!Number.isFinite(a) || !Number.isFinite(other[i])) continue;
-      const err = e && Number.isFinite(e[i]) ? Math.abs(e[i]) : 0;
+      const err = e && Number.isFinite(e[i]) ? Math.abs(e[i]) : half;
       const a0 = a - err, a1 = a + err;
       if (log) {
         if (a1 > 0) { lo = Math.min(lo, a0 > 0 ? a0 : a); hi = Math.max(hi, a1); }
@@ -94,21 +224,42 @@ function dataExtent(layer: Layer, resolve: Resolver, axis: 'x' | 'y', log: boole
   return lo <= hi ? [lo, hi] : null;
 }
 
+export type AxisWhich = 'x' | 'y' | 'x2' | 'y2';
+
+/** Eixo `which` da camada (os extras podem não existir). */
+export const axisOf = (layer: Layer, which: AxisWhich): Axis | null | undefined =>
+  which === 'x' ? layer.xAxis : which === 'y' ? layer.yAxis : which === 'x2' ? layer.x2 : layer.y2;
+
 /** Faixa do eixo: a fixada pelo usuário ou a automática (com folga para símbolos). */
-export function axisRange(layer: Layer, resolve: Resolver, which: 'x' | 'y'): [number, number] {
-  const ax = which === 'x' ? layer.xAxis : layer.yAxis;
+export function axisRange(layer: Layer, resolve: Resolver, which: AxisWhich): [number, number] {
+  const ax = axisOf(layer, which) ?? layer.xAxis;
+  const dim = which[0] as 'x' | 'y';
+  const mine = layer.series.filter((s) => (which === 'x' ? !usesX2(layer, s) : which === 'y' ? !usesY2(layer, s) : which === 'x2' ? usesX2(layer, s) : usesY2(layer, s)));
   const log = ax.scale === 'log';
   let range: [number, number];
   if (ax.min !== null && ax.max !== null && ax.max !== ax.min && (!log || (ax.min > 0 && ax.max > 0))) {
     range = [ax.min, ax.max];
   } else {
-    const ext = dataExtent(layer, resolve, which, log);
+    let ext = dataExtent(mine, resolve, dim, log);
+    if (dim === 'y') {
+      // faixas de erro (e valor fixo) podem passar dos pontos das curvas
+      for (const band of layer.bands ?? []) {
+        const be = bandEdges(layer, band, resolve);
+        if (!be) continue;
+        for (const [sr, e] of [[be.sa, be.a], [be.sb, be.b]] as const) {
+          if (!mine.includes(sr)) continue;
+          for (const v of e.y) if (!log || v > 0) ext = ext ? [Math.min(ext[0], v), Math.max(ext[1], v)] : [v, v];
+        }
+      }
+    }
     if (!ext) range = log ? [1, 10] : [0, 1];
     else {
-      const [lo, hi] = ext;
+      let [lo, hi] = ext;
+      // resíduos: faixa simétrica em torno do zero
+      if (layer.role === 'residuals' && dim === 'y' && !log) { const a = Math.max(Math.abs(lo), Math.abs(hi)) || 1; lo = -a; hi = a; }
       range = autoRange(lo, hi, log);
       // símbolos encostados na moldura: meio passo de folga só no lado em que encostam
-      const symbols = layer.series.some((s) => s.visible && s.kind !== 'line');
+      const symbols = mine.some((s) => s.visible && (s.kind === 'scatter' || s.kind === 'linesymbol'));
       if (symbols && !log && hi > lo) {
         const half = niceStep(range[1] - range[0], 5) / 2;
         const tol = (range[1] - range[0]) * 0.01;
@@ -125,107 +276,408 @@ export function axisRange(layer: Layer, resolve: Resolver, which: 'x' | 'y'): [n
 
 // ---------------------------------------------------------------- camada
 
-function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver): LayerGeom {
-  const font: Font = { family: g.fontFamily, size: g.fontSize };
-  const xr = axisRange(layer, resolve, 'x');
-  const yr = axisRange(layer, resolve, 'y');
-  const xlog = layer.xAxis.scale === 'log', ylog = layer.yAxis.scale === 'log';
+type Ticks = ReturnType<typeof ticksFor>;
+interface Margins { left: number; right: number; top: number; bottom: number }
 
-  // ticks com um comprimento provisório, para medir os números e calcular as margens
-  const provisional = { w: g.width * 0.75, h: g.height * 0.75 };
-  let xt = ticksFor(layer.xAxis, xr[0], xr[1], provisional.w);
-  let yt = ticksFor(layer.yAxis, yr[0], yr[1], provisional.h);
-  const labelsOf = (t: typeof xt, log: boolean) => t.major.map((v) => tickLabel(v, t.step, log, g.decimalComma));
-  const outX = layer.xAxis.ticks !== 'in' ? TICK : 0, outY = layer.yAxis.ticks !== 'in' ? TICK : 0;
-  const gap = font.size * 0.45;
+const labelsOf = (g: Graph, t: Ticks, log: boolean) => t.major.map((v) => tickLabel(v, t.step, log, g.decimalComma));
+
+/** Eixos extras de uma camada: Y da direita e X do topo, com suas faixas. */
+interface Sec {
+  y2?: { ax: Axis; r: [number, number] };
+  x2?: { ax: TopAxis; r: [number, number]; f: ((x: number) => number) | null };
+}
+
+/** Eixos extras (se válidos) para a faixa `xr` do X de baixo. */
+function secondary(layer: Layer, resolve: Resolver, xr: [number, number]): Sec {
+  const sec: Sec = {};
+  if (layer.y2) sec.y2 = { ax: layer.y2, r: axisRange(layer, resolve, 'y2') };
+  const t = layer.x2;
+  if (t) {
+    if (t.expr.trim()) {
+      try {
+        const f = compile(t.expr).bind(['x']);
+        const fx = (x: number) => f([x]);
+        // faixa pelos valores finitos de f ao longo do X de baixo (1/x com o X começando em 0, por exemplo)
+        const logX = layer.xAxis.scale === 'log' && xr[0] > 0;
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i <= 100; i++) {
+          const u = i / 100;
+          const v = fx(logX ? xr[0] * Math.pow(xr[1] / xr[0], u) : xr[0] + (xr[1] - xr[0]) * u);
+          if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        }
+        if (lo < hi && (t.scale !== 'log' || lo > 0)) sec.x2 = { ax: t, r: [lo, hi], f: fx };
+      } catch { /* expressão inválida: o eixo do topo não aparece */ }
+    } else sec.x2 = { ax: t, r: axisRange(layer, resolve, 'x2'), f: null };
+  }
+  return sec;
+}
+
+const secTicks = (sec: Sec, w: number, h: number) => ({
+  y2: sec.y2 && ticksFor(sec.y2.ax, sec.y2.r[0], sec.y2.r[1], h),
+  x2: sec.x2 && ticksFor(sec.x2.ax, sec.x2.r[0], sec.x2.r[1], w),
+});
+
+/** Margens em volta dos eixos para caber números e títulos (`showX`: números e título do X). */
+function autoMargins(g: Graph, p: Painter, xAxis: Axis, yAxis: Axis, xt: Ticks, yt: Ticks, showX: boolean,
+  sec: Sec = {}, st: ReturnType<typeof secTicks> = { y2: undefined, x2: undefined }): Margins {
+  const fs = fontSizes(g);
+  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const gap = fs.ticks * 0.45, pad = fs.base * 0.5;
+  const outX = xAxis.ticks !== 'in' ? TICK : 0, outY = yAxis.ticks !== 'in' ? TICK : 0;
+  const yLabelW = Math.max(0, ...labelsOf(g, yt, yAxis.scale === 'log').map((s) => richWidth(p, s, font)));
+  const xlabels = labelsOf(g, xt, xAxis.scale === 'log');
+  const lastXW = xlabels.length ? richWidth(p, xlabels[xlabels.length - 1], font) : 0;
+  let right = Math.max(pad * 1.5, showX ? lastXW / 2 + 4 : 0), top = Math.max(pad, fs.ticks * 0.7);
+  if (sec.y2 && st.y2) {
+    const w2 = Math.max(0, ...labelsOf(g, st.y2, sec.y2.ax.scale === 'log').map((s) => richWidth(p, s, font)));
+    right = Math.max(right, pad + (sec.y2.ax.title ? fs.title * 1.25 + gap : 0) + w2 + gap + (sec.y2.ax.ticks !== 'in' ? TICK : 0));
+  }
+  if (sec.x2) top = Math.max(top, pad + (sec.x2.ax.title ? fs.title * 1.25 + gap : 0) + fs.ticks * 1.05 + gap + (sec.x2.ax.ticks !== 'in' ? TICK : 0));
+  return {
+    left: pad + (yAxis.title ? fs.title * 1.25 + gap : 0) + yLabelW + gap + outY,
+    bottom: showX ? pad + (xAxis.title ? fs.title * 1.25 + gap : 0) + fs.ticks * 1.05 + gap + outX : pad,
+    top, right,
+  };
+}
+
+/**
+ * Painéis em grade (a pilha é a grade de uma coluna). Com X compartilhado, cada coluna tem uma
+ * faixa e ticks em X só (os da camada de baixo da coluna) e números e título do X só nela; sem
+ * compartilhar, cada painel tem o seu X. A margem esquerda é única por coluna, para os eixos Y de
+ * uma coluna ficarem alinhados.
+ */
+function renderGrid(g: Graph, p: Painter, resolve: Resolver, spec: PanelSpec): LayerGeom[] {
+  const { cols, rows } = spec;
+  const owner = (li: number) => xOwner(g, li);
+  // o eixo X do topo só existe nos painéis da primeira linha
+  const eff = g.layers.map((l, li) => (l.x2 && cellOf(spec, li).row > 0 ? { ...l, x2: null } : l));
+  const showX = (li: number) => !spec.shareX || owner(li) === li;
+  const xAxisOf = g.layers.map((l, li) => g.layers[owner(li)].xAxis ?? l.xAxis);
+  const colOf = (li: number) => cellOf(spec, li).col;
+  const rowOf = (li: number) => cellOf(spec, li).row;
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+
+  // faixas: X por coluna (ou por painel), Y por painel
+  const xrs: [number, number][] = g.layers.map((_l, li) => {
+    if (!spec.shareX) return axisRange(eff[li], resolve, 'x');
+    const members = eff.filter((_, k) => colOf(k) === colOf(li));
+    return axisRange({ ...eff[owner(li)], x2: null, series: members.flatMap((m) => m.series.filter((s) => !usesX2(m, s))) }, resolve, 'x');
+  });
+  const yrs = eff.map((l) => axisRange(l, resolve, 'y'));
+  const secs = eff.map((l, li) => secondary(l, resolve, xrs[li]));
+
+  // margens de cada painel (com um tamanho provisório) e o máximo por coluna / linha
+  const margins = g.layers.map((l, li) => {
+    const w = (g.width * 0.75 * spec.colWeights[colOf(li)]) / sum(spec.colWeights);
+    const h = (g.height * 0.75 * spec.rowWeights[rowOf(li)]) / sum(spec.rowWeights);
+    const xt = ticksFor(xAxisOf[li], xrs[li][0], xrs[li][1], w);
+    const yt = ticksFor(l.yAxis, yrs[li][0], yrs[li][1], h);
+    return autoMargins(g, p, xAxisOf[li], l.yAxis, xt, yt, showX(li), secs[li], secTicks(secs[li], w, h));
+  });
+  const inCol = (c: number) => margins.filter((_, li) => colOf(li) === c);
+  const inRow = (r: number) => margins.filter((_, li) => rowOf(li) === r);
+  const left = Array.from({ length: cols }, (_, c) => Math.max(...inCol(c).map((m) => m.left)));
+  const right = Array.from({ length: cols }, (_, c) => Math.max(...inCol(c).map((m) => m.right)));
+  const top = Math.max(...inRow(0).map((m) => m.top));
+  const bottom = Math.max(...inRow(rows - 1).map((m) => m.bottom));
+  // entre linhas: o espaço pedido; sem X compartilhado, mais o que os números do X ocupam
+  const gapAfter = Array.from({ length: Math.max(0, rows - 1) }, (_, r) =>
+    spec.shareX ? spec.gapY : spec.gapY + Math.max(...inRow(r).map((m) => m.bottom)) + Math.max(...inRow(r + 1).map((m) => m.top)));
+
+  const Wtot = Math.max(40 * cols, g.width - sum(left) - sum(right) - spec.gapX * (cols - 1));
+  const Htot = Math.max(30 * rows, g.height - top - bottom - sum(gapAfter));
+  const colX: number[] = [], colW: number[] = [];
+  let x = 0;
+  for (let c = 0; c < cols; c++) {
+    colW[c] = (Wtot * spec.colWeights[c]) / sum(spec.colWeights);
+    colX[c] = x + left[c];
+    x += left[c] + colW[c] + right[c] + spec.gapX;
+  }
+  const rowY: number[] = [], rowH: number[] = [];
+  let y = top;
+  for (let r = 0; r < rows; r++) {
+    rowH[r] = (Htot * spec.rowWeights[r]) / sum(spec.rowWeights);
+    rowY[r] = y;
+    y += rowH[r] + (gapAfter[r] ?? 0);
+  }
+  return eff.map((l, li) => {
+    const box: Rect = { x: colX[colOf(li)], y: rowY[rowOf(li)], w: colW[colOf(li)], h: rowH[rowOf(li)] };
+    return renderLayer(g, l, p, resolve, {
+      box, xr: xrs[li], yr: yrs[li], sec: secs[li], xAxis: xAxisOf[li], xLabels: showX(li),
+      trimTop: rowOf(li) > 0 && spec.shareX, label: panelLabel(g, li),
+    });
+  });
+}
+
+interface LayerOpts {
+  box?: Rect;
+  xr?: [number, number];
+  yr?: [number, number];
+  /** Eixos extras já calculados (senão, calcula). */
+  sec?: Sec;
+  /** Eixo X que vale para esta camada (o da camada de baixo, se empilhadas). */
+  xAxis?: Axis;
+  /** Desenhar números e título do eixo X (falso nos painéis de cima de uma pilha). */
+  xLabels?: boolean;
+  /** Omitir o número do Y rente à borda de cima (encostaria no painel de cima). */
+  trimTop?: boolean;
+  /** Rótulo do painel (“(a)”); vazio = nenhum. */
+  label?: string;
+}
+
+function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: LayerOpts): LayerGeom {
+  const fs = fontSizes(g);
+  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const titleFont: Font = { family: g.fontFamily, size: fs.title };
+  const xAxis = o.xAxis ?? layer.xAxis, yAxis = layer.yAxis;
+  const showX = o.xLabels ?? true;
+  const xr = o.xr ?? axisRange(layer, resolve, 'x');
+  const yr = o.yr ?? axisRange(layer, resolve, 'y');
+  const sec = o.sec ?? secondary(layer, resolve, xr);
+  const xlog = xAxis.scale === 'log', ylog = yAxis.scale === 'log';
+  const outX = xAxis.ticks !== 'in' ? TICK : 0, outY = yAxis.ticks !== 'in' ? TICK : 0;
+  const gap = fs.ticks * 0.45;
 
   let box: Rect;
-  if (layer.box) {
+  if (o.box) box = o.box;
+  else if (layer.box) {
     box = { x: layer.box.x * g.width, y: layer.box.y * g.height, w: layer.box.w * g.width, h: layer.box.h * g.height };
   } else {
-    const ylabels = labelsOf(yt, ylog);
-    const yLabelW = Math.max(0, ...ylabels.map((s) => richWidth(p, s, font)));
-    const xlabels = labelsOf(xt, xlog);
-    const lastXW = xlabels.length ? richWidth(p, xlabels[xlabels.length - 1], font) : 0;
-    const pad = font.size * 0.5;
-    const left = pad + (layer.yAxis.title ? font.size * 1.25 + gap : 0) + yLabelW + gap + outY;
-    const bottom = pad + (layer.xAxis.title ? font.size * 1.25 + gap : 0) + font.size * 1.05 + gap + outX;
-    const top = Math.max(pad, font.size * 0.7);
-    const right = Math.max(pad * 1.5, lastXW / 2 + 4);
-    box = { x: left, y: top, w: Math.max(40, g.width - left - right), h: Math.max(40, g.height - top - bottom) };
+    // ticks com um comprimento provisório, para medir os números e calcular as margens
+    const w0 = g.width * 0.75, h0 = g.height * 0.75;
+    const m = autoMargins(g, p, xAxis, yAxis, ticksFor(xAxis, xr[0], xr[1], w0), ticksFor(yAxis, yr[0], yr[1], h0), true, sec, secTicks(sec, w0, h0));
+    box = { x: m.left, y: m.top, w: Math.max(40, g.width - m.left - m.right), h: Math.max(40, g.height - m.top - m.bottom) };
   }
-  xt = ticksFor(layer.xAxis, xr[0], xr[1], box.w);
-  yt = ticksFor(layer.yAxis, yr[0], yr[1], box.h);
+  const xt = ticksFor(xAxis, xr[0], xr[1], box.w);
+  const yt = ticksFor(yAxis, yr[0], yr[1], box.h);
+  const st2 = secTicks(sec, box.w, box.h);
 
   const mx = mapper(xr[0], xr[1], box.x, box.x + box.w, xlog);
   const my = mapper(yr[0], yr[1], box.y + box.h, box.y, ylog);
   const toPx = (x: number, y: number): [number, number] => [mx.to(x), my.to(y)];
   const fromPx = (px: number, py: number): [number, number] => [mx.from(px), my.from(py)];
+
+  // eixos extras: Y da direita (escala própria) e X do topo (própria, ou função do X de baixo)
+  const y2log = sec.y2?.ax.scale === 'log', x2log = sec.x2?.ax.scale === 'log';
+  const my2 = sec.y2 ? mapper(sec.y2.r[0], sec.y2.r[1], box.y + box.h, box.y, y2log) : my;
+  let mx2: { to: (v: number) => number; from: (px: number) => number } = mx;
+  if (sec.x2?.f) {
+    const f = sec.x2.f;
+    const fpx = (px: number) => f(mx.from(px));
+    const inc = fpx(box.x + box.w) >= fpx(box.x);
+    // valor → pixel por bisecção (a função é monótona); fora da faixa → NaN
+    const to = (v: number): number => {
+      let a = box.x, b = box.x + box.w;
+      const fa = fpx(a), fb = fpx(b);
+      if ((v - fa) * (v - fb) > 0) return NaN;
+      for (let i = 0; i < 60; i++) { const m = (a + b) / 2; if ((fpx(m) < v) === inc) a = m; else b = m; }
+      return (a + b) / 2;
+    };
+    mx2 = { to, from: fpx };
+  } else if (sec.x2) mx2 = mapper(sec.x2.r[0], sec.x2.r[1], box.x, box.x + box.w, x2log);
   const axisStroke: Stroke = { color: BLACK, width: g.axisWidth, cap: 'square' };
+
+  // eixo do topo por função (1/x, por exemplo): os ticks podem se amontoar onde a função varia
+  // depressa; ficam só os que não se sobrepõem
+  let x2t = st2.x2;
+  if (sec.x2?.f && x2t) {
+    const f = sec.x2;
+    const thin = (t: Ticks): Ticks => {
+      const labels = labelsOf(g, t, x2log);
+      const pts = t.major.map((v, i) => ({ v, px: mx2.to(v), w: richWidth(p, labels[i], font) })).filter((q) => Number.isFinite(q.px)).sort((a, b) => a.px - b.px);
+      let end = -Infinity;
+      const major: number[] = [];
+      for (const q of pts) if (q.px - q.w / 2 >= end + 8) { major.push(q.v); end = q.px + q.w / 2; }
+      let last = -Infinity;
+      const minor = t.minor.map((v) => ({ v, px: mx2.to(v) })).filter((q) => Number.isFinite(q.px)).sort((a, b) => a.px - b.px)
+        .filter((q) => (q.px - last >= 5 ? ((last = q.px), true) : false)).map((q) => q.v);
+      return { ...t, major, minor };
+    };
+    x2t = thin(x2t);
+    // quase tudo caiu no mesmo canto: tenta uma grade bem mais fina e escolhe os que cabem
+    if (x2t.major.length < 3) {
+      const dense = thin(ticksFor({ ...f.ax, step: null }, f.r[0], f.r[1], box.w * 6));
+      if (dense.major.length > x2t.major.length) x2t = dense;
+    }
+  }
 
   // grade
   const gridStroke: Stroke = { color: '#d0d0d0', width: 0.8 };
-  if (layer.xAxis.grid) for (const v of xt.major) { const x = mx.to(v); p.polyline([x, box.y, x, box.y + box.h], gridStroke); }
-  if (layer.yAxis.grid) for (const v of yt.major) { const y = my.to(v); p.polyline([box.x, y, box.x + box.w, y], gridStroke); }
+  if (xAxis.grid) for (const v of xt.major) { const x = mx.to(v); p.polyline([x, box.y, x, box.y + box.h], gridStroke); }
+  if (yAxis.grid) for (const v of yt.major) { const y = my.to(v); p.polyline([box.x, y, box.x + box.w, y], gridStroke); }
+  if (sec.x2?.ax.grid && x2t) for (const v of x2t.major) { const x = mx2.to(v); if (Number.isFinite(x)) p.polyline([x, box.y, x, box.y + box.h], gridStroke); }
+  if (sec.y2?.ax.grid && st2.y2) for (const v of st2.y2.major) { const y = my2.to(v); p.polyline([box.x, y, box.x + box.w, y], gridStroke); }
 
-  // curvas
+  // resíduos: linha do zero
+  if (layer.role === 'residuals' && !ylog && yr[0] < 0 && yr[1] > 0) {
+    const y0 = my.to(0);
+    p.polyline([box.x, y0, box.x + box.w, y0], { color: '#808080', width: 1, dash: [5, 4] });
+  }
+
+  // faixas sombreadas (atrás das curvas), cada borda nos eixos da sua curva
+  p.clip(box.x - 0.5, box.y - 0.5, box.w + 1, box.h + 1);
+  for (const band of layer.bands ?? []) {
+    const be = bandEdges(layer, band, resolve);
+    if (!be) continue;
+    const mapEdge = (e: Edge, sr: Series): number[] => {
+      const top = usesX2(layer, sr) && !!sec.x2, right = usesY2(layer, sr) && !!sec.y2;
+      const fx = (top ? mx2 : mx).to, fy = (right ? my2 : my).to;
+      const lx = top ? x2log : xlog, ly = right ? y2log : ylog;
+      const out: number[] = [];
+      e.x.forEach((x, i) => {
+        if (lx && x <= 0) return;
+        // log: valor não positivo vai para a borda de baixo do gráfico
+        const y = ly && e.y[i] <= 0 ? NaN : e.y[i];
+        const py = Number.isFinite(y) ? fy(y) : box.y + box.h;
+        const px = fx(x);
+        if (Number.isFinite(px) && Number.isFinite(py)) out.push(px, py);
+      });
+      return out;
+    };
+    const A = mapEdge(be.a, be.sa), B = mapEdge(be.b, be.sb);
+    if (A.length < 2 || B.length < 2) continue;
+    const rev: number[] = [];
+    for (let i = B.length - 2; i >= 0; i -= 2) rev.push(B[i], B[i + 1]);
+    p.polygon([...A, ...rev], band.color, null, Math.min(1, Math.max(0, band.opacity)));
+    if (band.edge) {
+      const st: Stroke = { color: band.color, width: 0.8 };
+      p.polyline(A, st);
+      p.polyline(B, st);
+    }
+  }
+  p.unclip();
+
+  // curvas (cada uma no seu par de eixos)
   const seriesPx = new Map<string, Float64Array>();
   p.clip(box.x - 0.5, box.y - 0.5, box.w + 1, box.h + 1);
   for (const s of layer.series) {
     if (!s.visible) continue;
     const d = resolve(s);
     if (!d) continue;
-    seriesPx.set(s.id, drawSeries(p, s, d, mx.to, my.to, xlog, ylog, box));
+    const top = usesX2(layer, s) && !!sec.x2, right = usesY2(layer, s) && !!sec.y2;
+    seriesPx.set(s.id, drawSeries(p, s, d, (top ? mx2 : mx).to, (right ? my2 : my).to, top ? x2log : xlog, right ? y2log : ylog, box));
   }
   p.unclip();
 
-  // moldura e ticks nos quatro lados
+  // rótulos junto às curvas (dentro da moldura, na cor da curva)
+  for (const s of layer.series) {
+    const px = seriesPx.get(s.id);
+    const text = s.label && (s.label.text?.trim() || s.name);
+    if (!px || !s.label || !text) continue;
+    const at = labelAnchor(px, box, s.label.pos);
+    if (!at) continue;
+    const lf: Font = { family: g.fontFamily, size: fs.legend };
+    const end = s.label.pos === 'end';
+    const x = end ? Math.min(at[0], box.x + box.w - 4) : Math.max(at[0], box.x + 4);
+    const y = Math.max(at[1] - lf.size * 0.45, box.y + lf.size);
+    drawRich(p, text, x, y, lf, s.color, end ? 'right' : 'left', 'baseline');
+  }
+
+  // moldura e ticks nos quatro lados (o da direita e o do topo repetem os da esquerda e de baixo,
+  // a não ser que a camada tenha eixo extra)
   p.rect(box.x, box.y, box.w, box.h, null, axisStroke);
   const tickStroke: Stroke = { color: BLACK, width: g.axisWidth };
   const minorStroke: Stroke = { color: BLACK, width: Math.max(0.75, g.axisWidth * 0.75) };
-  const ticks = (vals: number[], len: number, dir: Axis['ticks'], horizontal: boolean, st: Stroke) => {
+  const side = (vals: number[], pos: (v: number) => number, len: number, dir: Axis['ticks'], at: 'bottom' | 'top' | 'left' | 'right', st: Stroke) => {
     const inn = dir === 'out' ? 0 : len, out = dir === 'in' ? 0 : len;
     const segs: number[] = [];
     for (const v of vals) {
-      if (horizontal) {
-        const x = mx.to(v);
-        if (x < box.x - 0.5 || x > box.x + box.w + 0.5) continue;
-        segs.push(x, box.y + box.h + out, x, box.y + box.h - inn, NaN, NaN, x, box.y - out, x, box.y + inn, NaN, NaN);
+      const q = pos(v);
+      if (!Number.isFinite(q)) continue;
+      if (at === 'bottom' || at === 'top') {
+        if (q < box.x - 0.5 || q > box.x + box.w + 0.5) continue;
+        if (at === 'bottom') segs.push(q, box.y + box.h + out, q, box.y + box.h - inn, NaN, NaN);
+        else segs.push(q, box.y - out, q, box.y + inn, NaN, NaN);
       } else {
-        const y = my.to(v);
-        if (y < box.y - 0.5 || y > box.y + box.h + 0.5) continue;
-        segs.push(box.x - out, y, box.x + inn, y, NaN, NaN, box.x + box.w + out, y, box.x + box.w - inn, y, NaN, NaN);
+        if (q < box.y - 0.5 || q > box.y + box.h + 0.5) continue;
+        if (at === 'left') segs.push(box.x - out, q, box.x + inn, q, NaN, NaN);
+        else segs.push(box.x + box.w + out, q, box.x + box.w - inn, q, NaN, NaN);
       }
     }
     p.polyline(segs, st);
   };
-  ticks(xt.major, TICK, layer.xAxis.ticks, true, tickStroke);
-  ticks(xt.minor, MINOR, layer.xAxis.ticks, true, minorStroke);
-  ticks(yt.major, TICK, layer.yAxis.ticks, false, tickStroke);
-  ticks(yt.minor, MINOR, layer.yAxis.ticks, false, minorStroke);
+  const topAx: Axis = sec.x2?.ax ?? xAxis, topT = x2t ?? xt, topPos = sec.x2 ? mx2.to : mx.to;
+  const rightAx: Axis = sec.y2?.ax ?? yAxis, rightT = st2.y2 ?? yt, rightPos = sec.y2 ? my2.to : my.to;
+  side(xt.major, mx.to, TICK, xAxis.ticks, 'bottom', tickStroke);
+  side(xt.minor, mx.to, MINOR, xAxis.ticks, 'bottom', minorStroke);
+  side(topT.major, topPos, TICK, topAx.ticks, 'top', tickStroke);
+  side(topT.minor, topPos, MINOR, topAx.ticks, 'top', minorStroke);
+  side(yt.major, my.to, TICK, yAxis.ticks, 'left', tickStroke);
+  side(yt.minor, my.to, MINOR, yAxis.ticks, 'left', minorStroke);
+  side(rightT.major, rightPos, TICK, rightAx.ticks, 'right', tickStroke);
+  side(rightT.minor, rightPos, MINOR, rightAx.ticks, 'right', minorStroke);
 
   // números dos eixos
-  const xl = labelsOf(xt, xlog);
+  const xl = labelsOf(g, xt, xlog);
   const labelTop = box.y + box.h + gap + outX;
-  xt.major.forEach((v, i) => drawRich(p, xl[i], mx.to(v), labelTop, font, BLACK, 'center', 'top'));
-  const yl = labelsOf(yt, ylog);
+  if (showX) xt.major.forEach((v, i) => drawRich(p, xl[i], mx.to(v), labelTop, font, BLACK, 'center', 'top'));
+  const yl = labelsOf(g, yt, ylog);
   let yLabelW = 0;
-  yt.major.forEach((v, i) => { yLabelW = Math.max(yLabelW, drawRich(p, yl[i], box.x - gap - outY, my.to(v), font, BLACK, 'right', 'middle')); });
+  yt.major.forEach((v, i) => {
+    if (o.trimTop && my.to(v) < box.y + fs.ticks * 0.5) return;
+    yLabelW = Math.max(yLabelW, drawRich(p, yl[i], box.x - gap - outY, my.to(v), font, BLACK, 'right', 'middle')); });
 
   // títulos
-  const xTitleY = labelTop + font.size * 1.05 + gap;
-  if (layer.xAxis.title) drawRich(p, layer.xAxis.title, box.x + box.w / 2, xTitleY, font, BLACK, 'center', 'top');
-  const yTitleX = box.x - gap - outY - yLabelW - gap - font.size * 0.25;
-  if (layer.yAxis.title) drawRich(p, layer.yAxis.title, yTitleX, box.y + box.h / 2, font, BLACK, 'center', 'baseline', -Math.PI / 2);
+  const xTitleY = showX ? labelTop + fs.ticks * 1.05 + gap : box.y + box.h;
+  if (showX && xAxis.title) drawRich(p, xAxis.title, box.x + box.w / 2, xTitleY, titleFont, BLACK, 'center', 'top');
+  const yTitleX = box.x - gap - outY - yLabelW - gap - fs.title * 0.25;
+  if (yAxis.title) drawRich(p, yAxis.title, yTitleX, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', -Math.PI / 2);
+
+  // eixo X do topo: números acima da moldura e o título acima deles
+  let x2geo: LayerGeom['x2'];
+  if (sec.x2 && x2t) {
+    const outT = sec.x2.ax.ticks !== 'in' ? TICK : 0;
+    const base = box.y - gap - outT;
+    const tl = labelsOf(g, x2t, x2log);
+    x2t.major.forEach((v, i) => { const x = mx2.to(v); if (Number.isFinite(x) && x >= box.x - 0.5 && x <= box.x + box.w + 0.5) drawRich(p, tl[i], x, base, font, BLACK, 'center', 'baseline'); });
+    const titleBase = base - fs.ticks * 1.05 - gap;
+    if (sec.x2.ax.title) drawRich(p, sec.x2.ax.title, box.x + box.w / 2, titleBase, titleFont, BLACK, 'center', 'baseline');
+    const y0 = sec.x2.ax.title ? titleBase - fs.title : base - fs.ticks;
+    x2geo = {
+      range: sec.x2.r, linked: !!sec.x2.f, fromPx: mx2.from,
+      rect: { x: box.x, y: y0, w: box.w, h: box.y + TICK - y0 },
+    };
+  }
+  // eixo Y da direita: números à direita da moldura e o título (lido de cima para baixo) depois deles
+  let y2geo: LayerGeom['y2'];
+  if (sec.y2 && st2.y2) {
+    const outR = sec.y2.ax.ticks !== 'in' ? TICK : 0;
+    const xl0 = box.x + box.w + gap + outR;
+    const rl = labelsOf(g, st2.y2, y2log);
+    let w2 = 0;
+    st2.y2.major.forEach((v, i) => {
+      if (o.trimTop && my2.to(v) < box.y + fs.ticks * 0.5) return;
+      w2 = Math.max(w2, drawRich(p, rl[i], xl0, my2.to(v), font, BLACK, 'left', 'middle'));
+    });
+    const titleX = xl0 + w2 + gap + fs.title * 0.25;
+    if (sec.y2.ax.title) drawRich(p, sec.y2.ax.title, titleX, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', Math.PI / 2);
+    const x1 = sec.y2.ax.title ? titleX + fs.title : xl0 + w2;
+    y2geo = {
+      range: sec.y2.r, fromPy: my2.from,
+      rect: { x: box.x + box.w - TICK, y: box.y, w: x1 - (box.x + box.w - TICK), h: box.h },
+    };
+  }
 
   const legendRect = layer.legend.show ? drawLegend(p, g, layer, box, resolve) : null;
+  if (o.label && g.panelLabels) drawPanelLabel(p, g, box, o.label, g.panelLabels);
 
   return {
     layerId: layer.id, box, xRange: xr, yRange: yr, toPx, fromPx,
-    xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: xTitleY + font.size * 1.3 - (box.y + box.h - TICK) },
-    yAxisRect: { x: yTitleX - font.size, y: box.y, w: box.x + TICK - (yTitleX - font.size), h: box.h },
-    legendRect, seriesPx,
+    xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? fs.title : fs.ticks) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
+    yAxisRect: { x: yTitleX - fs.title, y: box.y, w: box.x + TICK - (yTitleX - fs.title), h: box.h },
+    legendRect, seriesPx, x2: x2geo, y2: y2geo,
   };
+}
+
+/** Rótulo do painel (“(a)”) num canto, dentro da moldura. */
+function drawPanelLabel(p: Painter, g: Graph, box: Rect, label: string, pl: PanelLabels): void {
+  const size = pl.size ?? g.fontSize * 1.1;
+  const font: Font = { family: g.fontFamily, size, bold: pl.bold };
+  const pad = size * 0.4;
+  const right = pl.pos === 'tr' || pl.pos === 'br';
+  const x = right ? box.x + box.w - pad : box.x + pad;
+  if (pl.pos === 'tl' || pl.pos === 'tr') drawRich(p, label, x, box.y + pad, font, BLACK, right ? 'right' : 'left', 'top');
+  else drawRich(p, label, x, box.y + box.h - pad, font, BLACK, right ? 'right' : 'left', 'baseline');
 }
 
 // ---------------------------------------------------------------- curvas
@@ -240,7 +692,8 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
     pts[2 * i] = ok ? tx(x) : NaN;
     pts[2 * i + 1] = ok ? ty(y) : NaN;
   }
-  if (s.kind !== 'scatter') {
+  if (s.kind === 'bar') drawBars(p, s, d, tx, ty, xlog, ylog, box);
+  else if (s.kind !== 'scatter') {
     p.polyline(decimate(pts, box), { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth), cap: s.lineStyle === 'dot' ? 'round' : 'butt' });
   }
   if (s.errorBars && (d.yErr || d.xErr)) {
@@ -263,7 +716,7 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
     }
     if (segs.length) p.polyline(segs, { color: s.color, width: Math.max(1, s.lineWidth * 0.8) });
   }
-  if (s.kind !== 'line') {
+  if (s.kind === 'scatter' || s.kind === 'linesymbol') {
     for (let i = 0; i < n; i++) {
       const px = pts[2 * i], py = pts[2 * i + 1];
       if (!Number.isFinite(px) || px < box.x - 20 || px > box.x + box.w + 20 || py < box.y - 20 || py > box.y + box.h + 20) continue;
@@ -271,6 +724,29 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
     }
   }
   return pts;
+}
+
+/** Largura das barras: o menor espaçamento entre valores de x distintos (1 se houver um só). */
+export function barWidth(x: ArrayLike<number>): number {
+  const v = Array.from(x).filter(Number.isFinite).sort((a, b) => a - b);
+  let w = Infinity;
+  for (let i = 1; i < v.length; i++) if (v[i] > v[i - 1]) w = Math.min(w, v[i] - v[i - 1]);
+  return Number.isFinite(w) ? w : 1;
+}
+
+/** Colunas de y = 0 (ou do pé do eixo, em escala log) até cada ponto, encostadas umas nas outras. */
+function drawBars(p: Painter, s: Series, d: SeriesData, tx: (v: number) => number, ty: (v: number) => number,
+  xlog: boolean, ylog: boolean, box: Rect): void {
+  const w = barWidth(d.x);
+  const fill = s.fillColor ?? lighten(s.color);
+  const stroke: Stroke = { color: s.color, width: Math.max(0.75, s.lineWidth * 0.7) };
+  const base = ylog ? box.y + box.h + 2 : Math.min(box.y + box.h + 2, Math.max(box.y - 2, ty(0)));
+  for (let i = 0; i < Math.min(d.x.length, d.y.length); i++) {
+    const x = d.x[i], y = d.y[i];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || (ylog && y <= 0) || (xlog && x - w / 2 <= 0)) continue;
+    const x0 = tx(x - w / 2), x1 = tx(x + w / 2), yt = ty(y);
+    p.rect(Math.min(x0, x1), Math.min(yt, base), Math.abs(x1 - x0), Math.abs(base - yt), fill, stroke);
+  }
 }
 
 /**
@@ -329,9 +805,11 @@ export function drawSymbol(p: Painter, shape: SymbolShape, x: number, y: number,
 // ---------------------------------------------------------------- legenda
 
 function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Resolver): Rect | null {
-  const items = layer.series.filter((s) => s.visible && s.name && resolve(s));
+  const series = layer.series.filter((s) => s.visible && s.name && resolve(s));
+  const bands = (layer.bands ?? []).filter((b) => b.visible && b.name && bandEdges(layer, b, resolve));
+  const items: (Series | Band)[] = [...bands, ...series];
   if (items.length === 0) return null;
-  const font: Font = { family: g.fontFamily, size: g.fontSize * 0.8 };
+  const font: Font = { family: g.fontFamily, size: fontSizes(g).legend };
   const row = font.size * 1.45;
   const sample = font.size * 2.2;
   const pad = font.size * 0.45;
@@ -350,8 +828,15 @@ function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Reso
   items.forEach((s, i) => {
     const cy = y + pad + font.size * 0.55 + i * row;
     const x0 = x + pad, x1 = x0 + sample;
-    if (s.kind !== 'scatter') p.polyline([x0, cy, x1, cy], { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth) });
-    if (s.kind !== 'line') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, Math.min(s.symbolSize, font.size * 0.8), s.color, s.symbolFill === 'solid');
+    if (!('lineWidth' in s)) {
+      // faixa sombreada: retângulo na cor e opacidade dela
+      p.polygon([x0 + sample * 0.1, cy - font.size * 0.4, x1 - sample * 0.1, cy - font.size * 0.4, x1 - sample * 0.1, cy + font.size * 0.4, x0 + sample * 0.1, cy + font.size * 0.4], s.color, null, s.opacity);
+      drawRich(p, s.name, x1 + pad, cy, font, BLACK, 'left', 'middle');
+      return;
+    }
+    if (s.kind === 'bar') p.rect(x0 + sample * 0.2, cy - font.size * 0.4, sample * 0.6, font.size * 0.8, s.fillColor ?? lighten(s.color), { color: s.color, width: 0.8 });
+    else if (s.kind !== 'scatter') p.polyline([x0, cy, x1, cy], { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth) });
+    if (s.kind === 'scatter' || s.kind === 'linesymbol') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, Math.min(s.symbolSize, font.size * 0.8), s.color, s.symbolFill === 'solid');
     drawRich(p, s.name, x1 + pad, cy, font, BLACK, 'left', 'middle');
   });
   return { x, y, w, h };

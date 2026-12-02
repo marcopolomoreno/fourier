@@ -98,11 +98,11 @@ export async function pickSaveProject(defaultPath: string): Promise<string | nul
   return /\.fpj$/i.test(r) ? r : `${r}.fpj`;
 }
 
-/** Onde exportar uma figura (PNG ou SVG). */
-export async function pickExport(defaultPath: string, ext: 'png' | 'svg'): Promise<string | null> {
+/** Onde exportar uma figura (PNG, SVG ou PDF). */
+export async function pickExport(defaultPath: string, ext: 'png' | 'svg' | 'pdf'): Promise<string | null> {
   if (!inTauri) return `web:${defaultPath.split('/').pop()}`;
   const { save } = await import('@tauri-apps/plugin-dialog');
-  const name = ext === 'png' ? 'Imagem PNG' : 'Imagem vetorial SVG';
+  const name = ext === 'png' ? 'Imagem PNG' : ext === 'svg' ? 'Imagem vetorial SVG' : 'Documento PDF (vetorial)';
   const r = await save({ defaultPath, filters: [{ name, extensions: [ext] }] });
   if (!r) return null;
   return r.toLowerCase().endsWith(`.${ext}`) ? r : `${r}.${ext}`;

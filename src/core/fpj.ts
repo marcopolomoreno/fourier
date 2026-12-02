@@ -1,7 +1,7 @@
 /**
  * Formato .fpj: JSON versionado do projeto. Células vazias (NaN) viram null no JSON.
  */
-import type { Project } from './project';
+import type { Layout, Project, WindowState } from './project';
 
 export const FORMAT = 'fourier-project';
 export const VERSION = 1;
@@ -17,16 +17,28 @@ export function parseProject(text: string): Project {
   } catch {
     throw new Error('o arquivo não é um projeto do Fourier (JSON inválido)');
   }
-  const d = data as { format?: string; version?: number; items?: unknown[]; nextId?: number };
+  const d = data as { format?: string; version?: number; items?: unknown[]; nextId?: number; layout?: Layout };
   if (d.format !== FORMAT || !Array.isArray(d.items)) throw new Error('o arquivo não é um projeto do Fourier');
   if ((d.version ?? 0) > VERSION) throw new Error('o projeto foi salvo por uma versão mais nova do Fourier');
   const p = { items: d.items, nextId: d.nextId ?? 1 } as Project;
+  // janelas abertas (opcional: arquivos antigos não têm)
+  const l = d.layout;
+  if (l && Array.isArray(l.windows)) {
+    const ok = (w: WindowState) => typeof w?.id === 'string' && [w.x, w.y, w.w, w.h].every((v) => typeof v === 'number' && Number.isFinite(v));
+    p.layout = { windows: l.windows.filter(ok), maximized: !!l.maximized };
+  }
   for (const it of p.items) {
     if (it.kind === 'sheet') for (const c of it.columns) c.values = c.values.map((v) => (v === null ? NaN : v));
     if (it.kind === 'graph') {
-      for (const l of it.graph.layers) {
-        for (const ax of [l.xAxis, l.yAxis]) for (const k of ['min', 'max', 'step'] as const) if (ax[k] === undefined) ax[k] = null;
-        for (const s of l.series) if (s.data) { s.data.x = s.data.x.map((v) => v ?? NaN); s.data.y = s.data.y.map((v) => v ?? NaN); }
+      for (const l of [...it.graph.layers, ...(it.graph.insets ?? [])]) {
+        for (const ax of [l.xAxis, l.yAxis, ...(l.y2 ? [l.y2] : []), ...(l.x2 ? [l.x2] : [])]) for (const k of ['min', 'max', 'step'] as const) if (ax[k] === undefined) ax[k] = null;
+        for (const s of l.series) {
+          if (!s.data) continue;
+          const back = (a: (number | null)[]) => a.map((v) => v ?? NaN);
+          s.data.x = back(s.data.x);
+          s.data.y = back(s.data.y);
+          if (s.data.yErr) s.data.yErr = back(s.data.yErr);
+        }
       }
     }
   }

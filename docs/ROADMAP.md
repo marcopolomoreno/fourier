@@ -20,23 +20,40 @@ estatística (descritiva, Pearson, correlação cruzada e autocorrelação), FFT
 
 **Pronto quando**: abro o txt do SimuFísica, faço o gráfico, ajusto uma reta e exporto a figura.
 
-## Fase 2: análise
+## Fase 2: análise (feita em 2026-12-02)
 
 1. Ajuste não linear (Levenberg–Marquardt): Gauss, Lorentz, Voigt, exponencial, seno amortecido
-   e função do usuário; painel de resíduos.
+   e função do usuário; painel de resíduos (painéis empilhados com X comum, `Graph.stack`, que
+   a Fase 3 reaproveita para as figuras com vários painéis).
 2. FFT (amplitude, potência, fase; janelas), com resultado numa planilha nova.
 3. Correlação de Pearson (com valor-p), correlação cruzada e autocorrelação.
 4. Histograma com ajuste gaussiano.
-5. Exportar PDF.
+5. Exportar PDF (vetorial, Helvetica/Times/Courier + Symbol para gregos; sem fontes embutidas).
 
 ## Fase 3: figuras de artigo
 
-1. Vários painéis numa figura (empilhados com X comum, grade), rótulos (a), (b), (c).
-2. Duplo eixo Y; eixo X extra no topo com outra escala.
-3. Gráfico inserido.
-4. Curvas deslocadas verticalmente com rótulo junto à curva.
-5. Faixa sombreada (entre duas curvas ou ± erro).
-6. Texto com subscrito, sobrescrito e letras gregas; editar clicando no gráfico.
+1. Vários painéis numa figura (empilhados com X comum, grade), rótulos (a), (b), (c). **Feito**
+   (`Graph.grid`, `Graph.panelLabels`, `panelSpec` em `plot/model.ts`, `renderGrid` em
+   `plot/render.ts`; menu Gráfico › Painéis e rótulos…, “Novo painel” em Adicionar colunas a um
+   gráfico, escolha do painel no diálogo da curva).
+2. Duplo eixo Y; eixo X extra no topo com outra escala. **Feito** (`Layer.y2`, `Layer.x2` com
+   `expr` opcional, `Series.onY2`/`onX2`; menu Gráfico › Eixo Y direito e X do topo…, campos
+   “Eixo Y” e “Eixo X” no diálogo da curva; em grade, o topo só vale na primeira linha).
+3. Gráfico inserido. **Feito** (`Graph.insets`: camadas com `box` e `Layer.inset`, desenhadas por
+   cima dos painéis; `allLayers`/`isInset` em `plot/model.ts`; menu Gráfico › Gráfico inserido…;
+   arrastar a borda move, o canto de baixo à direita redimensiona; marca a região no painel).
+4. Curvas deslocadas verticalmente com rótulo junto à curva. **Feito** (`Series.yOffset` e
+   `Series.label`; o deslocamento é aplicado ao desenhar, os dados não mudam; menu Gráfico ›
+   Curvas deslocadas…, campos “Deslocamento em Y” e “Rótulo” no diálogo da curva).
+5. Faixa sombreada (entre duas curvas ou ± erro). **Feito** (`Layer.bands` com `Band` em
+   `plot/model.ts`: `between`, `error` e `fixed`; desenhada atrás das curvas com opacidade, que o
+   `Painter.polygon` ganhou como parâmetro opcional; menu Gráfico › Faixas sombreadas…, entra na
+   legenda e na faixa automática de Y).
+6. Texto com subscrito, sobrescrito e letras gregas; editar clicando no gráfico. **Feito**
+   (`Graph.texts` com `TextNote` em `plot/model.ts`, desenhados por último; várias linhas, tamanho,
+   cor, alinhamento, negrito, itálico e moldura; clique duplo edita, arrastar move, botão direito
+   adiciona “aqui”, duplica ou remove; menu Gráfico › Adicionar texto…). O texto rico em si
+   (`plot/richtext.ts`) já valia para títulos e legendas.
 
 ## Fase 4: mapas
 

@@ -5,7 +5,8 @@ import { linearFit, polyFit } from '../../src/core/fit/linear';
 import { modelById, userModel } from '../../src/core/fit/models';
 import { nonlinearFit } from '../../src/core/fit/nonlinear';
 import { importText, splitUnits } from '../../src/core/importer';
-import { evaluateFormula, newProject, newSheet, refreshFormulas } from '../../src/core/project';
+import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, refreshFormulas, type GraphItem, type ReportItem } from '../../src/core/project';
+import { defaultSeries, newGraph, newInset } from '../../src/plot/model';
 import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
 import { autocorrelation, crossCorrelation, descriptive, histogram, pearson } from '../../src/core/stats';
 
@@ -293,6 +294,17 @@ describe('importação', () => {
   });
 });
 
+describe('fórmula com i', () => {
+  test('i^2 numa planilha vazia preenche 1, 4, 9…; com dados, segue as linhas da planilha', () => {
+    const s = newSheet(newProject(), 'P', 2);
+    const v = evaluateFormula(s, 'i^2');
+    expect(v.slice(0, 4)).toEqual([1, 4, 9, 16]);
+    expect(v).toHaveLength(100);
+    s.columns[0].values = [7, 8, 9];
+    expect(evaluateFormula(s, 'i^2')).toEqual([1, 4, 9]);
+  });
+});
+
 describe('recálculo automático', () => {
   test('refaz colunas dependentes e preserva fórmulas só com i ou autorreferentes', () => {
     const s = newSheet(newProject(), 'P', 4);
@@ -309,5 +321,56 @@ describe('recálculo automático', () => {
     expect(s.columns[2].values).toHaveLength(5);
     expect(s.columns[3].values).toEqual([1, 1]);
     expect(refreshFormulas(s)).toBe(false);
+  });
+});
+
+describe('explorador: gráficos sob a planilha de origem', () => {
+  const grafico = (id: string, sheet: string | null): GraphItem => {
+    const g = newGraph('l' + id);
+    const se = defaultSeries('r' + id, 'y', 'scatter', 0);
+    if (sheet) se.ref = { sheet, x: null, y: 'c' };
+    else se.data = { x: [1, 2], y: [1, 2] };
+    g.layers[0].series.push(se);
+    return { kind: 'graph', id, name: 'G' + id, graph: g };
+  };
+
+  test('cada planilha vem seguida dos seus gráficos, na ordem do projeto', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), b = newSheet(p, 'B');
+    p.items.push(a, grafico('g1', b.id), b, grafico('g2', a.id), grafico('g3', b.id));
+    const r = explorerRows(p).map((x) => `${x.item.id}${x.parent ? '<' + x.parent : ''}`);
+    expect(r).toEqual([a.id, `g2<${a.id}`, b.id, `g1<${b.id}`, `g3<${b.id}`]);
+    expect(explorerRows(p).map((x) => x.children)).toEqual([1, 0, 2, 0, 0]);
+  });
+
+  test('gráfico sem planilha (dados próprios) e relatório ficam soltos, onde estão', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A');
+    const rel: ReportItem = { kind: 'report', id: 'rp', name: 'R', title: 'R', notes: [], tables: [] };
+    p.items.push(a, grafico('g1', null), rel, grafico('g2', a.id));
+    expect(explorerRows(p).map((x) => x.item.id)).toEqual([a.id, 'g2', 'g1', 'rp']);
+  });
+
+  test('referência a planilha que não existe mais não prende o gráfico', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A');
+    const g = grafico('g1', 'sumiu');
+    p.items.push(a, g);
+    expect(graphSource(p, g)).toBeNull();
+    expect(explorerRows(p).map((x) => x.parent)).toEqual([null, null]);
+  });
+
+  test('vale também a curva de um gráfico inserido e a primeira planilha manda', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), b = newSheet(p, 'B');
+    const g = grafico('g1', null);
+    const ins = newInset('i1', 0);
+    ins.series.push({ ...defaultSeries('ri', 'y', 'scatter', 0), ref: { sheet: b.id, x: null, y: 'c' } });
+    g.graph.insets = [ins];
+    p.items.push(a, b, g);
+    expect(graphSource(p, g)).toBe(b.id);
+    const g2 = grafico('g2', a.id);
+    g2.graph.layers[0].series.push({ ...defaultSeries('rz', 'z', 'scatter', 1), ref: { sheet: b.id, x: null, y: 'c' } });
+    expect(graphSource(p, g2)).toBe(a.id);
   });
 });

@@ -10,8 +10,8 @@ import { nonlinearFit } from '../core/fit/nonlinear';
 import type { FitResult } from '../core/fit/result';
 import { cleanData } from '../core/fit/result';
 import { columnTitle, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
-import { crossCorrelation, descriptive, pearson, type CorrNormalization } from '../core/stats';
-import { defaultSeries, newGraph } from '../plot/model';
+import { crossCorrelation, descriptive, histogram, pearson, type CorrNormalization } from '../core/stats';
+import { defaultSeries, isStacked, newGraph, newLayer } from '../plot/model';
 import { showError } from '../platform';
 import { buildFields, formDialog, modal, readNumber, type Field } from './dialogs';
 import { tableElement } from './report';
@@ -34,6 +34,7 @@ function sources(app: App): Source[] {
   if (gi) {
     const res = app.resolver();
     gi.graph.layers.forEach((l, li) => {
+      if (l.role === 'residuals') return;
       for (const s of l.series) {
         if (!s.visible || s.name.startsWith('Ajuste')) continue;
         const d = res(s);
@@ -49,6 +50,12 @@ function sources(app: App): Source[] {
   const sh = app.sheet;
   if (!sh) return out;
   let ys = app.grid.selectedColumns().filter((c) => c.role === 'Y');
+  // coluna de erro selecionada: vale a Y a que ela pertence (a Y mais próxima à esquerda)
+  const err = ys.length ? null : app.grid.selectedColumns().find((c) => c.role === 'yErr' || c.role === 'xErr');
+  if (err) {
+    const owner = sh.columns.slice(0, sh.columns.indexOf(err)).reverse().find((c) => c.role === 'Y');
+    if (owner) ys = [owner];
+  }
   if (ys.length === 0) { const sel = app.grid.selectedColumns(); ys = sel.length === 1 && sel[0].role !== 'X' ? sel : sh.columns.filter((c) => c.role === 'Y' && c.values.length); }
   for (const y of ys) {
     const x = xFor(sh, y);
@@ -90,6 +97,7 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     { kind: 'number', key: 'xmax', label: 'até x =', value: null, placeholder: 'fim' },
     { kind: 'check', key: 'weight', label: 'Ponderar pelos erros em Y (w = 1/σ²)', value: true },
     { kind: 'check', key: 'scale', label: 'Escalar os erros por √χ²red', value: true },
+    { kind: 'check', key: 'resid', label: 'Painel de resíduos embaixo do gráfico', value: true },
     { kind: 'check', key: 'sheet', label: 'Gravar dados, ajuste e resíduos numa planilha', value: false },
   );
   const { root, values, inputs } = buildFields(fields);
@@ -194,7 +202,11 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     return msg === null;
   });
   if (r !== 'ok' || !result) return;
-  applyFit(app, src(), result, !!values().sheet);
+  // erros dos pontos usados (mesma limpeza do ajuste), para as barras dos resíduos
+  const sd = sliced();
+  const w = cleanData(sd.x, sd.y, sd.e).w;
+  const errs = w ? Array.from(w, (v) => 1 / Math.sqrt(v)) : null;
+  applyFit(app, src(), result, { toSheet: !!values().sheet, residuals: !!values().resid, errs });
 }
 
 function fitTables(f: FitResult): ReportTable[] {
@@ -216,8 +228,17 @@ function fitTables(f: FitResult): ReportTable[] {
   return t;
 }
 
-function applyFit(app: App, s: Source, f: FitResult, toSheet: boolean): void {
-  app.beginChange();
+interface ApplyOpts {
+  toSheet: boolean;
+  residuals: boolean;
+  errs?: number[] | null;
+  notes?: string[];
+  /** false quando quem chama já abriu o passo de desfazer. */
+  snapshot?: boolean;
+}
+
+function applyFit(app: App, s: Source, f: FitResult, o: ApplyOpts): void {
+  if (o.snapshot !== false) app.beginChange();
   // curva ajustada, amostrada na faixa dos dados usados
   let x0 = Infinity, x1 = -Infinity;
   for (const v of f.x) { x0 = Math.min(x0, v); x1 = Math.max(x1, v); }
@@ -247,6 +268,7 @@ function applyFit(app: App, s: Source, f: FitResult, toSheet: boolean): void {
   fitSeries.data = { x: xs, y: ys };
   layer.series.push(fitSeries);
   layer.legend.show = true;
+  if (o.residuals) addResiduals(app, target, layerIdx, s, f, o.errs ?? null);
   app.current = target.id;
 
   const notes = [
@@ -254,10 +276,11 @@ function applyFit(app: App, s: Source, f: FitResult, toSheet: boolean): void {
     f.weighted ? 'Ajuste ponderado pelos erros em Y (w = 1/σ²).' : 'Ajuste sem pesos.',
     f.scaledErrors ? 'Erros padrão multiplicados por √χ²red.' : 'Erros padrão sem escala por √χ²red.',
   ];
+  if (o.notes) notes.push(...o.notes);
   if (f.message) notes.push(`Atenção: ${f.message}.`);
   const tables = fitTables(f);
   app.addReport({ title: `Ajuste ${f.model.toLowerCase()} — ${s.label}`, notes, tables }, 'Ajuste');
-  if (toSheet) {
+  if (o.toSheet) {
     app.addResultSheet(`Ajuste ${s.label}`, [
       { longName: 'x', role: 'X', values: Array.from(f.x) },
       { longName: 'y', role: 'Y', values: Array.from(f.y) },
@@ -276,6 +299,34 @@ function applyFit(app: App, s: Source, f: FitResult, toSheet: boolean): void {
   if (f.message) { const w = document.createElement('p'); w.className = 'form-error'; w.textContent = `Atenção: ${f.message}.`; box.append(w); }
   for (const t of tables) box.append(tableElement(t));
   void modal(`Resultado: ${f.model}`, box, [{ label: 'OK', value: 'ok', primary: true }]);
+}
+
+/**
+ * Painel de resíduos embaixo dos dados, com o X comum. Se já houver um (outro ajuste no mesmo
+ * gráfico), a nova curva de resíduos entra nele. Gráficos com camadas livres não são mexidos.
+ */
+function addResiduals(app: App, gi: GraphItem, layerIdx: number, s: Source, f: FitResult, errs: number[] | null): void {
+  const g = gi.graph;
+  let rl = g.layers.find((l) => l.role === 'residuals');
+  if (!rl) {
+    if (g.layers.length > 1) return;
+    const main = g.layers[layerIdx];
+    rl = newLayer(uid(app.project, 'l'));
+    rl.role = 'residuals';
+    rl.legend.show = false;
+    rl.yAxis.title = 'Resíduo';
+    rl.xAxis = structuredClone(main.xAxis); // no empilhamento, o X da camada de baixo vale para as duas
+    g.layers.push(rl);
+    g.stack = { weights: [3, 1], gap: 8 };
+    g.height = Math.round(g.height * 1.25);
+  }
+  const k = rl.series.length;
+  const rs = defaultSeries(uid(app.project, 'r'), `Resíduos: ${s.label}`, 'scatter', k);
+  rs.color = s.graph?.color ?? (k === 0 ? '#000000' : rs.color);
+  rs.symbolSize = 6;
+  rs.data = { x: Array.from(f.x), y: Array.from(f.residuals), yErr: errs && errs.length === f.x.length ? errs : null };
+  rl.series.push(rs);
+  if (!isStacked(g)) g.stack = null;
 }
 
 function uniqueGraphName(app: App): string {
@@ -380,6 +431,77 @@ export async function correlationCommand(app: App, auto: boolean): Promise<void>
   app.addLineGraph(`Gráfico ${name}`, out, 0, [1]);
   app.changed();
 }
+
+type HistNorm = 'count' | 'fraction' | 'density';
+const HIST_Y: Record<HistNorm, string> = { count: 'Contagem', fraction: 'Fração', density: 'Densidade de probabilidade' };
+
+export async function histogramCommand(app: App): Promise<void> {
+  const cols = selectedNumeric(app, 1, 'o histograma');
+  if (!cols) return;
+  const s = app.sheet!;
+  const opts = s.columns.filter((c) => c.role !== 'L' && c.values.some(Number.isFinite)).map((c): [string, string] => [c.id, `${c.name}${c.longName ? ` — ${c.longName}` : ''}`]);
+  const v = await formDialog('Histograma', [
+    { kind: 'select', key: 'col', label: 'Coluna', value: cols[0].id, options: opts },
+    { kind: 'number', key: 'bins', label: 'Número de intervalos', value: null, placeholder: 'automático (Sturges)' },
+    { kind: 'number', key: 'min', label: 'De', value: null, placeholder: 'mínimo dos dados' },
+    { kind: 'number', key: 'max', label: 'Até', value: null, placeholder: 'máximo dos dados' },
+    { kind: 'select', key: 'norm', label: 'Altura das barras', value: 'count', options: Object.entries(HIST_Y) },
+    { kind: 'check', key: 'fit', label: 'Ajustar uma gaussiana', value: true },
+  ], {
+    validate: (vv) => {
+      const b = vv.bins as number | null;
+      if (b !== null && !(Number.isInteger(b) && b >= 1 && b <= 10000)) return 'O número de intervalos deve ser um inteiro de 1 a 10000.';
+      if (vv.min !== null && vv.max !== null && (vv.min as number) >= (vv.max as number)) return '“De” deve ser menor que “Até”.';
+      return null;
+    },
+  });
+  if (!v) return;
+  const col = s.columns.find((c) => c.id === v.col)!;
+  const data = col.values.filter(Number.isFinite);
+  let lo = v.min as number | null, hi = v.max as number | null;
+  if (lo === null || hi === null) {
+    let a = Infinity, b = -Infinity;
+    for (const x of data) { a = Math.min(a, x); b = Math.max(b, x); }
+    lo ??= a; hi ??= b;
+  }
+  let h;
+  try { h = histogram(data, (v.bins as number | null) ?? undefined, lo < hi ? [lo, hi] : undefined); }
+  catch (e) { void showError((e as Error).message); return; }
+  const norm = v.norm as HistNorm;
+  const n = data.length;
+  const k = norm === 'fraction' ? 1 / n : norm === 'density' ? 1 / (n * h.binWidth) : 1;
+  const heights = Array.from(h.counts, (c) => c * k);
+  const name = col.longName || col.name;
+  app.beginChange();
+  const out = app.addResultSheet(`Histograma ${name}`, [
+    { longName: 'Centro do intervalo', units: col.units, role: 'X', values: Array.from(h.centers) },
+    { longName: HIST_Y[norm], role: 'Y', values: heights },
+    { longName: 'Contagem', role: 'N', values: Array.from(h.counts) },
+  ]);
+  const gi = app.addLineGraph(`Gráfico histograma ${name}`, out, 0, [1]);
+  const layer = gi.graph.layers[0];
+  layer.xAxis.title = columnTitle(col);
+  const bars = layer.series[0];
+  Object.assign(bars, { kind: 'bar', color: '#000000', fillColor: '#c8c8c8', lineWidth: 1, name });
+  const d = descriptive(data);
+  if (v.fit) {
+    const gauss = modelById('gauss')!;
+    const p0 = gauss.guess(Float64Array.from(h.centers), Float64Array.from(heights));
+    p0[0] = 0;
+    try {
+      const f = nonlinearFit(gauss, h.centers, heights, p0, { fixed: [true, false, false, false], scaleErrors: true });
+      const src: Source = { label: name, x: h.centers, y: heights, yErr: null, xTitle: layer.xAxis.title, yTitle: layer.yAxis.title, graph: { item: gi, layer: 0, color: '#000000', xlog: false } };
+      applyFit(app, src, f, {
+        toSheet: false, residuals: false, snapshot: false,
+        notes: [`Ajuste às alturas das ${h.counts.length} barras (largura ${fmtNum(h.binWidth)}), com y0 = 0 fixo.`, `Dos dados: N = ${n}, média = ${fmtNum(d.mean)}, desvio padrão = ${fmtNum(d.sd)}.`],
+      });
+      return;
+    } catch (e) { void showError(`Ajuste gaussiano: ${(e as Error).message}`); }
+  }
+  app.changed();
+}
+
+const fmtNum = (x: number) => Number(x.toPrecision(6)).toString();
 
 export async function fftCommand(app: App): Promise<void> {
   const srcs = needSources(app, 'a FFT');

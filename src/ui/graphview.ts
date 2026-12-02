@@ -3,21 +3,28 @@
  * retângulo, arrastar a legenda, duplo clique para editar eixos, curvas e legenda.
  */
 import { CanvasPainter } from '../plot/canvas';
+import type { Painter } from '../plot/painter';
 import type { Graph } from '../plot/model';
-import { renderGraph, type LayerGeom, type Rect, type Resolver } from '../plot/render';
+import { noteLayout, renderGraph, type LayerGeom, type Rect, type Resolver } from '../plot/render';
 
 export type GraphHit =
   | { kind: 'series'; layer: number; seriesId: string }
-  | { kind: 'axis'; layer: number; axis: 'x' | 'y' }
+  | { kind: 'axis'; layer: number; axis: 'x' | 'y' | 'x2' | 'y2' }
   | { kind: 'legend'; layer: number }
   | { kind: 'plot'; layer: number }
+  | { kind: 'text'; id: string }
   | { kind: 'none' };
 
 export interface GraphViewHost {
-  zoom(layer: number, x: [number, number], y: [number, number]): void;
+  zoom(layer: number, x: [number, number], y: [number, number], y2?: [number, number], x2?: [number, number]): void;
   moveLegend(layer: number, fx: number, fy: number): void;
+  /** Novo retângulo (fração da página) do gráfico inserido `layer`. */
+  moveInset(layer: number, box: { x: number; y: number; w: number; h: number }): void;
+  /** Nova âncora (fração da página) do texto livre `id`. */
+  moveText(id: string, fx: number, fy: number): void;
   edit(hit: GraphHit): void;
-  menu(x: number, y: number, hit: GraphHit): void;
+  /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
+  menu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void;
   status(msg: string): void;
 }
 
@@ -30,8 +37,12 @@ export class GraphView {
   private graph: Graph | null = null;
   private resolve: Resolver | null = null;
   private geoms: LayerGeom[] = [];
+  private painter: Painter | null = null;
   private scale = 1;
-  private drag: null | { kind: 'zoom' | 'legend'; layer: number; x0: number; y0: number; ox?: number; oy?: number } = null;
+  private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text'; layer: number; id?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
+
+  private life = new AbortController();
+  private resize = new ResizeObserver(() => this.draw());
 
   constructor(private root: HTMLElement, private host: GraphViewHost) {
     root.classList.add('graph-view');
@@ -43,17 +54,25 @@ export class GraphView {
     this.band.hidden = true;
     this.page.append(this.canvas, this.band);
     root.append(this.page);
-    new ResizeObserver(() => this.draw()).observe(root);
+    this.resize.observe(root);
+    const signal = this.life.signal;
     this.canvas.addEventListener('mousedown', (e) => this.onDown(e));
-    window.addEventListener('mousemove', (e) => this.onMove(e));
-    window.addEventListener('mouseup', (e) => this.onUp(e));
+    window.addEventListener('mousemove', (e) => this.onMove(e), { signal });
+    window.addEventListener('mouseup', (e) => this.onUp(e), { signal });
     this.canvas.addEventListener('dblclick', (e) => { const [x, y] = this.local(e); this.host.edit(this.hitTest(x, y)); });
     this.canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const [x, y] = this.local(e);
-      this.host.menu(e.clientX, e.clientY, this.hitTest(x, y));
+      const g = this.graph;
+      this.host.menu(e.clientX, e.clientY, this.hitTest(x, y), { fx: g ? x / g.width : 0, fy: g ? y / g.height : 0 });
     });
     this.canvas.addEventListener('mouseleave', () => this.host.status(''));
+  }
+
+  /** Solta o que o gráfico prende fora dele (janela fechada). */
+  dispose(): void {
+    this.life.abort();
+    this.resize.disconnect();
   }
 
   show(graph: Graph, resolve: Resolver): void {
@@ -75,6 +94,7 @@ export class GraphView {
     this.canvas.style.height = `${cssH}px`;
     const ctx = this.canvas.getContext('2d')!;
     const p = new CanvasPainter(ctx, g.width, g.height, dpr * this.scale);
+    this.painter = p;
     this.geoms = renderGraph(g, p, this.resolve);
   }
 
@@ -84,7 +104,18 @@ export class GraphView {
     return [(e.clientX - r.left) / this.scale, (e.clientY - r.top) / this.scale];
   }
 
+  /** Retângulo (px da página) do texto livre `id`. */
+  private noteRect(id: string): Rect | null {
+    const g = this.graph, t = g?.texts?.find((n) => n.id === id);
+    return g && t && this.painter ? noteLayout(this.painter, g, t).rect : null;
+  }
+
   hitTest(x: number, y: number): GraphHit {
+    const texts = this.graph?.texts ?? [];
+    for (let i = texts.length - 1; i >= 0; i--) {
+      const r = this.noteRect(texts[i].id);
+      if (r && texts[i].text.trim() && inside(r, x, y, 3)) return { kind: 'text', id: texts[i].id };
+    }
     for (let li = this.geoms.length - 1; li >= 0; li--) {
       const g = this.geoms[li];
       if (g.legendRect && inside(g.legendRect, x, y)) return { kind: 'legend', layer: li };
@@ -96,6 +127,8 @@ export class GraphView {
         }
         if (best) return { kind: 'series', layer: li, seriesId: best };
       }
+      if (g.x2 && inside(g.x2.rect, x, y) && y < g.box.y + 3) return { kind: 'axis', layer: li, axis: 'x2' };
+      if (g.y2 && inside(g.y2.rect, x, y) && x > g.box.x + g.box.w - 3) return { kind: 'axis', layer: li, axis: 'y2' };
       if (inside(g.xAxisRect, x, y) && y > g.box.y + g.box.h - 3) return { kind: 'axis', layer: li, axis: 'x' };
       if (inside(g.yAxisRect, x, y) && x < g.box.x + 3) return { kind: 'axis', layer: li, axis: 'y' };
       if (inside(g.box, x, y)) return { kind: 'plot', layer: li };
@@ -103,11 +136,35 @@ export class GraphView {
     return { kind: 'none' };
   }
 
+  /** Borda (mover) ou canto de baixo à direita (redimensionar) de um gráfico inserido sob o mouse. */
+  private insetHandle(x: number, y: number): { layer: number; kind: 'inset-move' | 'inset-size' } | null {
+    const n = this.graph?.layers.length ?? 0;
+    for (let li = this.geoms.length - 1; li >= n; li--) {
+      const b = this.geoms[li].box;
+      if (!inside(b, x, y, 3)) continue;
+      const r = b.x + b.w, bt = b.y + b.h, m = 5;
+      if (Math.abs(x - r) <= 9 && Math.abs(y - bt) <= 9) return { layer: li, kind: 'inset-size' };
+      if (x - b.x <= m || r - x <= m || y - b.y <= m || bt - y <= m) return { layer: li, kind: 'inset-move' };
+    }
+    return null;
+  }
+
   private onDown(e: MouseEvent): void {
     if (e.button !== 0) return;
     const [x, y] = this.local(e);
+    const handle = this.insetHandle(x, y);
+    if (handle) {
+      const b = this.geoms[handle.layer].box;
+      this.drag = { kind: handle.kind, layer: handle.layer, x0: x, y0: y, ox: b.x, oy: b.y };
+      e.preventDefault();
+      return;
+    }
     const hit = this.hitTest(x, y);
-    if (hit.kind === 'legend') {
+    if (hit.kind === 'text') {
+      const r = this.noteRect(hit.id)!;
+      this.drag = { kind: 'text', layer: -1, id: hit.id, x0: x, y0: y, ox: r.x, oy: r.y };
+      e.preventDefault();
+    } else if (hit.kind === 'legend') {
       const r = this.geoms[hit.layer].legendRect!;
       this.drag = { kind: 'legend', layer: hit.layer, x0: x, y0: y, ox: r.x, oy: r.y };
       e.preventDefault();
@@ -117,10 +174,30 @@ export class GraphView {
     }
   }
 
+  /** Retângulo do inserido (px da página) depois de arrastar até (x, y), dentro da página. */
+  private insetBox(d: { kind: string; x0: number; y0: number }, b: Rect, x: number, y: number): Rect {
+    const g = this.graph!;
+    const dx = x - d.x0, dy = y - d.y0;
+    if (d.kind === 'inset-move') {
+      return { x: Math.max(0, Math.min(g.width - b.w, b.x + dx)), y: Math.max(0, Math.min(g.height - b.h, b.y + dy)), w: b.w, h: b.h };
+    }
+    return { x: b.x, y: b.y, w: Math.max(40, Math.min(g.width - b.x, b.w + dx)), h: Math.max(30, Math.min(g.height - b.y, b.h + dy)) };
+  }
+
   private onMove(e: MouseEvent): void {
     if (!this.graph) return;
     const [x, y] = this.local(e);
-    if (this.drag?.kind === 'zoom') {
+    if (this.drag?.kind === 'text') {
+      const r = this.noteRect(this.drag.id!);
+      this.canvas.style.cursor = 'move';
+      if (r) {
+        Object.assign(this.band.style, {
+          left: `${(this.drag.ox! + x - this.drag.x0) * this.scale}px`, top: `${(this.drag.oy! + y - this.drag.y0) * this.scale}px`,
+          width: `${r.w * this.scale}px`, height: `${r.h * this.scale}px`,
+        });
+        this.band.hidden = false;
+      }
+    } else if (this.drag?.kind === 'zoom') {
       const b = this.geoms[this.drag.layer].box;
       const cx = Math.max(b.x, Math.min(b.x + b.w, x)), cy = Math.max(b.y, Math.min(b.y + b.h, y));
       const x0 = Math.min(this.drag.x0, cx), y0 = Math.min(this.drag.y0, cy);
@@ -128,6 +205,12 @@ export class GraphView {
         left: `${x0 * this.scale}px`, top: `${y0 * this.scale}px`,
         width: `${Math.abs(cx - this.drag.x0) * this.scale}px`, height: `${Math.abs(cy - this.drag.y0) * this.scale}px`,
       });
+      this.band.hidden = false;
+    } else if (this.drag?.kind === 'inset-move' || this.drag?.kind === 'inset-size') {
+      const b = this.geoms[this.drag.layer].box;
+      const nb = this.insetBox(this.drag, b, x, y);
+      this.canvas.style.cursor = this.drag.kind === 'inset-move' ? 'move' : 'nwse-resize';
+      Object.assign(this.band.style, { left: `${nb.x * this.scale}px`, top: `${nb.y * this.scale}px`, width: `${nb.w * this.scale}px`, height: `${nb.h * this.scale}px` });
       this.band.hidden = false;
     } else if (this.drag?.kind === 'legend') {
       this.canvas.style.cursor = 'move';
@@ -143,10 +226,13 @@ export class GraphView {
       const g = this.geoms.find((gg) => inside(gg.box, x, y));
       if (g) {
         const [dx, dy] = g.fromPx(x, y);
-        this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}`);
+        const extra = (g.x2 ? `   x₂ = ${fmt(g.x2.fromPx(x))}` : '') + (g.y2 ? `   y₂ = ${fmt(g.y2.fromPy(y))}` : '');
+        this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}${extra}`);
       } else this.host.status('');
       const hit = this.hitTest(x, y);
-      this.canvas.style.cursor = hit.kind === 'legend' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' ? 'pointer' : hit.kind === 'plot' ? 'crosshair' : 'default';
+      const handle = this.insetHandle(x, y);
+      if (handle) { this.canvas.style.cursor = handle.kind === 'inset-move' ? 'move' : 'nwse-resize'; return; }
+      this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' ? 'pointer' : hit.kind === 'plot' ? 'crosshair' : 'default';
     }
   }
 
@@ -157,14 +243,31 @@ export class GraphView {
     this.band.hidden = true;
     this.canvas.style.cursor = '';
     const [x, y] = this.local(e);
+    if (d.kind === 'text') {
+      const g = this.graph, t = g?.texts?.find((n) => n.id === d.id);
+      if (!g || !t || (Math.abs(x - d.x0) < 2 && Math.abs(y - d.y0) < 2)) return;
+      // a âncora anda o mesmo que o mouse, mantida dentro da página
+      this.host.moveText(t.id, Math.max(0, Math.min(1, t.x + (x - d.x0) / g.width)), Math.max(0, Math.min(1, t.y + (y - d.y0) / g.height)));
+      return;
+    }
     const geo = this.geoms[d.layer];
     if (!geo) return;
+    if (d.kind === 'inset-move' || d.kind === 'inset-size') {
+      if (Math.abs(x - d.x0) < 2 && Math.abs(y - d.y0) < 2) return;
+      const nb = this.insetBox(d, geo.box, x, y);
+      const g = this.graph!;
+      this.host.moveInset(d.layer, { x: nb.x / g.width, y: nb.y / g.height, w: nb.w / g.width, h: nb.h / g.height });
+      return;
+    }
     if (d.kind === 'zoom') {
       if (Math.abs(x - d.x0) < 6 || Math.abs(y - d.y0) < 6) return;
       const b = geo.box;
       const cx = Math.max(b.x, Math.min(b.x + b.w, x)), cy = Math.max(b.y, Math.min(b.y + b.h, y));
       const [ax, ay] = geo.fromPx(d.x0, d.y0), [bx, by] = geo.fromPx(cx, cy);
-      this.host.zoom(d.layer, [Math.min(ax, bx), Math.max(ax, bx)], [Math.min(ay, by), Math.max(ay, by)]);
+      const span = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
+      const y2 = geo.y2 ? span(geo.y2.fromPy(d.y0), geo.y2.fromPy(cy)) : undefined;
+      const x2 = geo.x2 && !geo.x2.linked ? span(geo.x2.fromPx(d.x0), geo.x2.fromPx(cx)) : undefined;
+      this.host.zoom(d.layer, span(ax, bx), span(ay, by), y2, x2);
     } else if (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2) {
       const b = geo.box;
       this.host.moveLegend(d.layer, (d.ox! + x - d.x0 - b.x) / b.w, (d.oy! + y - d.y0 - b.y) / b.h);

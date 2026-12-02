@@ -35,9 +35,15 @@ export class CanvasPainter implements Painter {
     this.stroke(stroke);
   }
 
-  polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null): void {
+  polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null, opacity = 1): void {
     this.trace(pts, true);
-    if (fill) { this.ctx.fillStyle = fill; this.ctx.fill(); }
+    if (fill) {
+      const c = this.ctx, a = c.globalAlpha;
+      c.globalAlpha = a * opacity;
+      c.fillStyle = fill;
+      c.fill();
+      c.globalAlpha = a;
+    }
     if (stroke) this.stroke(stroke);
   }
 

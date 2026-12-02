@@ -38,9 +38,10 @@ export class SvgPainter implements Painter {
     if (d) this.out.push(`<path d="${d}" fill="none"${this.strokeAttrs(stroke)}/>`);
   }
 
-  polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null): void {
+  polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null, opacity = 1): void {
     const d = this.pathData(pts, true);
-    if (d) this.out.push(`<path d="${d}" fill="${fill ?? 'none'}"${this.strokeAttrs(stroke)}/>`);
+    const fo = fill && opacity < 1 ? ` fill-opacity="${num(opacity)}"` : '';
+    if (d) this.out.push(`<path d="${d}" fill="${fill ?? 'none'}"${fo}${this.strokeAttrs(stroke)}/>`);
   }
 
   circle(cx: number, cy: number, r: number, fill: string | null, stroke: Stroke | null): void {

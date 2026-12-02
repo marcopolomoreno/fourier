@@ -34,7 +34,7 @@ pasta do projeto (`origin/`) é só local.
 | D3 | **Numérica própria em TypeScript** (`src/core/`, sem DOM): mínimos quadrados por QR, Levenberg–Marquardt com erros dos parâmetros pela covariância, FFT radix-2 + Bluestein, estatística | Sem dependência pesada; testável em Node contra valores certificados (NIST StRD) | math.js / ml-levenberg-marquardt |
 | D4 | **Parser de expressões próprio** (`core/expr.ts`) que compila para função JS, sem `eval` | Fórmulas de coluna (`sin(A)*2`) e funções de ajuste do usuário (`y0 + A*exp(-x/t)`) com mensagens de erro em português | — |
 | D5 | Formato `.fpj` = **JSON versionado** (`{"format":"fourier-project","version":1,...}`): planilhas (colunas com papel X/Y/xErr/yErr/Rótulo, nome longo, unidade, comentário, fórmula) e gráficos (modelo do D2) | Texto, fácil de migrar e de comparar | — |
-| D6 | Janela com **explorador do projeto** à esquerda (planilhas e gráficos) e o item escolhido à direita | Lembra o fluxo dos programas clássicos sem o peso de janelas MDI | Abas |
+| D6 | **Explorador do projeto** à esquerda e, à direita, uma **área de trabalho com janelas internas** (`ui/workspace.ts`): cada item abre numa janela que se move, redimensiona, maximiza e fecha; lado a lado e cascata; as janelas abertas são salvas no `.fpj` (campo opcional `layout`). Pedido do usuário em 2026-12-02 | Ver várias planilhas e gráficos ao mesmo tempo, como nos programas clássicos | Um item por vez (versão anterior); tela dividida |
 | D7 | Licença: **a definir com o usuário** (nenhuma dependência impõe GPL) | — | — |
 
 Mudar D2, D3 ou D5 é decisão grande: **perguntar antes**.
@@ -49,8 +49,8 @@ src/
              fit/linear.ts  fit/nonlinear.ts (LM)  fit/models.ts (funções prontas)
              project.ts (modelo)  fpj.ts (salvar/abrir)
   plot/      model.ts (modelo do gráfico)  scale.ts (ticks)  render.ts (desenha com um Painter)
-             painter.ts + canvas.ts + svg.ts
-  ui/        grid.ts (planilha virtualizada)  graphview.ts  dialogs.ts  e os diálogos
+             painter.ts + canvas.ts + svg.ts + pdf.ts (PDF vetorial, fontes padrão sem embutir)
+  ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts  dialogs.ts  e os diálogos
 src-tauri/   Rust fino: ler/gravar arquivos, arquivos abertos pelo Finder
 tests/unit/  Vitest
 ```

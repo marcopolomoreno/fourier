@@ -19,13 +19,16 @@ export interface GridHost {
 }
 
 const ROW_H = 22;
-const HEAD_ROWS: { key: 'name' | 'longName' | 'units' | 'formula'; label: string }[] = [
+const HEAD_ROWS: { key: 'name' | HeadField; label: string }[] = [
   { key: 'name', label: '' },
   { key: 'longName', label: 'Nome longo' },
   { key: 'units', label: 'Unidade' },
   { key: 'formula', label: 'F(x) =' },
 ];
 const HEAD_H = ROW_H * HEAD_ROWS.length;
+/** Linhas do cabeçalho editáveis como células (de cima para baixo). */
+type HeadField = 'longName' | 'units' | 'formula';
+const EDIT_HEADS: HeadField[] = ['longName', 'units', 'formula'];
 const ROW_HEAD_W = 80;
 const COL_W = 116;
 const EXTRA_ROWS = 40;
@@ -47,12 +50,17 @@ export class Grid {
   private inner: HTMLElement;
   private head: HTMLElement;
   private body: HTMLElement;
+  private rows: HTMLElement;
   private editor: HTMLInputElement | null = null;
   private editorCommit: (() => boolean) | null = null;
   private dragging: 'cells' | 'cols' | 'rows' | null = null;
   sheet: Sheet | null = null;
   sel: Selection = { r0: 0, c0: 0, r1: 0, c1: 0 };
   private anchor = { r: 0, c: 0 };
+  /** Célula do cabeçalho escolhida (nome longo, unidade ou fórmula), em vez de uma célula de dados. */
+  private headCell: { key: HeadField; c: number } | null = null;
+  private life = new AbortController();
+  private resize = new ResizeObserver(() => this.renderBody());
 
   constructor(private root: HTMLElement, private host: GridHost) {
     root.classList.add('grid');
@@ -65,19 +73,29 @@ export class Grid {
     this.head.className = 'grid-head';
     this.body = document.createElement('div');
     this.body.className = 'grid-body';
-    this.inner.append(this.head, this.body);
+    // números das linhas: coluna colada à esquerda (sticky), de altura zero; os números são absolutos nela
+    this.rows = document.createElement('div');
+    this.rows.className = 'grid-rows';
+    this.inner.append(this.head, this.rows, this.body);
     this.scroller.append(this.inner);
     root.append(this.scroller);
     this.scroller.addEventListener('scroll', () => this.renderBody());
     root.addEventListener('keydown', (e) => this.onKey(e));
     root.addEventListener('mousedown', (e) => this.onMouseDown(e));
     root.addEventListener('contextmenu', (e) => this.onContext(e));
-    window.addEventListener('mousemove', (e) => this.onMouseMove(e));
-    window.addEventListener('mouseup', () => { this.dragging = null; });
+    const signal = this.life.signal;
+    window.addEventListener('mousemove', (e) => this.onMouseMove(e), { signal });
+    window.addEventListener('mouseup', () => { this.dragging = null; }, { signal });
     root.addEventListener('copy', (e) => this.onCopy(e, false));
     root.addEventListener('cut', (e) => this.onCopy(e, true));
     root.addEventListener('paste', (e) => this.onPaste(e));
-    new ResizeObserver(() => this.renderBody()).observe(this.scroller);
+    this.resize.observe(this.scroller);
+  }
+
+  /** Solta o que a planilha prende fora dela (janela fechada). */
+  dispose(): void {
+    this.life.abort();
+    this.resize.disconnect();
   }
 
   setSheet(sheet: Sheet | null): void {
@@ -85,6 +103,7 @@ export class Grid {
       this.sheet = sheet;
       this.sel = { r0: 0, c0: 0, r1: 0, c1: 0 };
       this.anchor = { r: 0, c: 0 };
+      this.headCell = null;
       this.scroller.scrollTop = 0;
       this.scroller.scrollLeft = 0;
     }
@@ -100,7 +119,7 @@ export class Grid {
   render(): void {
     this.closeEditor(false);
     const s = this.sheet;
-    if (!s) { this.head.replaceChildren(); this.body.replaceChildren(); return; }
+    if (!s) { this.head.replaceChildren(); this.rows.replaceChildren(); this.body.replaceChildren(); return; }
     const width = ROW_HEAD_W + s.columns.length * COL_W;
     const rows = this.nrows + EXTRA_ROWS;
     this.inner.style.width = `${width}px`;
@@ -119,7 +138,8 @@ export class Grid {
         let text: string;
         if (h.key === 'name') text = `${c.name}(${c.role === 'N' ? '—' : c.role === 'L' ? 'L' : ROLE_LABEL[c.role]})`;
         else text = (h.key === 'formula' ? c.formula : c[h.key]) ?? '';
-        const d = this.div(`gh-cell gh-${h.key}${selCol ? ' sel' : ''}${c.role === 'X' && i === 0 ? ' role-x' : ''}`, text, x, i * ROW_H, COL_W, ROW_H);
+        const isHead = this.headCell?.key === h.key && this.headCell.c === j;
+        const d = this.div(`gh-cell gh-${h.key}${selCol ? ' sel' : ''}${isHead ? ' anchor' : ''}${c.role === 'X' && i === 0 ? ' role-x' : ''}`, text, x, i * ROW_H, COL_W, ROW_H);
         d.dataset.col = String(j);
         d.dataset.head = h.key;
         if (h.key === 'formula' && c.formula) d.title = `${c.name} = ${c.formula}`;
@@ -139,22 +159,24 @@ export class Grid {
     const first = Math.max(0, Math.floor(top / ROW_H) - 2);
     const last = Math.min(this.nrows + EXTRA_ROWS, Math.ceil((top + h) / ROW_H) + 2);
     const frag = document.createDocumentFragment();
+    const rowHeads = document.createDocumentFragment();
     for (let r = first; r < last; r++) {
       const y = HEAD_H + r * ROW_H;
-      const rh = this.div(`gr-head${this.rowSelected(r) ? ' sel' : ''}`, String(r + 1), 0, y, ROW_HEAD_W, ROW_H);
+      const rh = this.div(`gr-head${this.rowSelected(r) ? ' sel' : ''}`, String(r + 1), 0, r * ROW_H, ROW_HEAD_W, ROW_H);
       rh.dataset.row = String(r);
-      frag.append(rh);
+      rowHeads.append(rh);
       s.columns.forEach((c, j) => {
         const v = cell(c, r);
         const text = c.text?.[r] && Number.isNaN(v) ? c.text[r] : formatValue(v);
         const inSel = this.inSel(r, j);
-        const isAnchor = r === this.anchor.r && j === this.anchor.c;
+        const isAnchor = !this.headCell && r === this.anchor.r && j === this.anchor.c;
         const d = this.div(`g-cell${inSel ? ' sel' : ''}${isAnchor ? ' anchor' : ''}${c.text?.[r] && Number.isNaN(v) ? ' txt' : ''}`, text, ROW_HEAD_W + j * COL_W, y, COL_W, ROW_H);
         d.dataset.row = String(r);
         d.dataset.col = String(j);
         frag.append(d);
       });
     }
+    this.rows.replaceChildren(rowHeads);
     this.body.replaceChildren(frag);
   }
 
@@ -199,11 +221,50 @@ export class Grid {
   selectColumns(c0: number, c1 = c0): void {
     this.sel = { r0: 0, r1: 0, c0, c1, cols: true };
     this.anchor = { r: 0, c: c0 };
+    this.headCell = null;
     this.render();
+  }
+
+  /**
+   * Escolhe uma célula do cabeçalho (nome longo, unidade, fórmula). A coluna fica selecionada,
+   * para os comandos de coluna continuarem valendo; digitar edita a célula.
+   */
+  private selectHead(key: HeadField, c: number): void {
+    const s = this.sheet;
+    if (!s) return;
+    c = Math.max(0, Math.min(s.columns.length - 1, c));
+    this.sel = { r0: 0, r1: 0, c0: c, c1: c, cols: true };
+    this.anchor = { r: 0, c };
+    this.headCell = { key, c };
+    const x = ROW_HEAD_W + c * COL_W, sc = this.scroller;
+    if (x - ROW_HEAD_W < sc.scrollLeft) sc.scrollLeft = x - ROW_HEAD_W;
+    else if (x + COL_W > sc.scrollLeft + sc.clientWidth) sc.scrollLeft = x + COL_W - sc.clientWidth;
+    this.render();
+    const label = HEAD_ROWS.find((h) => h.key === key)!.label.replace(' =', '');
+    this.host.status(`${label} de ${s.columns[c].name}: digite para editar, Delete apaga`);
+  }
+
+  /**
+   * Escolhe a célula do cabeçalho e já abre o editor (como num clique). Com o editor aberto,
+   * acentos digitados com tecla morta (´ + a) funcionam desde a primeira letra.
+   */
+  private editHead(key: HeadField, c: number): void {
+    this.selectHead(key, c);
+    if (this.headCell) this.openEditor(-1, this.headCell.c, null, key);
+  }
+
+  /** Anda a partir da célula do cabeçalho; abaixo da fórmula vem a linha 1. */
+  private moveHead(dr: number, dc: number): void {
+    const h = this.headCell;
+    if (!h) return;
+    const i = EDIT_HEADS.indexOf(h.key) + dr;
+    if (i >= EDIT_HEADS.length) this.setAnchor(0, h.c + dc, false);
+    else this.editHead(EDIT_HEADS[Math.max(0, i)], h.c + dc);
   }
 
   private setAnchor(r: number, c: number, extend: boolean): void {
     if (!this.sheet) return;
+    this.headCell = null;
     c = Math.max(0, Math.min(this.sheet.columns.length - 1, c));
     r = Math.max(0, r);
     if (extend) { this.sel = { ...this.sel, r1: r, c1: c, cols: false, rows: false }; }
@@ -271,7 +332,12 @@ export class Grid {
     e.preventDefault();
     this.focus();
     if (h.head && h.c !== undefined) {
-      if (h.head !== 'name') { this.selectColumns(h.c); return; }
+      if (h.head !== 'name') {
+        // nome longo, unidade e fórmula: um clique já abre o editor
+        if (e.button === 0) this.editHead(h.head as HeadField, h.c);
+        else this.selectHead(h.head as HeadField, h.c);
+        return;
+      }
       if (e.shiftKey && this.sel.cols) this.sel = { ...this.sel, c1: h.c };
       else this.selectColumns(h.c);
       this.dragging = 'cols';
@@ -280,6 +346,7 @@ export class Grid {
     } else if (h.c === undefined && h.r !== undefined) {
       if (e.shiftKey && this.sel.rows) this.sel = { ...this.sel, r1: h.r };
       else this.sel = { r0: h.r, r1: h.r, c0: 0, c1: (this.sheet?.columns.length ?? 1) - 1, rows: true };
+      this.headCell = null;
       this.dragging = 'rows';
       this.render();
       this.reportSelection();
@@ -305,7 +372,7 @@ export class Grid {
     if (h.c === undefined) return;
     if (h.head) {
       if (h.head === 'name') { this.host.columnMenu(e.clientX, e.clientY); return; }
-      this.openEditor(-1, h.c, null, h.head as 'longName' | 'units' | 'formula');
+      this.openEditor(-1, h.c, null, h.head as HeadField);
     } else if (h.r !== undefined) this.openEditor(h.r, h.c, null);
   }
 
@@ -320,6 +387,7 @@ export class Grid {
   selectAll(): void {
     if (!this.sheet) return;
     this.sel = { r0: 0, r1: 0, c0: 0, c1: this.sheet.columns.length - 1, cols: true };
+    this.headCell = null;
     this.render();
     this.reportSelection();
   }
@@ -329,10 +397,14 @@ export class Grid {
   private onKey(e: KeyboardEvent): void {
     if (this.editor || !this.sheet) return;
     const mod = e.metaKey || e.ctrlKey;
+    if (this.headCell && !mod && this.onHeadKey(e, this.headCell)) return;
     const { r, c } = this.sel.cols ? { r: 0, c: this.sel.c1 } : { r: this.sel.r1, c: this.sel.c1 };
     const move = (dr: number, dc: number) => { e.preventDefault(); this.setAnchor(r + dr, c + dc, e.shiftKey); };
     switch (e.key) {
-      case 'ArrowUp': return move(mod ? -r : -1, 0);
+      case 'ArrowUp':
+        // da linha 1 sobe para a fórmula
+        if (!mod && !e.shiftKey && !this.sel.cols && r === 0) { e.preventDefault(); this.editHead('formula', c); return; }
+        return move(mod ? -r : -1, 0);
       case 'ArrowDown': return move(mod ? Math.max(0, this.nrows - 1) - r : 1, 0);
       case 'ArrowLeft': return move(0, mod ? -c : -1);
       case 'ArrowRight': return move(0, mod ? this.sheet.columns.length : 1);
@@ -351,9 +423,25 @@ export class Grid {
     }
   }
 
+  /** Teclas com uma célula do cabeçalho escolhida; true se a tecla foi tratada. */
+  private onHeadKey(e: KeyboardEvent, h: { key: HeadField; c: number }): boolean {
+    const go = (dr: number, dc: number) => { e.preventDefault(); this.moveHead(dr, dc); return true; };
+    switch (e.key) {
+      case 'ArrowUp': return go(-1, 0);
+      case 'ArrowDown': return go(1, 0);
+      case 'ArrowLeft': return go(0, -1);
+      case 'ArrowRight': return go(0, 1);
+      case 'Tab': return go(0, e.shiftKey ? -1 : 1);
+      case 'Enter': case 'F2': e.preventDefault(); this.openEditor(-1, h.c, null, h.key); return true;
+      case 'Delete': case 'Backspace': e.preventDefault(); this.applyHead(h.c, h.key, ''); return true;
+    }
+    if (!e.altKey && e.key.length === 1) { e.preventDefault(); this.openEditor(-1, h.c, e.key, h.key); return true; }
+    return false;
+  }
+
   // ------------------------------------------------------------ edição
 
-  private openEditor(r: number, c: number, initial: string | null, head?: 'longName' | 'units' | 'formula'): void {
+  private openEditor(r: number, c: number, initial: string | null, head?: HeadField): void {
     const s = this.sheet;
     if (!s || c >= s.columns.length) return;
     this.closeEditor(true);
@@ -366,7 +454,8 @@ export class Grid {
     let y: number;
     if (head) {
       y = HEAD_ROWS.findIndex((h) => h.key === head) * ROW_H + this.scroller.scrollTop;
-      input.value = (head === 'formula' ? col.formula : col[head]) ?? '';
+      input.value = initial ?? (head === 'formula' ? col.formula : col[head]) ?? '';
+      this.headCell = { key: head, c };
       input.classList.add('head');
       if (head === 'formula') input.placeholder = 'ex.: 2*A + sin(B)';
     } else {
@@ -384,12 +473,21 @@ export class Grid {
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); this.closeEditor(false); this.focus(); }
+      else if (head && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        // no cabeçalho, as setas para cima e para baixo gravam e mudam de linha
+        e.preventDefault();
+        if (!this.commit(r, c, head)) return;
+        this.closeEditor(false);
+        this.focus();
+        this.moveHead(e.key === 'ArrowUp' ? -1 : 1, 0);
+      }
       else if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
         if (!this.commit(r, c, head)) return;
         this.closeEditor(false);
         this.focus();
-        if (!head) {
+        if (head) this.moveHead(e.key === 'Enter' ? (e.shiftKey ? -1 : 1) : 0, e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : 0);
+        else {
           if (e.key === 'Enter') this.setAnchor(r + (e.shiftKey ? -1 : 1), c, false);
           else this.setAnchor(r, c + (e.shiftKey ? -1 : 1), false);
         }
@@ -408,31 +506,12 @@ export class Grid {
   }
 
   /** Grava o editor; false se o valor for inválido (o editor continua aberto). */
-  private commit(r: number, c: number, head?: 'longName' | 'units' | 'formula'): boolean {
+  private commit(r: number, c: number, head?: HeadField): boolean {
     const s = this.sheet, ed = this.editor;
     if (!s || !ed) return true;
+    if (head) return this.applyHead(c, head, ed.value);
     const col = s.columns[c];
     const text = ed.value;
-    if (head === 'formula') {
-      const f = text.trim();
-      if (f === (col.formula ?? '')) return true;
-      if (!f) { this.host.beginChange(); delete col.formula; this.host.changed(); return true; }
-      let values: number[];
-      try { values = evaluateFormula(s, f); } catch (err) { this.host.error(`Fórmula: ${(err as Error).message}`); return false; }
-      this.host.beginChange();
-      col.formula = f;
-      col.values = values;
-      delete col.text;
-      this.host.changed();
-      return true;
-    }
-    if (head) {
-      if (col[head] === text.trim()) return true;
-      this.host.beginChange();
-      col[head] = text.trim();
-      this.host.changed();
-      return true;
-    }
     const old = cell(col, r);
     const t = text.trim();
     const v = t === '' ? NaN : parseNumber(t, t.includes(',') && !t.includes('.') ? ',' : '.');
@@ -440,6 +519,31 @@ export class Grid {
     if (Object.is(old, v) && (col.text?.[r] ?? '') === (Number.isNaN(v) ? t : (col.text?.[r] ?? ''))) return true;
     this.host.beginChange();
     setCell(col, r, v, Number.isNaN(v) ? t : '');
+    this.host.changed();
+    return true;
+  }
+
+  /** Grava nome longo, unidade ou fórmula; false se a fórmula for inválida. */
+  private applyHead(c: number, head: HeadField, text: string): boolean {
+    const s = this.sheet;
+    if (!s) return true;
+    const col = s.columns[c];
+    const t = text.trim();
+    if (head === 'formula') {
+      if (t === (col.formula ?? '')) return true;
+      if (!t) { this.host.beginChange(); delete col.formula; this.host.changed(); return true; }
+      let values: number[];
+      try { values = evaluateFormula(s, t); } catch (err) { this.host.error(`Fórmula: ${(err as Error).message}`); return false; }
+      this.host.beginChange();
+      col.formula = t;
+      col.values = values;
+      delete col.text;
+      this.host.changed();
+      return true;
+    }
+    if ((col[head] ?? '') === t) return true;
+    this.host.beginChange();
+    col[head] = t;
     this.host.changed();
     return true;
   }
