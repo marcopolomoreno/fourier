@@ -1,0 +1,167 @@
+/**
+ * Estatística: descritiva, correlação de Pearson, correlação cruzada e autocorrelação.
+ */
+import { fft, nextPow2 } from './fft';
+import { studentTwoTailed } from './special';
+
+export interface Descriptive {
+  n: number;
+  missing: number;
+  mean: number;
+  sd: number;        // desvio padrão amostral (n − 1)
+  se: number;        // erro padrão da média
+  variance: number;
+  min: number;
+  max: number;
+  range: number;
+  sum: number;
+  median: number;
+  q1: number;
+  q3: number;
+  skewness: number;
+  kurtosis: number;  // excesso de curtose
+}
+
+/** Quantil por interpolação linear entre as estatísticas de ordem (como QUARTIL.INC do Excel). */
+export function quantile(sortedVals: ArrayLike<number>, q: number): number {
+  const n = sortedVals.length;
+  if (n === 0) return NaN;
+  const h = (n - 1) * q;
+  const lo = Math.floor(h), hi = Math.ceil(h);
+  return sortedVals[lo] + (h - lo) * (sortedVals[hi] - sortedVals[lo]);
+}
+
+export function descriptive(values: ArrayLike<number>): Descriptive {
+  const v: number[] = [];
+  for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) v.push(values[i]);
+  const n = v.length;
+  const missing = values.length - n;
+  const sum = v.reduce((s, a) => s + a, 0);
+  const mean = n ? sum / n : NaN;
+  let m2 = 0, m3 = 0, m4 = 0;
+  for (const a of v) { const d = a - mean; m2 += d * d; m3 += d * d * d; m4 += d * d * d * d; }
+  const variance = n > 1 ? m2 / (n - 1) : NaN;
+  const sd = Math.sqrt(variance);
+  const s = v.slice().sort((a, b) => a - b);
+  // assimetria e curtose amostrais corrigidas (as mesmas do Excel)
+  const skewness = n > 2 ? ((n / ((n - 1) * (n - 2))) * m3) / sd ** 3 : NaN;
+  const kurtosis = n > 3
+    ? ((n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))) * (m4 / sd ** 4) - (3 * (n - 1) ** 2) / ((n - 2) * (n - 3))
+    : NaN;
+  return {
+    n, missing, mean, sd, se: sd / Math.sqrt(n), variance,
+    min: n ? s[0] : NaN, max: n ? s[n - 1] : NaN, range: n ? s[n - 1] - s[0] : NaN, sum,
+    median: quantile(s, 0.5), q1: quantile(s, 0.25), q3: quantile(s, 0.75),
+    skewness, kurtosis,
+  };
+}
+
+export interface Pearson { r: number; r2: number; n: number; t: number; p: number }
+
+/** Coeficiente de correlação de Pearson e valor-p bilateral (H0: ρ = 0). Ignora pares com NaN. */
+export function pearson(xIn: ArrayLike<number>, yIn: ArrayLike<number>): Pearson {
+  const x: number[] = [], y: number[] = [];
+  for (let i = 0; i < Math.min(xIn.length, yIn.length); i++) {
+    if (Number.isFinite(xIn[i]) && Number.isFinite(yIn[i])) { x.push(xIn[i]); y.push(yIn[i]); }
+  }
+  const n = x.length;
+  if (n < 3) throw new Error('são necessários pelo menos 3 pares válidos');
+  const mx = x.reduce((a, b) => a + b, 0) / n, my = y.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { const dx = x[i] - mx, dy = y[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+  if (sxx === 0 || syy === 0) throw new Error('uma das colunas é constante: a correlação não está definida');
+  const r = Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+  const df = n - 2;
+  const t = Math.abs(r) === 1 ? Infinity : r * Math.sqrt(df / (1 - r * r));
+  const p = Math.abs(r) === 1 ? 0 : studentTwoTailed(t, df);
+  return { r, r2: r * r, n, t, p };
+}
+
+export type CorrNormalization = 'coef' | 'nenhuma' | 'imparcial';
+
+export interface CorrOptions {
+  /** Subtrai as médias antes (padrão: true). */
+  removeMean?: boolean;
+  /**
+   * 'coef': divide por √(Σa²·Σb²), o pico da autocorrelação vale 1 (padrão);
+   * 'imparcial': divide pelo número de termos de cada atraso; 'nenhuma': soma pura.
+   */
+  normalization?: CorrNormalization;
+  /** Maior atraso (em amostras) a devolver; padrão: todos. */
+  maxLag?: number;
+}
+
+export interface Correlation { lags: Int32Array; values: Float64Array }
+
+/**
+ * Correlação cruzada R_ab(m) = Σ_n a[n + m]·b[n], para m de −(nb − 1) a na − 1.
+ * Atraso positivo: o sinal `a` vem depois de `b`. Calculada por FFT.
+ */
+export function crossCorrelation(aIn: ArrayLike<number>, bIn: ArrayLike<number>, opts: CorrOptions = {}): Correlation {
+  const a = Float64Array.from(aIn), b = Float64Array.from(bIn);
+  const na = a.length, nb = b.length;
+  if (na < 2 || nb < 2) throw new Error('são necessários pelo menos 2 pontos em cada coluna');
+  for (const v of [a, b]) for (let i = 0; i < v.length; i++) if (!Number.isFinite(v[i])) throw new Error('as colunas não podem ter células vazias ou inválidas');
+  if (opts.removeMean ?? true) {
+    for (const v of [a, b]) {
+      const m = v.reduce((s, x) => s + x, 0) / v.length;
+      for (let i = 0; i < v.length; i++) v[i] -= m;
+    }
+  }
+  const N = nextPow2(na + nb - 1);
+  const A = new Float64Array(N), B = new Float64Array(N);
+  A.set(a); B.set(b);
+  const FA = fft(A, null), FB = fft(B, null);
+  // A · conj(B)
+  const re = new Float64Array(N), im = new Float64Array(N);
+  for (let k = 0; k < N; k++) {
+    re[k] = FA.re[k] * FB.re[k] + FA.im[k] * FB.im[k];
+    im[k] = FA.im[k] * FB.re[k] - FA.re[k] * FB.im[k];
+  }
+  const c = fft(re, im, true).re; // c[m] para m ≥ 0; c[N + m] para m < 0
+  const maxPos = Math.min(na - 1, opts.maxLag ?? Infinity);
+  const maxNeg = Math.min(nb - 1, opts.maxLag ?? Infinity);
+  const len = maxNeg + maxPos + 1;
+  const lags = new Int32Array(len), values = new Float64Array(len);
+  const norm = opts.normalization ?? 'coef';
+  let denom = 1;
+  if (norm === 'coef') {
+    const ea = a.reduce((s, x) => s + x * x, 0), eb = b.reduce((s, x) => s + x * x, 0);
+    denom = Math.sqrt(ea * eb);
+    if (denom === 0) throw new Error('um dos sinais é constante (ou nulo): a correlação normalizada não está definida');
+  }
+  for (let i = 0; i < len; i++) {
+    const m = i - maxNeg;
+    let v = m >= 0 ? c[m] : c[N + m];
+    if (norm === 'coef') v /= denom;
+    else if (norm === 'imparcial') v /= Math.min(na, nb + m) - Math.max(0, m);
+    lags[i] = m;
+    values[i] = v;
+  }
+  return { lags, values };
+}
+
+export function autocorrelation(a: ArrayLike<number>, opts: CorrOptions = {}): Correlation {
+  return crossCorrelation(a, a, opts);
+}
+
+export interface Histogram { centers: Float64Array; counts: Float64Array; edges: Float64Array; binWidth: number }
+
+/** Histograma com `bins` intervalos iguais (padrão: regra de Sturges). */
+export function histogram(values: ArrayLike<number>, bins?: number, range?: [number, number]): Histogram {
+  const v: number[] = [];
+  for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) v.push(values[i]);
+  if (v.length === 0) throw new Error('a coluna não tem valores');
+  const k = bins ?? Math.max(1, Math.ceil(Math.log2(v.length) + 1));
+  let [lo, hi] = range ?? [Math.min(...v), Math.max(...v)];
+  if (lo === hi) { lo -= 0.5; hi += 0.5; }
+  const w = (hi - lo) / k;
+  const counts = new Float64Array(k);
+  for (const x of v) {
+    if (x < lo || x > hi) continue;
+    counts[Math.min(k - 1, Math.floor((x - lo) / w))]++;
+  }
+  const edges = Float64Array.from({ length: k + 1 }, (_, i) => lo + i * w);
+  const centers = Float64Array.from({ length: k }, (_, i) => lo + (i + 0.5) * w);
+  return { centers, counts, edges, binWidth: w };
+}

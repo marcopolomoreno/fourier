@@ -1,0 +1,293 @@
+import { describe, expect, test } from 'vitest';
+import { compile, ExprError } from '../../src/core/expr';
+import { fft, spectrum } from '../../src/core/fft';
+import { linearFit, polyFit } from '../../src/core/fit/linear';
+import { modelById, userModel } from '../../src/core/fit/models';
+import { nonlinearFit } from '../../src/core/fit/nonlinear';
+import { importText, splitUnits } from '../../src/core/importer';
+import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
+import { autocorrelation, crossCorrelation, descriptive, histogram, pearson } from '../../src/core/stats';
+
+/** Ruído pseudoaleatório reprodutível (gaussiano aproximado). */
+function noise(seed: number) {
+  let s = seed >>> 0;
+  const u = () => { s = (s * 1664525 + 1013904223) >>> 0; return (s + 0.5) / 4294967296; };
+  return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+}
+
+describe('expressões', () => {
+  const ev = (s: string, env: Record<string, number> = {}) => compile(s).eval(env);
+  test('precedência e associatividade', () => {
+    expect(ev('1 + 2*3')).toBe(7);
+    expect(ev('2^3^2')).toBe(512);
+    expect(ev('-2^2')).toBe(-4);
+    expect(ev('2^-1')).toBe(0.5);
+    expect(ev('(1+2)*3')).toBe(9);
+    expect(ev('10/4/5')).toBeCloseTo(0.5);
+  });
+  test('funções, constantes e multiplicação implícita', () => {
+    expect(ev('sin(pi/2)')).toBeCloseTo(1);
+    expect(ev('2x + 1', { x: 3 })).toBe(7);
+    expect(ev('ln(exp(2))')).toBeCloseTo(2);
+    expect(ev('log(1000)')).toBeCloseTo(3);
+    expect(ev('max(1, 5, 3)')).toBe(5);
+    expect(ev('A*exp(-x/t)', { A: 2, x: 0, t: 1 })).toBe(2);
+  });
+  test('variáveis na ordem em que aparecem', () => {
+    expect(compile('y0 + A*exp(-(x-xc)^2/(2*w^2))').vars).toEqual(['y0', 'A', 'x', 'xc', 'w']);
+    expect(compile('2*pi*f').vars).toEqual(['f']);
+  });
+  test('erros em português', () => {
+    expect(() => compile('sin(')).toThrow(ExprError);
+    expect(() => compile('foo(2)')).toThrow(/função desconhecida/);
+    expect(() => compile('2 $ 3')).toThrow(/caractere inesperado/);
+    expect(() => compile('atan2(1)')).toThrow(/2 argumento/);
+  });
+});
+
+describe('funções especiais', () => {
+  test('gama, erf, t de Student', () => {
+    expect(lgamma(5)).toBeCloseTo(Math.log(24), 12);
+    expect(lgamma(0.5)).toBeCloseTo(Math.log(Math.sqrt(Math.PI)), 12);
+    expect(erf(0.5)).toBeCloseTo(0.5204998778130465, 14);
+    expect(erfc(3)).toBeCloseTo(2.209049699858544e-5, 18);
+    // t = 2,228 com 10 g.l. → p = 0,05
+    expect(studentTwoTailed(2.228138851986, 10)).toBeCloseTo(0.05, 8);
+  });
+  test('Faddeeva: valores conhecidos', () => {
+    const [re, im] = faddeeva(1, 0);
+    expect(re).toBeCloseTo(Math.exp(-1), 12);
+    expect(im).toBeCloseTo((2 / Math.sqrt(Math.PI)) * 0.5380795069127684, 12); // função de Dawson
+    expect(faddeeva(0, 1 / Math.SQRT2)[0]).toBeCloseTo(Math.exp(0.5) * erfc(1 / Math.SQRT2), 12);
+  });
+  test('Voigt: convolução numérica, área 1 e limites', () => {
+    const wG = 1.3, wL = 0.7;
+    const s = wG / (2 * Math.sqrt(2 * Math.LN2)), g = wL / 2;
+    for (const x of [0, 0.5, 2, 5]) {
+      let sum = 0;
+      const h = 2e-3;
+      for (let u = -60; u <= 60; u += h) {
+        sum += (Math.exp(-(u * u) / (2 * s * s)) / (s * Math.sqrt(2 * Math.PI))) * (g / (Math.PI * ((x - u) ** 2 + g * g))) * h;
+      }
+      expect(voigtProfile(x, wG, wL)).toBeCloseTo(sum, 4);
+    }
+    let area = 0;
+    for (let x = -2000; x <= 2000; x += 0.01) area += voigtProfile(x, wG, wL) * 0.01;
+    expect(area).toBeCloseTo(1, 3);
+    expect(voigtProfile(0.3, 1, 1e-14)).toBeCloseTo(voigtProfile(0.3, 1, 0), 10);
+  });
+});
+
+describe('FFT', () => {
+  test('igual à DFT direta, potência de 2 e N qualquer', () => {
+    for (const n of [8, 12, 17, 64, 100]) {
+      const x = Array.from({ length: n }, (_, i) => Math.sin(i * 0.7) + 0.3 * i);
+      const F = fft(x, null);
+      for (let k = 0; k < n; k++) {
+        let re = 0, im = 0;
+        for (let j = 0; j < n; j++) { re += x[j] * Math.cos((-2 * Math.PI * j * k) / n); im += x[j] * Math.sin((-2 * Math.PI * j * k) / n); }
+        expect(F.re[k]).toBeCloseTo(re, 9);
+        expect(F.im[k]).toBeCloseTo(im, 9);
+      }
+      const back = fft(F.re, F.im, true);
+      for (let j = 0; j < n; j++) expect(back.re[j]).toBeCloseTo(x[j], 10);
+    }
+  });
+  test('espectro: amplitude e frequência de um cosseno', () => {
+    const dt = 0.01, n = 1000, f0 = 5, A = 2.5;
+    const t = Array.from({ length: n }, (_, i) => i * dt);
+    const y = t.map((ti) => 1 + A * Math.cos(2 * Math.PI * f0 * ti));
+    const s = spectrum(t, y);
+    let k = 1;
+    for (let i = 1; i < s.freq.length; i++) if (s.amplitude[i] > s.amplitude[k]) k = i;
+    expect(s.freq[k]).toBeCloseTo(f0, 10);
+    expect(s.amplitude[k]).toBeCloseTo(A, 8);
+    expect(s.amplitude[0]).toBeCloseTo(1, 8);
+    expect(spectrum(t, y, { window: 'hann' }).amplitude[k]).toBeCloseTo(A, 2);
+  });
+  test('passo não uniforme é recusado', () => {
+    expect(() => spectrum([0, 1, 2.5, 3], [1, 2, 3, 4])).toThrow(/igualmente espaçados/);
+  });
+});
+
+describe('ajustes lineares', () => {
+  test('reta: fórmulas fechadas', () => {
+    const x = [1, 2, 3, 4, 5, 6, 7, 8], y = [2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.1];
+    const f = linearFit(x, y);
+    const n = x.length, mx = x.reduce((a, b) => a + b) / n, my = y.reduce((a, b) => a + b) / n;
+    let sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { sxx += (x[i] - mx) ** 2; sxy += (x[i] - mx) * (y[i] - my); }
+    const b = sxy / sxx, a = my - b * mx;
+    let ss = 0;
+    for (let i = 0; i < n; i++) ss += (y[i] - a - b * x[i]) ** 2;
+    const s = Math.sqrt(ss / (n - 2));
+    expect(f.params[1].value).toBeCloseTo(b, 12);
+    expect(f.params[0].value).toBeCloseTo(a, 12);
+    expect(f.params[1].error).toBeCloseTo(s / Math.sqrt(sxx), 12);
+    expect(f.params[0].error).toBeCloseTo(s * Math.sqrt(1 / n + (mx * mx) / sxx), 12);
+    expect(f.pearsonR).toBeCloseTo(pearson(x, y).r, 12);
+    expect(f.dof).toBe(6);
+  });
+  test('reta ponderada sem escalar os erros: σ_b = 1/√Σw(x − x̄w)²', () => {
+    const x = [0, 1, 2, 3, 4], y = [1.1, 2.9, 5.2, 6.8, 9.1], e = [0.1, 0.2, 0.1, 0.3, 0.2];
+    const f = linearFit(x, y, { yErr: e, scaleErrors: false });
+    const w = e.map((v) => 1 / v ** 2);
+    const sw = w.reduce((a, b) => a + b), xw = w.reduce((s, wi, i) => s + wi * x[i], 0) / sw;
+    const sxx = w.reduce((s, wi, i) => s + wi * (x[i] - xw) ** 2, 0);
+    expect(f.params[1].error).toBeCloseTo(1 / Math.sqrt(sxx), 12);
+    expect(f.weighted).toBe(true);
+  });
+  test('NIST Wampler1: polinômio de grau 5 exato', () => {
+    const x = Array.from({ length: 21 }, (_, i) => i);
+    const y = x.map((v) => 1 + v + v ** 2 + v ** 3 + v ** 4 + v ** 5);
+    const f = polyFit(x, y, 5);
+    for (const p of f.params) expect(p.value).toBeCloseTo(1, 7);
+  });
+  test('pontos com NaN são ignorados', () => {
+    const f = linearFit([0, 1, NaN, 3], [1, 3, 5, 7]);
+    expect(f.n).toBe(3);
+    expect(f.params[1].value).toBeCloseTo(2, 12);
+  });
+});
+
+describe('ajuste não linear', () => {
+  test('NIST Misra1a (valores certificados)', () => {
+    const x = [77.6, 114.9, 141.1, 190.8, 239.9, 289.0, 332.8, 378.4, 434.8, 477.3, 536.8, 593.1, 689.1, 760.0];
+    const y = [10.07, 14.73, 17.94, 23.93, 29.61, 35.18, 40.02, 44.82, 50.76, 55.05, 61.01, 66.40, 75.47, 81.78];
+    const spec = { model: 'Misra1a', formula: '', names: ['b1', 'b2'], f: (xv: number, p: ArrayLike<number>) => p[0] * (1 - Math.exp(-p[1] * xv)) };
+    const f = nonlinearFit(spec, x, y, [500, 1e-4]);
+    expect(f.params[0].value / 2.3894212918e2).toBeCloseTo(1, 7);
+    expect(f.params[1].value / 5.5015643181e-4).toBeCloseTo(1, 7);
+    expect(f.params[0].error / 2.7070075241).toBeCloseTo(1, 5);
+    expect(f.params[1].error / 7.2668688436e-6).toBeCloseTo(1, 5);
+    expect(f.chi2 / 1.2455138894e-1).toBeCloseTo(1, 7);
+  });
+  test('gaussiana com ruído: recupera os parâmetros com estimativa automática', () => {
+    const rnd = noise(7);
+    const x = Array.from({ length: 200 }, (_, i) => -10 + i * 0.1);
+    const y = x.map((v) => 0.5 + 3 * Math.exp(-((v - 1.2) ** 2) / (2 * 0.8 ** 2)) + 0.05 * rnd());
+    const m = modelById('gauss')!;
+    const f = nonlinearFit(m, x, y, m.guess(Float64Array.from(x), Float64Array.from(y)));
+    const [y0, A, xc, s] = f.params;
+    for (const [p, v] of [[y0, 0.5], [A, 3], [xc, 1.2], [s, 0.8]] as const) {
+      expect(Math.abs(p.value - v)).toBeLessThan(4 * p.error);
+    }
+    expect(f.derived.find((d) => d.name === 'FWHM')!.value).toBeCloseTo(0.8 * 2.3548, 1);
+    expect(f.r2).toBeGreaterThan(0.99);
+  });
+  test('Voigt, Lorentz, exponencial e seno amortecido convergem', () => {
+    const rnd = noise(3);
+    const x = Array.from({ length: 300 }, (_, i) => i * 0.05);
+    const cases: [string, number[]][] = [
+      ['voigt', [0.1, 5, 7, 1.0, 0.6]],
+      ['lorentz', [0.2, 2, 6, 1.5]],
+      ['expdec', [1, 4, 3]],
+      ['dampedsine', [0, 2, 6, 0.8, 0.5]],
+    ];
+    for (const [id, truth] of cases) {
+      const m = modelById(id)!;
+      const y = x.map((v) => m.f(v, truth) + 0.01 * rnd());
+      const f = nonlinearFit(m, x, y, m.guess(Float64Array.from(x), Float64Array.from(y)));
+      f.params.forEach((p, j) => expect(Math.abs(p.value - truth[j]), `${id} ${p.name}`).toBeLessThan(Math.max(5 * p.error, 1e-6)));
+    }
+  });
+  test('função do usuário e parâmetro fixo', () => {
+    const m = userModel('a + b*x^2');
+    expect(m.names).toEqual(['a', 'b']);
+    const x = [0, 1, 2, 3, 4], y = x.map((v) => 2 + 0.5 * v * v);
+    const f = nonlinearFit(m, x, y, [1, 1]);
+    expect(f.params[0].value).toBeCloseTo(2, 8);
+    expect(f.params[1].value).toBeCloseTo(0.5, 8);
+    const g = nonlinearFit(m, x, y, [2, 1], { fixed: [true, false] });
+    expect(g.params[0]).toMatchObject({ value: 2, error: 0, fixed: true });
+    expect(g.dof).toBe(4);
+    expect(() => userModel('a + b')).toThrow(/variável x/);
+  });
+});
+
+describe('estatística', () => {
+  test('descritiva', () => {
+    const d = descriptive([2, 4, 4, 4, 5, 5, 7, 9, NaN]);
+    expect(d.n).toBe(8);
+    expect(d.missing).toBe(1);
+    expect(d.mean).toBe(5);
+    expect(d.sd).toBeCloseTo(Math.sqrt(32 / 7), 12);
+    expect(d.median).toBe(4.5);
+    expect(d.q1).toBe(4);
+    expect(d.q3).toBeCloseTo(5.5);
+    expect(d.skewness).toBeCloseTo(0.8184875533567997, 10); // DISTORÇÃO do Excel
+  });
+  test('Pearson com valor-p', () => {
+    const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const y = [2, 1, 4, 3, 7, 5, 6, 9, 8, 10];
+    const p = pearson(x, y);
+    expect(p.r).toBeCloseTo(1 - 72 / 990, 12); // permutação de 1…10: igual ao de Spearman
+    const t = p.r * Math.sqrt(8 / (1 - p.r ** 2));
+    expect(p.t).toBeCloseTo(t, 10);
+    expect(p.p).toBeCloseTo(studentTwoTailed(t, 8), 12);
+    expect(p.p).toBeLessThan(0.001);
+  });
+  test('correlação cruzada: igual à soma direta e acha o atraso', () => {
+    const rnd = noise(11);
+    const b = Array.from({ length: 200 }, () => rnd());
+    const a = b.map((_, i) => (i >= 7 ? b[i - 7] : 0)); // a = b atrasado de 7 amostras
+    const c = crossCorrelation(a, b, { removeMean: false, normalization: 'nenhuma' });
+    for (const m of [-5, 0, 3, 7, 20]) {
+      let s = 0;
+      for (let n = 0; n < b.length; n++) if (n + m >= 0 && n + m < a.length) s += a[n + m] * b[n];
+      expect(c.values[c.lags.indexOf(m)]).toBeCloseTo(s, 9);
+    }
+    const k = c.values.indexOf(Math.max(...c.values));
+    expect(c.lags[k]).toBe(7);
+  });
+  test('autocorrelação normalizada vale 1 no atraso zero e é simétrica', () => {
+    const x = Array.from({ length: 64 }, (_, i) => Math.sin(i / 3) + i / 50);
+    const c = autocorrelation(x, { maxLag: 10 });
+    expect(c.lags.length).toBe(21);
+    expect(c.values[10]).toBeCloseTo(1, 12);
+    expect(c.values[7]).toBeCloseTo(c.values[13], 12);
+  });
+  test('histograma', () => {
+    const h = histogram([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.9], 4);
+    expect(Array.from(h.counts)).toEqual([2, 2, 2, 2]);
+    expect(h.binWidth).toBeCloseTo(0.975);
+  });
+});
+
+describe('importação', () => {
+  test('txt do SimuFísica (espaço, ponto, cabeçalho)', () => {
+    const txt = 't theta1 theta2 omega1\n0.0000 1.0000 0.5000 0.0000\n0.0100 0.9995 0.5003 -0.0981\n0.0200 0.9980 0.5012 -0.1960\n';
+    const r = importText(txt);
+    expect(r.delimiter).toBe('espacos');
+    expect(r.decimal).toBe('.');
+    expect(r.headerLines).toBe(1);
+    expect(r.columns.map((c) => c.name)).toEqual(['t', 'theta1', 'theta2', 'omega1']);
+    expect(r.columns[3].values).toEqual([0, -0.0981, -0.196]);
+  });
+  test('csv do SimuFísica (ponto e vírgula, vírgula decimal)', () => {
+    const csv = 't;x1;y1\r\n0;1,5;-0,25\r\n0,01;1,4999;-0,2512\r\n';
+    const r = importText(csv);
+    expect(r.delimiter).toBe(';');
+    expect(r.decimal).toBe(',');
+    expect(r.columns[1].values).toEqual([1.5, 1.4999]);
+  });
+  test('vírgula decimal separada por espaços não confunde o separador', () => {
+    const r = importText('1,5 2,25\n3,5 4,75\n');
+    expect(r.delimiter).toBe('espacos');
+    expect(r.columns[1].values).toEqual([2.25, 4.75]);
+  });
+  test('csv americano com aspas, tabulação, unidades e comentários', () => {
+    const r = importText('# comentário\n"time","signal, a.u."\n"s","V"\n1,2.5\n2,3e-3\n');
+    expect(r.delimiter).toBe(',');
+    expect(r.headerLines).toBe(2);
+    expect(r.columns[1]).toMatchObject({ name: 'signal, a.u.', units: 'V', values: [2.5, 0.003] });
+    const t = importText('a\tb\n1\t\n3\t4\n');
+    expect(t.columns[1].values).toEqual([NaN, 4]);
+  });
+  test('coluna de texto vira rótulos; nome com unidade', () => {
+    const r = importText('amostra valor\nA 1.5\nB 2.5\n');
+    expect(r.columns[0].text).toEqual(['A', 'B']);
+    expect(splitUnits('t (s)')).toEqual({ name: 't', units: 's' });
+    expect(splitUnits('I [mW/cm²]')).toEqual({ name: 'I', units: 'mW/cm²' });
+  });
+});
