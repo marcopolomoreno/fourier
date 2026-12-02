@@ -1,0 +1,79 @@
+# Fourier
+
+App desktop para macOS (e Windows, para os alunos) de **análise de dados e gráficos científicos**
+no estilo dos programas clássicos de laboratório: planilha de colunas X/Y/erro, gráficos com
+qualidade de publicação, ajustes de curvas, estatística básica e FFT. Leve, offline, em português.
+Fale com o usuário em português; documentação, comentários e mensagens de commit também.
+
+**Marca**: nunca usar o nome, o logo, os ícones nem a identidade visual do Origin (marca da
+OriginLab) em código visível ao usuário, interface, ícone, nome do bundle ou documentação de
+usuário. Falar em "no estilo dos programas clássicos de análise de dados" é aceitável. O nome da
+pasta do projeto (`origin/`) é só local.
+
+**Nome**: Fourier (Joseph Fourier), escolhido pelo usuário em 2026-12-02. Projetos salvam em
+`.fpj` (Fourier ProJect).
+
+## Público e uso
+
+- O usuário é físico experimental (óptica atômica, espectroscopia) e professor. Os artigos dele
+  estão em `artigos/` (fora do git) e mostram os gráficos que ele faz: painéis empilhados com eixo X
+  comum e rótulos (a), (b); curvas deslocadas com rótulos; mapas de cor 2D com barra de cores (até
+  em log); duplo eixo Y e eixo X extra no topo; gráficos inseridos; faixas sombreadas; histograma
+  com ajuste gaussiano; ajuste com painel de resíduos; ajuste de Voigt; FFT em semilog; pontos com
+  barras de erro por categoria.
+- Vai compartilhar com alunos: interface simples, em português, que roda também no Windows.
+- Dados de entrada: sobretudo `.txt` em colunas (como o download do SimuFísica: separado por
+  espaço, ponto decimal, cabeçalho na 1ª linha) e `.csv` (o do SimuFísica usa `;` e vírgula decimal).
+
+## Decisões
+
+| # | Decisão | Por quê | Alternativa guardada |
+|---|---|---|---|
+| D1 | **Tauri 2** + TypeScript/Vite, sem framework de UI | Mesma linha do Vieta, do Pincel e do Bloco de Notas; `.app` pequeno, abre rápido, roda no Windows | — |
+| D2 | **Motor de gráficos próprio**: o gráfico é um modelo (JSON) desenhado por um `Painter` com duas implementações, **Canvas 2D** (tela e PNG) e **SVG** (vetor) | Controle total do visual de publicação (ticks para dentro, caixa fechada, fontes serifadas) e exportação vetorial idêntica à tela | Plotly (pesado, cara de dashboard) |
+| D3 | **Numérica própria em TypeScript** (`src/core/`, sem DOM): mínimos quadrados por QR, Levenberg–Marquardt com erros dos parâmetros pela covariância, FFT radix-2 + Bluestein, estatística | Sem dependência pesada; testável em Node contra valores certificados (NIST StRD) | math.js / ml-levenberg-marquardt |
+| D4 | **Parser de expressões próprio** (`core/expr.ts`) que compila para função JS, sem `eval` | Fórmulas de coluna (`sin(A)*2`) e funções de ajuste do usuário (`y0 + A*exp(-x/t)`) com mensagens de erro em português | — |
+| D5 | Formato `.fpj` = **JSON versionado** (`{"format":"fourier-project","version":1,...}`): planilhas (colunas com papel X/Y/xErr/yErr/Rótulo, nome longo, unidade, comentário, fórmula) e gráficos (modelo do D2) | Texto, fácil de migrar e de comparar | — |
+| D6 | Janela com **explorador do projeto** à esquerda (planilhas e gráficos) e o item escolhido à direita | Lembra o fluxo dos programas clássicos sem o peso de janelas MDI | Abas |
+| D7 | Licença: **a definir com o usuário** (nenhuma dependência impõe GPL) | — | — |
+
+Mudar D2, D3 ou D5 é decisão grande: **perguntar antes**.
+
+## Arquitetura
+
+```
+src/
+  main.ts  app.ts (projeto, explorador, vistas)  menu.ts  platform.ts (ponte Tauri)  styles.css
+  core/      sem DOM, roda em Node (testes):
+             expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
+             fit/linear.ts  fit/nonlinear.ts (LM)  fit/models.ts (funções prontas)
+             project.ts (modelo)  fpj.ts (salvar/abrir)
+  plot/      model.ts (modelo do gráfico)  scale.ts (ticks)  render.ts (desenha com um Painter)
+             painter.ts + canvas.ts + svg.ts
+  ui/        grid.ts (planilha virtualizada)  graphview.ts  dialogs.ts  e os diálogos
+src-tauri/   Rust fino: ler/gravar arquivos, arquivos abertos pelo Finder
+tests/unit/  Vitest
+```
+
+## Convenções
+
+- Identificadores no código em inglês; textos da interface em português.
+- Commits pequenos, um assunto por commit, com testes junto quando houver lógica.
+- Testes com **Vitest**. Obrigatórios para tudo em `src/core/` (ajustes conferidos contra
+  valores certificados do NIST StRD sempre que houver).
+- `src/core/` e `src/plot/` (exceto `canvas.ts`) não tocam no DOM.
+- Código só do Mac fica atrás de `isMac` ou `#[cfg(target_os = "macos")]`; não quebrar o Windows.
+- `@tauri-apps/cli` fica em devDependencies; nada de `npm` global.
+
+## Comandos
+
+```bash
+npm install
+npx tauri dev                       # desenvolvimento
+npx tauri build --bundles app,dmg   # .app/.dmg sem assinatura
+npm test                            # testes
+npm run check                       # tipos
+```
+
+`npx vite` sozinho abre a interface no navegador (sem menu nativo), útil para mexer no visual;
+configuração em `.claude/launch.json`.
