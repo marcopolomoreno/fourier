@@ -342,14 +342,19 @@ export class App {
 
   /** Itens recolhidos no explorador, com tudo o que depende deles (só da tela; não vai para o arquivo). */
   private collapsed = new Set<string>();
+  /** Último item ativo cujos ancestrais foram reabertos (só reabre quando o ativo muda, para a seta sempre funcionar). */
+  private revealed: string | null = null;
 
   private renderExplorer(): void {
     const frag = document.createDocumentFragment();
     const icon = { sheet: '▦', graph: '◢', report: '≣' } as const;
     const rows = explorerRows(this.project);
-    // o item ativo nunca fica escondido dentro de um item recolhido
-    const cur = rows.find((r) => r.item.id === this.current);
-    for (const a of cur?.ancestors ?? []) this.collapsed.delete(a);
+    // ao passar a outro item ativo, ele não fica escondido dentro de um item recolhido; recolher
+    // depois, com ele ativo, é escolha do usuário e vale
+    if (this.current !== this.revealed) {
+      this.revealed = this.current;
+      for (const a of rows.find((r) => r.item.id === this.current)?.ancestors ?? []) this.collapsed.delete(a);
+    }
     for (const { item: it, ancestors, depth, children } of rows) {
       if (ancestors.some((a) => this.collapsed.has(a))) continue;
       const row = document.createElement('div');
