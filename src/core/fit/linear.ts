@@ -43,7 +43,7 @@ export function polyFit(xIn: ArrayLike<number>, yIn: ArrayLike<number>, order: n
   const s2 = scaleErrors ? (g.dof > 0 ? g.chi2red : NaN) : 1;
   const cov = covUnscaled.map((row) => Array.from(row, (v) => v * s2));
   const names = powers.map((k) => (order === 1 ? (k === 0 ? 'Intercepto' : 'Inclinação') : `b${k}`));
-  const params = powers.map((k, j) => ({ name: names[j], value: coef[j], error: Math.sqrt(cov[j][j]) }));
+  const params = powers.map((_, j) => ({ name: names[j], value: coef[j], error: Math.sqrt(cov[j][j]) }));
   const formula = order === 1
     ? opts.throughOrigin ? 'y = b·x' : 'y = a + b·x'
     : 'y = ' + powers.map((k) => (k === 0 ? 'b0' : k === 1 ? 'b1·x' : `b${k}·x${sup(k)}`)).join(' + ');

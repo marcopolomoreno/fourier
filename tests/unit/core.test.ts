@@ -5,6 +5,7 @@ import { linearFit, polyFit } from '../../src/core/fit/linear';
 import { modelById, userModel } from '../../src/core/fit/models';
 import { nonlinearFit } from '../../src/core/fit/nonlinear';
 import { importText, splitUnits } from '../../src/core/importer';
+import { evaluateFormula, newProject, newSheet, refreshFormulas } from '../../src/core/project';
 import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
 import { autocorrelation, crossCorrelation, descriptive, histogram, pearson } from '../../src/core/stats';
 
@@ -289,5 +290,24 @@ describe('importação', () => {
     expect(r.columns[0].text).toEqual(['A', 'B']);
     expect(splitUnits('t (s)')).toEqual({ name: 't', units: 's' });
     expect(splitUnits('I [mW/cm²]')).toEqual({ name: 'I', units: 'mW/cm²' });
+  });
+});
+
+describe('recálculo automático', () => {
+  test('refaz colunas dependentes e preserva fórmulas só com i ou autorreferentes', () => {
+    const s = newSheet(newProject(), 'P', 4);
+    s.columns[0].values = [1, 2, 3];
+    s.columns[1].formula = '2*A + 1';
+    s.columns[1].values = evaluateFormula(s, '2*A + 1');
+    s.columns[2].formula = 'i/10';
+    s.columns[2].values = evaluateFormula(s, 'i/10', 5);
+    s.columns[3].formula = 'D*2';
+    s.columns[3].values = [1, 1];
+    s.columns[0].values = [1, 5, 3, 4];
+    expect(refreshFormulas(s)).toBe(true);
+    expect(s.columns[1].values).toEqual([3, 11, 7, 9]);
+    expect(s.columns[2].values).toHaveLength(5);
+    expect(s.columns[3].values).toEqual([1, 1]);
+    expect(refreshFormulas(s)).toBe(false);
   });
 });
