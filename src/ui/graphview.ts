@@ -4,7 +4,7 @@
  */
 import { CanvasPainter } from '../plot/canvas';
 import type { Painter } from '../plot/painter';
-import type { Graph } from '../plot/model';
+import { allLayers, type Graph } from '../plot/model';
 import { noteLayout, renderGraph, type LayerGeom, type Rect, type Resolver } from '../plot/render';
 
 export type GraphHit =
@@ -41,6 +41,11 @@ export class GraphView {
   private scale = 1;
   private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text'; layer: number; id?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
 
+  /** Leitor de dados: uma bolinha segue o mouse e gruda no ponto mais próximo de uma curva. */
+  private reader = false;
+  private dot: HTMLElement;
+  private tip: HTMLElement;
+
   private life = new AbortController();
   private resize = new ResizeObserver(() => this.draw());
 
@@ -52,7 +57,12 @@ export class GraphView {
     this.band = document.createElement('div');
     this.band.className = 'zoom-band';
     this.band.hidden = true;
-    this.page.append(this.canvas, this.band);
+    this.dot = document.createElement('div');
+    this.dot.className = 'reader-dot';
+    this.tip = document.createElement('div');
+    this.tip.className = 'reader-tip';
+    this.dot.hidden = this.tip.hidden = true;
+    this.page.append(this.canvas, this.band, this.dot, this.tip);
     root.append(this.page);
     this.resize.observe(root);
     const signal = this.life.signal;
@@ -66,13 +76,64 @@ export class GraphView {
       const g = this.graph;
       this.host.menu(e.clientX, e.clientY, this.hitTest(x, y), { fx: g ? x / g.width : 0, fy: g ? y / g.height : 0 });
     });
-    this.canvas.addEventListener('mouseleave', () => this.host.status(''));
+    this.canvas.addEventListener('mouseleave', () => { this.host.status(''); this.hideReader(); });
   }
 
   /** Solta o que o gráfico prende fora dele (janela fechada). */
   dispose(): void {
     this.life.abort();
     this.resize.disconnect();
+  }
+
+  setReader(on: boolean): void {
+    this.reader = on;
+    if (!on) this.hideReader();
+  }
+
+  private hideReader(): void { this.dot.hidden = this.tip.hidden = true; }
+
+  /** Ponto de dados (de uma curva visível) mais próximo do mouse, a até `maxD` px da página. */
+  private nearestPoint(x: number, y: number, maxD = 30): { px: number; py: number; color: string; name: string; dx: number; dy: number } | null {
+    const g = this.graph, resolve = this.resolve;
+    if (!g || !resolve) return null;
+    const layers = allLayers(g);
+    let best: { px: number; py: number; color: string; name: string; dx: number; dy: number } | null = null;
+    let bestD = maxD * maxD;
+    this.geoms.forEach((geo, li) => {
+      if (!inside(geo.box, x, y, maxD)) return;
+      for (const [id, pts] of geo.seriesPx) {
+        let at = -1;
+        for (let i = 0; i + 1 < pts.length; i += 2) {
+          const ax = pts[i], ay = pts[i + 1];
+          if (!Number.isFinite(ax) || ax < geo.box.x - 1 || ax > geo.box.x + geo.box.w + 1 || ay < geo.box.y - 1 || ay > geo.box.y + geo.box.h + 1) continue;
+          const d = (ax - x) ** 2 + (ay - y) ** 2;
+          if (d < bestD) { bestD = d; at = i / 2; }
+        }
+        if (at < 0) continue;
+        const s = layers[li]?.series.find((q) => q.id === id);
+        const data = s && resolve(s);
+        if (!s || !data) continue;
+        best = { px: pts[2 * at], py: pts[2 * at + 1], color: s.color, name: s.name, dx: data.x[at], dy: data.y[at] };
+      }
+    });
+    return best;
+  }
+
+  /** Posiciona a bolinha e a etiqueta sobre o ponto; devolve o texto para a barra de estado. */
+  private showReader(x: number, y: number): string {
+    const pt = this.nearestPoint(x, y);
+    if (!pt) { this.hideReader(); return 'Leitor de dados: aproxime o mouse de uma curva'; }
+    const sc = this.scale;
+    Object.assign(this.dot.style, { left: `${pt.px * sc}px`, top: `${pt.py * sc}px`, borderColor: pt.color });
+    this.tip.textContent = `${pt.name}\nx = ${fmt(pt.dx)}\ny = ${fmt(pt.dy)}`;
+    this.dot.hidden = this.tip.hidden = false;
+    // etiqueta à direita e acima do ponto; vira para o outro lado perto das bordas da página
+    const w = this.tip.offsetWidth, h = this.tip.offsetHeight;
+    const pageW = this.graph!.width * sc;
+    const left = pt.px * sc + 12 + w > pageW ? pt.px * sc - 12 - w : pt.px * sc + 12;
+    const top = Math.max(2, pt.py * sc - 12 - h);
+    Object.assign(this.tip.style, { left: `${Math.max(2, left)}px`, top: `${top}px` });
+    return `${pt.name}:   x = ${fmt(pt.dx)}   y = ${fmt(pt.dy)}`;
   }
 
   show(graph: Graph, resolve: Resolver): void {
@@ -96,6 +157,7 @@ export class GraphView {
     const p = new CanvasPainter(ctx, g.width, g.height, dpr * this.scale);
     this.painter = p;
     this.geoms = renderGraph(g, p, this.resolve);
+    this.hideReader();
   }
 
   /** Coordenadas do mouse no sistema do gráfico (px da página). */
@@ -224,7 +286,8 @@ export class GraphView {
       }
     } else if (e.target === this.canvas) {
       const g = this.geoms.find((gg) => inside(gg.box, x, y));
-      if (g) {
+      if (this.reader) this.host.status(g ? this.showReader(x, y) : (this.hideReader(), ''));
+      else if (g) {
         const [dx, dy] = g.fromPx(x, y);
         const extra = (g.x2 ? `   x₂ = ${fmt(g.x2.fromPx(x))}` : '') + (g.y2 ? `   y₂ = ${fmt(g.y2.fromPy(y))}` : '');
         this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}${extra}`);

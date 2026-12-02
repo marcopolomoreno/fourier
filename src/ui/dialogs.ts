@@ -2,6 +2,8 @@
  * Diálogos HTML (modais) montados a partir de uma lista de campos, e menus de contexto.
  */
 
+import { recallFields, rememberValues } from './prefs';
+
 export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
   | { kind: 'area'; key: string; label: string; value: string; rows?: number; hint?: string }
@@ -13,6 +15,9 @@ export type Field =
   | { kind: 'note'; label: string };
 
 export type Values = Record<string, string | number | boolean | null>;
+
+/** Campos que o diálogo lembra de uma vez para outra (ver prefs.ts): `id` do diálogo e as chaves. */
+export interface Remember { id: string; keys: string[] }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
   const e = document.createElement(tag);
@@ -131,8 +136,9 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
 /**
  * Formulário modal. `validate` devolve uma mensagem de erro (o diálogo continua aberto) ou null.
  */
-export async function formDialog(title: string, fields: Field[], opts: { ok?: string; validate?: (v: Values) => string | null; extra?: HTMLElement } = {}): Promise<Values | null> {
-  const { root, values } = buildFields(fields);
+export async function formDialog(title: string, fields: Field[], opts: { ok?: string; validate?: (v: Values) => string | null; extra?: HTMLElement; remember?: Remember } = {}): Promise<Values | null> {
+  const rem = opts.remember;
+  const { root, values } = buildFields(rem ? recallFields(rem.id, fields, rem.keys) : fields);
   const err = el('p', 'form-error');
   if (opts.extra) root.append(opts.extra);
   root.append(err);
@@ -144,7 +150,10 @@ export async function formDialog(title: string, fields: Field[], opts: { ok?: st
     err.textContent = msg ?? '';
     return msg === null;
   });
-  return r === 'ok' ? values() : null;
+  if (r !== 'ok') return null;
+  const v = values();
+  if (rem) rememberValues(rem.id, v, rem.keys);
+  return v;
 }
 
 export async function alertDialog(title: string, message: string): Promise<void> {

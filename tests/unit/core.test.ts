@@ -5,7 +5,7 @@ import { linearFit, polyFit } from '../../src/core/fit/linear';
 import { modelById, userModel } from '../../src/core/fit/models';
 import { nonlinearFit } from '../../src/core/fit/nonlinear';
 import { importText, splitUnits } from '../../src/core/importer';
-import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, refreshFormulas, type GraphItem, type ReportItem } from '../../src/core/project';
+import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, refreshFormulas, sheetsInBook, type GraphItem, type ReportItem } from '../../src/core/project';
 import { defaultSeries, newGraph, newInset } from '../../src/plot/model';
 import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
 import { autocorrelation, crossCorrelation, descriptive, histogram, pearson } from '../../src/core/stats';
@@ -351,6 +351,30 @@ describe('explorador: gráficos sob a planilha de origem', () => {
     expect(explorerRows(p).map((x) => x.item.id)).toEqual([a.id, 'g2', 'g1', 'rp']);
   });
 
+  test('relatórios e planilhas de resultados ficam sob o item de origem, em qualquer profundidade', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), res = newSheet(p, 'FFT');
+    res.source = a.id;
+    const g = grafico('g1', res.id);
+    const rel: ReportItem = { kind: 'report', id: 'rp', name: 'R', title: 'R', notes: [], tables: [], source: 'g1' };
+    const solto: ReportItem = { kind: 'report', id: 'rs', name: 'S', title: 'S', notes: [], tables: [], source: 'sumiu' };
+    p.items.push(rel, a, solto, g, res);
+    const rows = explorerRows(p);
+    expect(rows.map((x) => x.item.id)).toEqual([a.id, res.id, 'g1', 'rp', 'rs']);
+    expect(rows.map((x) => x.depth)).toEqual([0, 1, 2, 3, 0]);
+    expect(rows.find((x) => x.item.id === 'rp')!.ancestors).toEqual([a.id, res.id, 'g1']);
+    expect(rows.map((x) => x.children)).toEqual([1, 1, 1, 0, 0]);
+  });
+
+  test('origem em ciclo (arquivo adulterado) não trava o explorador', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), b = newSheet(p, 'B');
+    a.source = b.id;
+    b.source = a.id;
+    p.items.push(a, b);
+    expect(explorerRows(p).map((x) => x.item.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
   test('referência a planilha que não existe mais não prende o gráfico', () => {
     const p = newProject();
     const a = newSheet(p, 'A');
@@ -372,5 +396,23 @@ describe('explorador: gráficos sob a planilha de origem', () => {
     const g2 = grafico('g2', a.id);
     g2.graph.layers[0].series.push({ ...defaultSeries('rz', 'z', 'scatter', 1), ref: { sheet: b.id, x: null, y: 'c' } });
     expect(graphSource(p, g2)).toBe(a.id);
+  });
+});
+
+describe('pastas de planilhas', () => {
+  test('sem `book`, cada planilha é uma pasta de uma aba; com `book`, dividem a pasta', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A');
+    p.items.push(a);
+    const b = newSheet(p, 'B');
+    p.items.push(b);
+    expect(sheetsInBook(p, a)).toEqual([a]);
+    b.book = a.id;
+    a.book = a.id;
+    expect(sheetsInBook(p, a)).toEqual([a, b]);
+    expect(sheetsInBook(p, b)).toEqual([a, b]);
+    const c = newSheet(p, 'C');
+    p.items.push(c);
+    expect(sheetsInBook(p, c)).toEqual([c]);
   });
 });

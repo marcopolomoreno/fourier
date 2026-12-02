@@ -1,0 +1,52 @@
+/**
+ * Escolhas dos diálogos que o usuário quer manter de uma vez para outra (ex.: nunca remover a
+ * componente DC na FFT). Ficam no armazenamento local da janela, por diálogo; só os campos que
+ * cada diálogo declara são lembrados, e um valor guardado que não vale mais (opção que sumiu) é
+ * ignorado.
+ */
+import type { Field, Values } from './dialogs';
+
+const KEY = 'fourier.prefs';
+type Store = Record<string, Record<string, string | number | boolean | null>>;
+
+function read(): Store {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch { return {}; }
+}
+
+function write(s: Store): void {
+  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* sem armazenamento: só não lembra */ }
+}
+
+/** Cópia dos campos com os valores guardados no lugar dos padrões (só para as chaves dadas). */
+export function recallFields(id: string, fields: Field[], keys: string[]): Field[] {
+  const saved = read()[id];
+  if (!saved) return fields;
+  return fields.map((f): Field => {
+    if (!('key' in f) || !keys.includes(f.key) || !(f.key in saved)) return f;
+    const v = saved[f.key];
+    switch (f.kind) {
+      case 'check': return typeof v === 'boolean' ? { ...f, value: v } : f;
+      case 'select': return typeof v === 'string' && f.options.some(([o]) => o === v) ? { ...f, value: v } : f;
+      case 'number': return v === null || typeof v === 'number' ? { ...f, value: v } : f;
+      case 'text': case 'area': case 'color': return typeof v === 'string' ? { ...f, value: v } : f;
+      default: return f;
+    }
+  });
+}
+
+/** Guarda os valores escolhidos (só as chaves dadas). */
+export function rememberValues(id: string, v: Values, keys: string[]): void {
+  const s = read();
+  const o: Store[string] = {};
+  for (const k of keys) if (k in v) o[k] = v[k];
+  s[id] = { ...s[id], ...o };
+  write(s);
+}
+
+/** Esquece tudo: os diálogos voltam aos padrões. */
+export function resetPrefs(): void {
+  try { localStorage.removeItem(KEY); } catch { /* nada */ }
+}

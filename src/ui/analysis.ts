@@ -14,6 +14,7 @@ import { crossCorrelation, descriptive, histogram, pearson, type CorrNormalizati
 import { defaultSeries, isStacked, newGraph, newLayer } from '../plot/model';
 import { showError } from '../platform';
 import { buildFields, formDialog, modal, readNumber, type Field } from './dialogs';
+import { recallFields, rememberValues } from './prefs';
 import { tableElement } from './report';
 
 interface Source {
@@ -83,6 +84,9 @@ function needSources(app: App, what: string): Source[] | null {
 
 type ModelChoice = 'line' | 'poly' | 'user' | string;
 
+/** Escolhas do ajuste que valem de uma vez para outra (o modelo vem do comando; limites e ordem são dos dados). */
+const FIT_KEYS = ['origin', 'weight', 'scale', 'resid', 'sheet'];
+
 export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promise<void> {
   const srcs = needSources(app, 'fazer um ajuste');
   if (!srcs) return;
@@ -100,7 +104,7 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     { kind: 'check', key: 'resid', label: 'Painel de resíduos embaixo do gráfico', value: true },
     { kind: 'check', key: 'sheet', label: 'Gravar dados, ajuste e resíduos numa planilha', value: false },
   );
-  const { root, values, inputs } = buildFields(fields);
+  const { root, values, inputs } = buildFields(recallFields('fit', fields, FIT_KEYS));
   const formula = document.createElement('p');
   formula.className = 'form-note mono';
   const params = document.createElement('div');
@@ -202,6 +206,7 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     return msg === null;
   });
   if (r !== 'ok' || !result) return;
+  rememberValues('fit', values(), FIT_KEYS);
   // erros dos pontos usados (mesma limpeza do ajuste), para as barras dos resíduos
   const sd = sliced();
   const w = cleanData(sd.x, sd.y, sd.e).w;
@@ -279,14 +284,14 @@ function applyFit(app: App, s: Source, f: FitResult, o: ApplyOpts): void {
   if (o.notes) notes.push(...o.notes);
   if (f.message) notes.push(`Atenção: ${f.message}.`);
   const tables = fitTables(f);
-  app.addReport({ title: `Ajuste ${f.model.toLowerCase()} — ${s.label}`, notes, tables }, 'Ajuste');
+  app.addReport({ title: `Ajuste ${f.model.toLowerCase()} — ${s.label}`, notes, tables, source: target.id }, 'Ajuste');
   if (o.toSheet) {
     app.addResultSheet(`Ajuste ${s.label}`, [
       { longName: 'x', role: 'X', values: Array.from(f.x) },
       { longName: 'y', role: 'Y', values: Array.from(f.y) },
       { longName: 'Ajuste', role: 'Y', values: Array.from(f.fitted) },
       { longName: 'Resíduo', role: 'Y', values: Array.from(f.residuals) },
-    ]);
+    ], target.id);
   }
   app.changed();
   // resumo na tela
@@ -356,6 +361,7 @@ export function descriptiveCommand(app: App): void {
   app.addReport({
     title: `Estatística descritiva — ${app.sheet!.name}`,
     notes: ['DP: desvio padrão amostral (n − 1). EP: erro padrão da média. Quartis por interpolação linear (como o QUARTIL.INC do Excel). Curtose: excesso (0 para a normal).'],
+    source: app.sheet!.id,
     tables: [{ header: ['Coluna', 'N', 'Média', 'DP', 'EP', 'Mínimo', 'Q1', 'Mediana', 'Q3', 'Máximo', 'Amplitude', 'Soma', 'Assimetria', 'Curtose', 'Vazias'], rows }],
   }, 'Estatística', true);
   app.changed();
@@ -382,6 +388,7 @@ export function pearsonCommand(app: App): void {
   if (cols.length > 2) tables.push({ title: 'Matriz de r', header: ['', ...names], rows: mr });
   app.addReport({
     title: `Correlação de Pearson — ${app.sheet!.name}`,
+    source: app.sheet!.id,
     notes: ['valor-p bilateral do teste t (H0: ρ = 0), com N − 2 graus de liberdade. Linhas com célula vazia são ignoradas em cada par.'],
     tables,
   }, 'Pearson', true);
@@ -412,7 +419,7 @@ export async function correlationCommand(app: App, auto: boolean): Promise<void>
     { kind: 'number', key: 'lag', label: 'Atraso máximo (amostras)', value: null, placeholder: 'todos' },
     { kind: 'note', label: auto ? 'R(m) = Σ a[n+m]·a[n].' : 'R(m) = Σ a[n+m]·b[n]: atraso positivo quando A vem depois de B.' },
   );
-  const v = await formDialog(auto ? 'Autocorrelação' : 'Correlação cruzada', fields);
+  const v = await formDialog(auto ? 'Autocorrelação' : 'Correlação cruzada', fields, { remember: { id: auto ? 'acorr' : 'xcorr', keys: ['norm', 'mean'] } });
   if (!v) return;
   const a = s.columns.find((c) => c.id === v.a)!;
   const b = auto ? a : s.columns.find((c) => c.id === v.b)!;
@@ -427,7 +434,7 @@ export async function correlationCommand(app: App, auto: boolean): Promise<void>
   const out = app.addResultSheet(name, [
     { longName: st ? 'Atraso' : 'Atraso (amostras)', units: st?.units ?? '', role: 'X', values: lags },
     { longName: auto ? 'Autocorrelação' : 'Correlação', role: 'Y', values: Array.from(res.values) },
-  ]);
+  ], s.id);
   app.addLineGraph(`Gráfico ${name}`, out, 0, [1]);
   app.changed();
 }
@@ -454,6 +461,7 @@ export async function histogramCommand(app: App): Promise<void> {
       if (vv.min !== null && vv.max !== null && (vv.min as number) >= (vv.max as number)) return '“De” deve ser menor que “Até”.';
       return null;
     },
+    remember: { id: 'hist', keys: ['norm', 'fit'] },
   });
   if (!v) return;
   const col = s.columns.find((c) => c.id === v.col)!;
@@ -477,7 +485,7 @@ export async function histogramCommand(app: App): Promise<void> {
     { longName: 'Centro do intervalo', units: col.units, role: 'X', values: Array.from(h.centers) },
     { longName: HIST_Y[norm], role: 'Y', values: heights },
     { longName: 'Contagem', role: 'N', values: Array.from(h.counts) },
-  ]);
+  ], s.id);
   const gi = app.addLineGraph(`Gráfico histograma ${name}`, out, 0, [1]);
   const layer = gi.graph.layers[0];
   layer.xAxis.title = columnTitle(col);
@@ -515,7 +523,7 @@ export async function fftCommand(app: App): Promise<void> {
     { kind: 'check', key: 'log', label: 'Gráfico da amplitude em escala log', value: false },
     { kind: 'note', label: 'Amplitude de pico unilateral: um cosseno de amplitude A aparece com altura A. A coluna X deve ter passo constante.' },
   );
-  const v = await formDialog('FFT', fields);
+  const v = await formDialog('FFT', fields, { remember: { id: 'fft', keys: ['win', 'mean', 'pad', 'log'] } });
   if (!v) return;
   const s = srcs[Number(v.src ?? 0)];
   const d = cleanData(s.x, s.y);
@@ -530,7 +538,7 @@ export async function fftCommand(app: App): Promise<void> {
     { longName: 'Amplitude', role: 'Y', values: Array.from(sp.amplitude) },
     { longName: 'Potência', role: 'Y', values: Array.from(sp.power) },
     { longName: 'Fase', units: 'rad', role: 'Y', values: Array.from(sp.phase) },
-  ]);
+  ], s.graph?.item.id ?? s.sheet?.sheet.id);
   app.addLineGraph(`Gráfico FFT ${s.label}`, out, 0, [1], { ylog: !!v.log });
   app.changed();
 }

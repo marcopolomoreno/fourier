@@ -6,7 +6,7 @@ import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
-  columnTitle, errFor, explorerRows, findItem, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, uid, uniqueName, xFor,
+  bookOf, columnTitle, errFor, explorerRows, findItem, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
@@ -22,6 +22,7 @@ import {
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { contextMenu, formDialog, type Field, type MenuItem } from './ui/dialogs';
+import { resetPrefs } from './ui/prefs';
 import { Grid } from './ui/grid';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
@@ -32,7 +33,7 @@ const AXIS_NAME = { x: 'X', y: 'Y', x2: 'X do topo', y2: 'Y da direita' } as con
 
 /** Conteúdo de uma janela: a vista do item. */
 type View =
-  | { kind: 'sheet'; grid: Grid }
+  | { kind: 'sheet'; grid: Grid; tabs: HTMLElement }
   | { kind: 'graph'; view: GraphView }
   | { kind: 'report'; el: HTMLElement };
 
@@ -130,14 +131,20 @@ export class App {
     for (const id of ws.ids()) if (!findItem(this.project, id)) this.dropWindow(id);
     if (this.current && !findItem(this.project, this.current)) this.current = null;
     if (this.current) {
-      if (!ws.has(this.current)) this.openWindow(this.current);
+      if (!ws.has(this.current)) {
+        // planilha de uma pasta já aberta: troca a aba daquela janela em vez de abrir outra
+        const cur = findItem(this.project, this.current);
+        const open = cur?.kind === 'sheet' ? sheetsInBook(this.project, cur).find((o) => ws.has(o.id)) : undefined;
+        if (open) this.swapWindow(open.id, this.current);
+        else this.openWindow(this.current);
+      }
       if (ws.top() !== this.current) ws.raise(this.current);
     } else this.current = ws.top();
     for (const id of ws.ids()) {
       const it = findItem(this.project, id)!;
       const v = this.views.get(id)!;
       ws.setTitle(id, it.name);
-      if (v.kind === 'sheet' && it.kind === 'sheet') v.grid.setSheet(it);
+      if (v.kind === 'sheet' && it.kind === 'sheet') { v.grid.setSheet(it); this.renderTabs(id, v.tabs); }
       else if (v.kind === 'graph' && it.kind === 'graph') v.view.show(it.graph, this.resolver());
       else if (v.kind === 'report' && it.kind === 'report') renderReport(v.el, it);
     }
@@ -201,7 +208,15 @@ export class App {
       ? { w: Math.round(it.graph.width * 1.1 + 40), h: Math.round(it.graph.height * 1.1 + 40) }
       : it.kind === 'sheet' ? { w: 600, h: 420 } : { w: 640, h: 460 };
     const body = this.workspace.open(id, it.kind, it.name, size, at);
-    if (it.kind === 'sheet') this.views.set(id, { kind: 'sheet', grid: new Grid(body, this.gridHost()) });
+    if (it.kind === 'sheet') {
+      // planilha + faixa de abas embaixo (uma aba por planilha do projeto, como numa pasta de trabalho)
+      body.classList.add('sheet-win');
+      const gridEl = document.createElement('div');
+      const tabs = document.createElement('div');
+      tabs.className = 'sheet-tabs';
+      body.append(gridEl, tabs);
+      this.views.set(id, { kind: 'sheet', grid: new Grid(gridEl, this.gridHost()), tabs });
+    }
     else if (it.kind === 'graph') {
       this.views.set(id, {
         kind: 'graph',
@@ -215,10 +230,62 @@ export class App {
           status: (m) => this.status(m),
         }),
       });
+      const v = this.views.get(id);
+      if (v?.kind === 'graph') v.view.setReader(this.dataReader);
     } else {
       body.classList.add('report-view');
       this.views.set(id, { kind: 'report', el: body });
     }
+  }
+
+  /** Faixa de abas da janela de uma planilha: todas as planilhas do projeto; a da janela fica em destaque. */
+  private renderTabs(winId: string, bar: HTMLElement): void {
+    const frag = document.createDocumentFragment();
+    const shown = findItem(this.project, winId);
+    for (const it of shown?.kind === 'sheet' ? sheetsInBook(this.project, shown) : []) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = `sheet-tab${it.id === winId ? ' on' : ''}`;
+      tab.textContent = it.name;
+      tab.title = it.id === winId ? 'Duplo clique para renomear' : 'Mostrar nesta janela';
+      tab.tabIndex = -1;
+      // mousedown (não click): o clique não tira o foco da planilha antes da troca
+      tab.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        if (e.button === 0 && !e.ctrlKey && it.id !== winId) this.showSheetIn(winId, it.id);
+      });
+      tab.addEventListener('dblclick', () => void this.renameItem(it.id));
+      tab.addEventListener('contextmenu', (e) => { e.preventDefault(); this.itemMenu(it.id, e.clientX, e.clientY); });
+      frag.append(tab);
+    }
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'sheet-tab add';
+    add.textContent = '+';
+    add.title = 'Nova aba nesta janela';
+    add.tabIndex = -1;
+    add.addEventListener('mousedown', (e) => { e.preventDefault(); if (e.button === 0) this.newSheetCmd(winId); });
+    frag.append(add);
+    bar.replaceChildren(frag);
+    const on = bar.querySelector<HTMLElement>('.on');
+    if (on) { // deixa a aba da janela à vista, sem rolar mais nada
+      const l = on.offsetLeft, r = l + on.offsetWidth;
+      if (l < bar.scrollLeft) bar.scrollLeft = Math.max(0, l - 8);
+      else if (r > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = r - bar.clientWidth + 8;
+    }
+  }
+
+  /** Aba clicada: a janela passa a mostrar outra planilha da pasta, no mesmo lugar e do mesmo tamanho. */
+  private showSheetIn(winId: string, sheetId: string): void {
+    this.swapWindow(winId, sheetId);
+    this.select(sheetId);
+  }
+
+  /** Troca a planilha mostrada na janela `winId` por `sheetId`, mantendo posição e tamanho. */
+  private swapWindow(winId: string, sheetId: string): void {
+    const at = this.workspace.layout().windows.find((w) => w.id === winId);
+    this.dropWindow(winId);
+    this.openWindow(sheetId, at);
   }
 
   /** Tira a janela e solta a vista dela (o item continua no projeto). */
@@ -273,29 +340,30 @@ export class App {
 
   // ============================================================ explorador
 
-  /** Planilhas recolhidas no explorador (só da tela; não vai para o arquivo). */
+  /** Itens recolhidos no explorador, com tudo o que depende deles (só da tela; não vai para o arquivo). */
   private collapsed = new Set<string>();
 
   private renderExplorer(): void {
     const frag = document.createDocumentFragment();
     const icon = { sheet: '▦', graph: '◢', report: '≣' } as const;
     const rows = explorerRows(this.project);
-    // o item ativo nunca fica escondido dentro de uma planilha recolhida
+    // o item ativo nunca fica escondido dentro de um item recolhido
     const cur = rows.find((r) => r.item.id === this.current);
-    if (cur?.parent) this.collapsed.delete(cur.parent);
-    for (const { item: it, parent, children } of rows) {
-      if (parent && this.collapsed.has(parent)) continue;
+    for (const a of cur?.ancestors ?? []) this.collapsed.delete(a);
+    for (const { item: it, ancestors, depth, children } of rows) {
+      if (ancestors.some((a) => this.collapsed.has(a))) continue;
       const row = document.createElement('div');
-      row.className = `ex-item ex-${it.kind}${parent ? ' ex-child' : ''}${it.id === this.current ? ' active' : ''}${this.workspace.has(it.id) ? '' : ' closed'}`;
+      row.className = `ex-item ex-${it.kind}${depth ? ' ex-child' : ''}${it.id === this.current ? ' active' : ''}${this.workspace.has(it.id) ? '' : ' closed'}`;
+      row.style.paddingLeft = `${6 + depth * 18}px`;
       row.dataset.id = it.id;
       const caret = document.createElement('span');
       caret.className = 'ex-caret';
       if (children > 0) {
         const shut = this.collapsed.has(it.id);
-        caret.textContent = shut ? '▸' : '▾';
-        caret.title = shut ? 'Mostrar os gráficos desta planilha' : 'Esconder os gráficos desta planilha';
+        caret.classList.add('has', shut ? 'shut' : 'open');
+        caret.title = shut ? 'Mostrar o que depende deste item' : 'Esconder o que depende deste item';
         caret.addEventListener('mousedown', (e) => {
-          e.stopPropagation(); // só recolhe/expande; não abre a planilha
+          e.stopPropagation(); // só recolhe/expande; não abre a janela
           e.preventDefault();
           if (this.collapsed.has(it.id)) this.collapsed.delete(it.id); else this.collapsed.add(it.id);
           this.renderExplorer();
@@ -325,17 +393,22 @@ export class App {
         const clear = () => row.classList.remove('ctx');
         window.addEventListener('mousedown', clear, { once: true, capture: true });
         window.addEventListener('keydown', clear, { once: true, capture: true });
-        contextMenu(e.clientX, e.clientY, [
-          { label: 'Renomear…', action: () => void this.renameItem(it.id) },
-          { label: 'Duplicar', action: () => this.duplicateItem(it.id) },
-          ...(this.workspace.has(it.id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(it.id) }] : [{ label: 'Abrir janela', action: () => this.select(it.id) }]),
-          { separator: true, label: '' },
-          { label: 'Apagar', action: () => void this.deleteItem(it.id) },
-        ]);
+        this.itemMenu(it.id, e.clientX, e.clientY);
       });
       frag.append(row);
     }
     this.explorer.replaceChildren(frag);
+  }
+
+  /** Menu de contexto de um item (explorador e abas das planilhas). */
+  private itemMenu(id: string, x: number, y: number): void {
+    contextMenu(x, y, [
+      { label: 'Renomear…', action: () => void this.renameItem(id) },
+      { label: 'Duplicar', action: () => this.duplicateItem(id) },
+      ...(this.workspace.has(id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(id) }] : [{ label: 'Abrir janela', action: () => this.select(id) }]),
+      { separator: true, label: '' },
+      { label: 'Apagar', action: () => void this.deleteItem(id) },
+    ]);
   }
 
   async renameItem(id: string): Promise<void> {
@@ -501,15 +574,33 @@ export class App {
     else this.undoStack.pop();
   }
 
+  /** Esquece as escolhas lembradas pelos diálogos (FFT, ajuste, histograma…). */
+  resetDialogPrefs(): void {
+    resetPrefs();
+    this.status('Os diálogos voltaram às escolhas padrão');
+  }
+
   async quit(): Promise<void> {
     if (await this.confirmDiscard()) await closeWindow();
   }
 
   // ============================================================ planilha
 
-  newSheetCmd(): void {
+  /**
+   * Planilha nova, independente: ganha janela própria e pasta própria. `inWindow` (botão + das abas):
+   * ela entra como nova aba da pasta dessa janela e ocupa o lugar dela.
+   */
+  newSheetCmd(inWindow?: string): void {
     this.beginChange();
-    this.add(newSheet(this.project, 'Planilha'));
+    const s = newSheet(this.project, 'Planilha');
+    this.add(s);
+    const from = inWindow && this.workspace.has(inWindow) ? findItem(this.project, inWindow) : null;
+    if (inWindow && from?.kind === 'sheet') {
+      s.book = from.book = bookOf(from);
+      const at = this.workspace.layout().windows.find((w) => w.id === inWindow);
+      this.dropWindow(inWindow);
+      this.openWindow(s.id, at);
+    }
     this.changed();
     this.grid.focus();
   }
@@ -709,7 +800,21 @@ export class App {
     return { series, xCol: xFor(s, ys[0]) };
   }
 
+  /** Com um gráfico em foco, troca o tipo das curvas dele (as de dados; curvas de ajuste ficam como estão). */
+  private setGraphKind(g: GraphItem, kind: SeriesKind): void {
+    const all = allLayers(g.graph).flatMap((l) => l.series).filter((s) => s.ref);
+    if (all.length === 0) { this.status('Este gráfico não tem curvas de dados para mudar o tipo'); return; }
+    if (all.every((s) => s.kind === kind)) { this.status(`As curvas já são “${KIND_LABEL[kind]}”`); return; }
+    this.beginChange();
+    for (const s of all) s.kind = kind;
+    this.changed();
+    this.status(`Tipo das curvas: ${KIND_LABEL[kind]}`);
+  }
+
   plot(kind: SeriesKind): void {
+    // gráfico em foco: o botão muda o tipo das curvas dele em vez de criar outro gráfico
+    const open = this.graphItem;
+    if (open) { this.setGraphKind(open, kind); return; }
     const s = this.sheet;
     if (!s) { void showError('Escolha uma planilha e selecione as colunas para o gráfico.'); return; }
     const r = this.seriesFromSelection(kind, 0);
@@ -776,6 +881,16 @@ export class App {
     if (y2 && l.y2) Object.assign(l.y2, { min: y2[0], max: y2[1], step: null });
     if (x2 && l.x2 && !l.x2.expr.trim()) Object.assign(l.x2, { min: x2[0], max: x2[1], step: null });
     this.changed();
+  }
+
+  /** Leitor de dados ligado: a bolinha gruda nos pontos das curvas e mostra as coordenadas deles. */
+  private dataReader = false;
+
+  toggleDataReader(): void {
+    this.dataReader = !this.dataReader;
+    for (const v of this.views.values()) if (v.kind === 'graph') v.view.setReader(this.dataReader);
+    document.querySelector('#toolbar [data-cmd="reader"]')?.classList.toggle('on', this.dataReader);
+    this.status(this.dataReader ? 'Leitor de dados ligado: passe o mouse perto de uma curva' : 'Leitor de dados desligado');
   }
 
   rescale(): void {
@@ -1380,7 +1495,7 @@ export class App {
     if (fmt === 'png') {
       const v = await formDialog('Exportar PNG', [
         { kind: 'select', key: 'scale', label: 'Resolução', value: '4', options: [['2', '2× (tela)'], ['4', '4× (~300 dpi em 8 cm de largura)'], ['6', '6× (~600 dpi)']] },
-      ]);
+      ], { remember: { id: 'png', keys: ['scale'] } });
       if (!v) return;
       scale = Number(v.scale);
     }
@@ -1425,8 +1540,10 @@ export class App {
     return r;
   }
 
-  addResultSheet(name: string, cols: { longName: string; units?: string; role: Role; values: number[] }[]): Sheet {
+  /** `source`: item analisado (planilha ou gráfico); a planilha de resultados aparece sob ele no explorador. */
+  addResultSheet(name: string, cols: { longName: string; units?: string; role: Role; values: number[] }[], source?: string): Sheet {
     const s: Sheet = { kind: 'sheet', id: uid(this.project, 's'), name: uniqueName(this.project, name), columns: [] };
+    if (source) s.source = source;
     for (const c of cols) {
       const col = newColumn(this.project, s, c.role, c.values);
       col.longName = c.longName;

@@ -25,12 +25,15 @@ export interface Column {
   formula?: string;
 }
 
-export interface Sheet { kind: 'sheet'; id: string; name: string; columns: Column[] }
+/** `source`: item de onde veio (planilha de resultados de uma FFT, histograma…); o explorador a põe sob ele. */
+/** `book`: pasta de planilhas (as abas de uma janela); sem ela, a planilha é uma pasta de uma aba só. */
+export interface Sheet { kind: 'sheet'; id: string; name: string; columns: Column[]; source?: string; book?: string }
 
 export interface GraphItem { kind: 'graph'; id: string; name: string; graph: Graph }
 
 export interface ReportTable { title?: string; header: string[]; rows: (string | number)[][] }
-export interface ReportItem { kind: 'report'; id: string; name: string; title: string; notes: string[]; tables: ReportTable[] }
+/** `source`: planilha ou gráfico analisado; o explorador põe o relatório sob ele. */
+export interface ReportItem { kind: 'report'; id: string; name: string; title: string; notes: string[]; tables: ReportTable[]; source?: string }
 
 export type Item = Sheet | GraphItem | ReportItem;
 
@@ -77,6 +80,15 @@ export function newSheet(p: Project, name = 'Planilha', ncols = 2): Sheet {
   const s: Sheet = { kind: 'sheet', id: uid(p, 's'), name: uniqueName(p, name), columns: [] };
   for (let i = 0; i < ncols; i++) s.columns.push(newColumn(p, s, i === 0 ? 'X' : 'Y'));
   return s;
+}
+
+/** Pasta da planilha: as que têm o mesmo valor dividem a mesma janela, cada uma numa aba. */
+export const bookOf = (s: Sheet): string => s.book ?? s.id;
+
+/** Planilhas da mesma pasta de `s` (inclusive ela), na ordem do projeto. */
+export function sheetsInBook(p: Project, s: Sheet): Sheet[] {
+  const b = bookOf(s);
+  return p.items.filter((it): it is Sheet => it.kind === 'sheet' && bookOf(it) === b);
 }
 
 export function rowCount(sheet: Sheet): number {
@@ -191,29 +203,43 @@ export function graphSource(p: Project, g: GraphItem): string | null {
   return null;
 }
 
-/** Linha do explorador: o item e a planilha-pai (gráficos aparecem sob a planilha que os gerou). */
-export interface ExplorerRow { item: Item; parent: string | null; children: number }
+/** Linha do explorador: o item, o pai direto, os ancestrais (do topo ao pai) e quantos filhos diretos tem. */
+export interface ExplorerRow { item: Item; parent: string | null; ancestors: string[]; depth: number; children: number }
+
+/** Pai de um item no explorador: planilha de origem do gráfico, ou o `source` de relatórios e planilhas de resultados. */
+function parentOf(p: Project, it: Item): string | null {
+  if (it.kind === 'graph') return graphSource(p, it);
+  if (it.source && it.source !== it.id && findItem(p, it.source)) return it.source;
+  return null;
+}
 
 /**
- * Ordem do explorador: cada planilha seguida dos gráficos feitos com ela (na ordem do projeto);
- * gráficos sem planilha de origem (dados próprios) e relatórios ficam onde estão.
+ * Ordem do explorador, em árvore: cada item vem seguido dos que dependem dele (gráficos feitos com
+ * a planilha, relatórios de ajuste do gráfico, resultados de uma FFT…), na ordem do projeto.
+ * Itens sem origem (ou de origem que sumiu) ficam na raiz.
  */
 export function explorerRows(p: Project): ExplorerRow[] {
-  const kids = new Map<string, GraphItem[]>();
-  const placed = new Set<string>();
+  const parent = new Map<string, string | null>();
+  for (const it of p.items) parent.set(it.id, parentOf(p, it));
+  // desfaz ciclos (arquivo adulterado): o item que fecharia o ciclo vai para a raiz
   for (const it of p.items) {
-    if (it.kind !== 'graph') continue;
-    const src = graphSource(p, it);
-    if (!src) continue;
-    kids.set(src, [...(kids.get(src) ?? []), it]);
-    placed.add(it.id);
+    const seen = new Set<string>([it.id]);
+    for (let q = parent.get(it.id) ?? null; q; q = parent.get(q) ?? null) {
+      if (seen.has(q)) { parent.set(it.id, null); break; }
+      seen.add(q);
+    }
+  }
+  const kids = new Map<string, Item[]>();
+  for (const it of p.items) {
+    const q = parent.get(it.id);
+    if (q) kids.set(q, [...(kids.get(q) ?? []), it]);
   }
   const rows: ExplorerRow[] = [];
-  for (const it of p.items) {
-    if (placed.has(it.id)) continue;
-    const ch = it.kind === 'sheet' ? kids.get(it.id) ?? [] : [];
-    rows.push({ item: it, parent: null, children: ch.length });
-    for (const g of ch) rows.push({ item: g, parent: it.id, children: 0 });
-  }
+  const walk = (it: Item, ancestors: string[]) => {
+    const ch = kids.get(it.id) ?? [];
+    rows.push({ item: it, parent: ancestors[ancestors.length - 1] ?? null, ancestors, depth: ancestors.length, children: ch.length });
+    for (const c of ch) walk(c, [...ancestors, it.id]);
+  };
+  for (const it of p.items) if (!parent.get(it.id)) walk(it, []);
   return rows;
 }

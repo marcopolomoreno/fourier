@@ -55,6 +55,19 @@ estatística (descritiva, Pearson, correlação cruzada e autocorrelação), FFT
    adiciona “aqui”, duplica ou remove; menu Gráfico › Adicionar texto…). O texto rico em si
    (`plot/richtext.ts`) já valia para títulos e legendas.
 
+## Ajustes de uso (2026-12-02)
+
+- Explorador em árvore: relatórios (ajuste, estatística, Pearson) e planilhas de resultados (FFT,
+  histograma, correlação) ficam sob a planilha ou o gráfico de onde vieram, em qualquer profundidade
+  (`ReportItem.source` e `Sheet.source`, opcionais; `explorerRows` em `core/project.ts`).
+- Abas nas planilhas: cada janela de planilha é uma “pasta” (`Sheet.book`, opcional; sem ele a
+  planilha é uma pasta de uma aba só) e mostra, embaixo, só as abas da sua pasta e um “+”. O “+”
+  acrescenta uma aba à pasta da janela; Nova planilha (menu, barra, ⇧⌘N) cria uma planilha
+  independente, com janela própria. Clicar no explorador numa planilha de uma pasta já aberta troca a
+  aba daquela janela. Campo opcional: a versão do `.fpj` continua 1.
+- Escolhas dos diálogos lembradas (`ui/prefs.ts`, armazenamento local da janela): FFT, ajuste,
+  correlações, histograma e PNG; Arquivo › Restaurar escolhas padrão dos diálogos apaga tudo.
+
 ## Fase 4: mapas
 
 1. Matriz de dados (de três colunas X, Y, Z ou importada como grade).

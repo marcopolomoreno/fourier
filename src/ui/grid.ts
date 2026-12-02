@@ -34,7 +34,8 @@ const COL_W = 116;
 const EXTRA_ROWS = 40;
 
 /** Seleção: retângulo de células; `cols`/`rows` = colunas ou linhas inteiras. */
-export interface Selection { r0: number; c0: number; r1: number; c1: number; cols?: boolean; rows?: boolean }
+/** `none`: nada selecionado (depois de clicar fora); r/c guardam só onde o teclado retoma. */
+export interface Selection { r0: number; c0: number; r1: number; c1: number; cols?: boolean; rows?: boolean; none?: boolean }
 
 export function formatValue(v: number): string {
   if (!Number.isFinite(v)) return Number.isNaN(v) ? '' : v > 0 ? '∞' : '−∞';
@@ -86,6 +87,13 @@ export class Grid {
     const signal = this.life.signal;
     window.addEventListener('mousemove', (e) => this.onMouseMove(e), { signal });
     window.addEventListener('mouseup', () => { this.dragging = null; }, { signal });
+    // clique fora da planilha, na área de trabalho (fundo ou outra janela), tira a seleção;
+    // a barra de ferramentas, o explorador, menus e diálogos não contam como “fora”
+    window.addEventListener('mousedown', (e) => {
+      const t = e.target as Element | null;
+      if (!t || this.root.contains(t) || !this.root.isConnected) return;
+      if (t.closest('.workspace') && !t.closest('.sheet-tabs')) this.deselect();
+    }, { signal, capture: true });
     root.addEventListener('copy', (e) => this.onCopy(e, false));
     root.addEventListener('cut', (e) => this.onCopy(e, true));
     root.addEventListener('paste', (e) => this.onPaste(e));
@@ -139,7 +147,7 @@ export class Grid {
         if (h.key === 'name') text = `${c.name}(${c.role === 'N' ? '—' : c.role === 'L' ? 'L' : ROLE_LABEL[c.role]})`;
         else text = (h.key === 'formula' ? c.formula : c[h.key]) ?? '';
         const isHead = this.headCell?.key === h.key && this.headCell.c === j;
-        const d = this.div(`gh-cell gh-${h.key}${selCol ? ' sel' : ''}${isHead ? ' anchor' : ''}${c.role === 'X' && i === 0 ? ' role-x' : ''}`, text, x, i * ROW_H, COL_W, ROW_H);
+        const d = this.div(`gh-cell gh-${h.key}${selCol ? ' sel' : ''}${isHead && !this.sel.none ? ' anchor' : ''}${c.role === 'X' && i === 0 ? ' role-x' : ''}`, text, x, i * ROW_H, COL_W, ROW_H);
         d.dataset.col = String(j);
         d.dataset.head = h.key;
         if (h.key === 'formula' && c.formula) d.title = `${c.name} = ${c.formula}`;
@@ -169,7 +177,7 @@ export class Grid {
         const v = cell(c, r);
         const text = c.text?.[r] && Number.isNaN(v) ? c.text[r] : formatValue(v);
         const inSel = this.inSel(r, j);
-        const isAnchor = !this.headCell && r === this.anchor.r && j === this.anchor.c;
+        const isAnchor = !this.sel.none && !this.headCell && r === this.anchor.r && j === this.anchor.c;
         const d = this.div(`g-cell${inSel ? ' sel' : ''}${isAnchor ? ' anchor' : ''}${c.text?.[r] && Number.isNaN(v) ? ' txt' : ''}`, text, ROW_HEAD_W + j * COL_W, y, COL_W, ROW_H);
         d.dataset.row = String(r);
         d.dataset.col = String(j);
@@ -195,27 +203,38 @@ export class Grid {
     return { r0: Math.min(s.r0, s.r1), r1: Math.max(s.r0, s.r1), c0: Math.min(s.c0, s.c1), c1: Math.max(s.c0, s.c1) };
   }
   private inSel(r: number, c: number): boolean {
+    if (this.sel.none) return false;
     const n = this.norm();
     if (this.sel.cols) return c >= n.c0 && c <= n.c1;
     if (this.sel.rows) return r >= n.r0 && r <= n.r1;
     return r >= n.r0 && r <= n.r1 && c >= n.c0 && c <= n.c1;
   }
-  private colSelected(c: number): boolean { const n = this.norm(); return !!this.sel.cols && c >= n.c0 && c <= n.c1; }
-  private rowSelected(r: number): boolean { const n = this.norm(); return !!this.sel.rows && r >= n.r0 && r <= n.r1; }
+  private colSelected(c: number): boolean { if (this.sel.none) return false; const n = this.norm(); return !!this.sel.cols && c >= n.c0 && c <= n.c1; }
+  private rowSelected(r: number): boolean { if (this.sel.none) return false; const n = this.norm(); return !!this.sel.rows && r >= n.r0 && r <= n.r1; }
 
   /** Colunas selecionadas (inteiras, ou as tocadas pela seleção de células). */
   selectedColumns(): Column[] {
-    if (!this.sheet) return [];
+    if (!this.sheet || this.sel.none) return [];
     const n = this.norm();
     return this.sheet.columns.slice(n.c0, n.c1 + 1);
   }
 
   /** Faixa de linhas selecionada, ou null se forem colunas inteiras. */
   selectedRows(): [number, number] | null {
-    if (this.sel.cols) return null;
+    if (this.sel.cols || this.sel.none) return null;
     const n = this.norm();
     if (n.r0 === n.r1) return null;
     return [n.r0, n.r1];
+  }
+
+  /** Tira a seleção (clique fora). Sem seleção, os comandos usam a planilha toda. */
+  deselect(): void {
+    if (!this.sheet || this.sel.none) return;
+    this.closeEditor(true);
+    this.sel = { ...this.sel, none: true };
+    this.headCell = null;
+    this.render();
+    this.host.status('');
   }
 
   selectColumns(c0: number, c1 = c0): void {
@@ -328,7 +347,11 @@ export class Grid {
       if (h.c !== undefined && h.head && this.colSelected(h.c)) return;
     }
     if (h.corner) { e.preventDefault(); this.focus(); this.selectAll(); return; }
-    if (h.c === undefined && h.r === undefined) return;
+    if (h.c === undefined && h.r === undefined) {
+      // espaço vazio da planilha (à direita das colunas ou abaixo das linhas): tira a seleção
+      if (e.button === 0 && this.scroller.contains(e.target as Node)) { this.focus(); this.deselect(); }
+      return;
+    }
     e.preventDefault();
     this.focus();
     if (h.head && h.c !== undefined) {
@@ -397,6 +420,14 @@ export class Grid {
   private onKey(e: KeyboardEvent): void {
     if (this.editor || !this.sheet) return;
     const mod = e.metaKey || e.ctrlKey;
+    if (this.sel.none) {
+      // sem seleção: ⌘A seleciona tudo; qualquer outra tecla de edição ou movimento volta à última célula
+      if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); this.selectAll(); return; }
+      if (mod || e.key === 'Shift' || e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt') return;
+      e.preventDefault();
+      this.setAnchor(this.anchor.r, this.anchor.c, false);
+      return;
+    }
     if (this.headCell && !mod && this.onHeadKey(e, this.headCell)) return;
     const { r, c } = this.sel.cols ? { r: 0, c: this.sel.c1 } : { r: this.sel.r1, c: this.sel.c1 };
     const move = (dr: number, dc: number) => { e.preventDefault(); this.setAnchor(r + dr, c + dc, e.shiftKey); };
@@ -550,7 +581,7 @@ export class Grid {
 
   clearSelection(): void {
     const s = this.sheet;
-    if (!s) return;
+    if (!s || this.sel.none) return;
     const n = this.norm();
     const [r0, r1] = this.sel.cols ? [0, this.nrows - 1] : [n.r0, n.r1];
     this.host.beginChange();
@@ -568,6 +599,7 @@ export class Grid {
   private onCopy(e: ClipboardEvent, cut: boolean): void {
     if (this.editor || !this.sheet) return;
     e.preventDefault();
+    if (this.sel.none) return; // nada selecionado: nada a copiar
     const n = this.norm();
     const [r0, r1] = this.sel.cols ? [0, this.nrows - 1] : [n.r0, n.r1];
     const lines: string[] = [];
@@ -587,13 +619,14 @@ export class Grid {
   private onPaste(e: ClipboardEvent): void {
     if (this.editor || !this.sheet) return;
     e.preventDefault();
+    if (this.sel.none) { this.host.status('Selecione uma célula para colar'); return; }
     const text = e.clipboardData?.getData('text/plain') ?? '';
     if (text) this.pasteText(text);
   }
 
   pasteText(text: string): void {
     const s = this.sheet;
-    if (!s) return;
+    if (!s || this.sel.none) return;
     const rows = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => l.split(l.includes('\t') ? '\t' : /;/.test(l) ? ';' : /\s+/));
     const flat = rows.flat().map((x) => x.trim()).filter(Boolean);
     const comma = flat.some((x) => /^[+-]?\d*,\d+([eE][+-]?\d+)?$/.test(x)) && !flat.some((x) => /^[+-]?\d*\.\d+([eE][+-]?\d+)?$/.test(x));

@@ -19,6 +19,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('export-png', 'Exportar gráfico como PNG…', (a) => void a.exportGraph('png'), 'CmdOrCtrl+E'),
     C('export-svg', 'Exportar gráfico como SVG…', (a) => void a.exportGraph('svg')),
     C('export-pdf', 'Exportar gráfico como PDF…', (a) => void a.exportGraph('pdf')),
+    C('reset-prefs', 'Restaurar escolhas padrão dos diálogos', (a) => a.resetDialogPrefs()),
   ],
   edit: [
     C('undo', 'Desfazer', (a) => a.undo(), 'CmdOrCtrl+Z'),
@@ -43,6 +44,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('plot-line', 'Linha', (a) => a.plot('line')),
     C('plot-ls', 'Linha + símbolo', (a) => a.plot('linesymbol')),
     C('add-to-graph', 'Adicionar colunas a um gráfico…', (a) => void a.addToGraph()),
+    C('reader', 'Leitor de dados (liga/desliga)', (a) => a.toggleDataReader()),
     C('rescale', 'Reescalar (automático)', (a) => a.rescale(), 'CmdOrCtrl+R'),
     C('axis-x', 'Eixo X…', (a) => void a.axisDialog(0, 'x')),
     C('axis-y', 'Eixo Y…', (a) => void a.axisDialog(0, 'y')),
@@ -115,13 +117,13 @@ async function installNativeMenu(app: App): Promise<void> {
         items: [about, await sep(), await pre('Hide'), await pre('HideOthers'), await pre('ShowAll'), await sep(),
           await MenuItem.new({ id: 'quit', text: 'Encerrar Fourier', accelerator: 'CmdOrCtrl+Q', action: () => void app.quit() })],
       }),
-      await Submenu.new({ text: 'Arquivo', items: await items(['new', 'open', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf']) }),
+      await Submenu.new({ text: 'Arquivo', items: await items(['new', 'open', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', '-', 'reset-prefs']) }),
       await Submenu.new({
         text: 'Editar',
         items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
       }),
       await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
-      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'add-to-graph', '-', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
+      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'add-to-graph', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
       await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
       await Submenu.new({
         text: 'Janela',
