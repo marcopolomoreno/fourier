@@ -27,6 +27,9 @@ export const COMMANDS: Record<string, Command[]> = {
   ],
   sheet: [
     C('new-sheet', 'Nova planilha', (a) => a.newSheetCmd(), 'CmdOrCtrl+Shift+N'),
+    C('dup-sheet', 'Duplicar planilha (nova janela)', (a) => { if (a.sheet) a.duplicateItem(a.sheet.id); }),
+    C('dup-tab', 'Duplicar aba (nesta janela)', (a) => { if (a.sheet) a.duplicateItem(a.sheet.id, 'tab'); }),
+    C('del-sheet', 'Apagar planilha (aba)', (a) => { if (a.sheet) void a.deleteItem(a.sheet.id); }),
     C('add-col', 'Adicionar coluna', (a) => a.addColumn(), 'CmdOrCtrl+Shift+C'),
     C('ins-col', 'Inserir coluna antes', (a) => a.insertColumn()),
     C('del-col', 'Apagar coluna(s)', (a) => void a.deleteColumns()),
@@ -71,7 +74,7 @@ export const COMMANDS: Record<string, Command[]> = {
   ],
   window: [
     C('win-tile', 'Lado a lado', (a) => a.tileWindows()),
-    C('win-cascade', 'Cascata', (a) => a.cascadeWindows()),
+    C('win-cascade', 'Cascata por planilha', (a) => a.cascadeWindows()),
     C('win-max', 'Maximizar / restaurar janelas', (a) => a.toggleMaximize()),
     C('win-rename', 'Renomear janela…', (a) => { if (a.current) void a.renameItem(a.current); }),
     C('win-close', 'Fechar janela',(a) => a.closeWindow(), 'CmdOrCtrl+W'),
@@ -122,7 +125,7 @@ async function installNativeMenu(app: App): Promise<void> {
         text: 'Editar',
         items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
       }),
-      await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
+      await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
       await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'add-to-graph', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
       await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
       await Submenu.new({

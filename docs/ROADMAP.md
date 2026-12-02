@@ -65,6 +65,25 @@ estatística (descritiva, Pearson, correlação cruzada e autocorrelação), FFT
   acrescenta uma aba à pasta da janela; Nova planilha (menu, barra, ⇧⌘N) cria uma planilha
   independente, com janela própria. Clicar no explorador numa planilha de uma pasta já aberta troca a
   aba daquela janela. Campo opcional: a versão do `.fpj` continua 1.
+- Pastas no explorador: pasta com duas ou mais planilhas aparece como um nó que as contém (ícone de
+  pasta, na posição da primeira); planilha avulsa não ganha pasta. Nome: `Sheet.bookName`
+  (opcional; padrão “Pasta de <primeira planilha>”), duplo clique renomeia no próprio nome. Arrastar uma planilha
+  sobre outra planilha ou sobre uma pasta junta; arrastar para o espaço vazio (ou “Tirar da pasta”
+  no menu) separa; “Desfazer a pasta” no menu da pasta. Pastas livres (com gráficos e relatórios)
+  ficaram de fora: exigiriam um item novo no `.fpj`.
+- Duplicar planilha: “Duplicar planilha (nova janela)” (menu Planilha, menu do explorador e da aba) cria uma
+  planilha independente, com janela própria; “Duplicar aba” (ou “Duplicar como aba”) cria outra aba na
+  pasta e na janela da original.
+- Cascata por planilha: cada planilha (ou pasta) raiz do explorador, com o que veio dela, forma um
+  grupo; cada grupo ganha uma região da área (as regiões seguem o “lado a lado”) e as janelas dele
+  ficam em cascata ali dentro. Um grupo só = cascata de sempre (`cascadeRects` em `ui/workspace.ts`).
+- Apagar aba: “×” em cada aba (quando a pasta tem mais de uma), “Apagar aba” no menu da aba e
+  Planilha › Apagar planilha (aba). Se a aba apagada era a da janela, a janela passa a mostrar a
+  vizinha (não fecha); desfazer traz a aba de volta.
+- Renomear no explorador é direto no nome: duplo clique (ou “Renomear” no menu) transforma o nome num
+  campo de texto na própria linha; Enter ou sair do campo confirma, Esc cancela. Vale para planilhas,
+  gráficos, relatórios e pastas. As abas da janela renomeiam do mesmo jeito (duplo clique na aba); a caixa de diálogo só resta em Janela › Renomear janela e no menu do título.
+- A seta de recolher do explorador funciona sempre; o item ativo só é reaberto quando muda.
 - Escolhas dos diálogos lembradas (`ui/prefs.ts`, armazenamento local da janela): FFT, ajuste,
   correlações, histograma e PNG; Arquivo › Restaurar escolhas padrão dos diálogos apaga tudo.
 

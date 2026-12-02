@@ -39,6 +39,21 @@ export function tileRects(n: number, W: number, H: number): { x: number; y: numb
   return out;
 }
 
+/**
+ * Cascata de n janelas dentro de uma célula: cada uma desce e avança um degrau; a janela ocupa a
+ * célula menos os degraus (no máximo 38% da célula, e aí os degraus voltam ao início).
+ */
+export function cascadeRects(n: number, cell: { x: number; y: number; w: number; h: number }, step = CASCADE_STEP): { x: number; y: number; w: number; h: number }[] {
+  if (n <= 0) return [];
+  const room = Math.min(cell.w * 0.38, cell.h * 0.38, cell.w - MIN_W, cell.h - MIN_H);
+  const span = Math.max(0, Math.min(n - 1, Math.floor(Math.max(0, room) / step)));
+  const w = Math.min(cell.w, cell.w - span * step), h = Math.min(cell.h, cell.h - span * step);
+  return Array.from({ length: n }, (_, k) => {
+    const off = (k % (span + 1)) * step;
+    return { x: cell.x + off, y: cell.y + off, w, h };
+  });
+}
+
 export class Workspace {
   private wins = new Map<string, Win>();
   /** Ordem de empilhamento, de baixo para cima (a última é a da frente). */
@@ -166,24 +181,28 @@ export class Workspace {
     tileRects(list.length, W, H).forEach((r, k) => { const w = this.wins.get(list[k])!; Object.assign(w.st, r); this.apply(w); });
   }
 
-  /** Cascata, na ordem dada; a ativa fica na frente. */
-  cascade(ids = this.ids()): void {
+  /**
+   * Cascata por grupos: cada grupo (uma planilha com o que veio dela) ganha uma região da área,
+   * com as janelas dele em cascata. A ativa fica na frente do seu grupo, e o grupo dela por cima.
+   */
+  cascade(groups: string[][] = [this.ids()]): void {
     this.toggleMax(false);
     const { W, H } = this.area();
     const active = this.top();
-    // a ativa vai por último: fica na frente, no degrau mais baixo
-    const list = ids.filter((id) => this.wins.has(id) && id !== active);
-    if (active && ids.includes(active)) list.push(active);
-    const n = list.length;
-    const w = Math.max(MIN_W, Math.round(W * 0.62)), h = Math.max(MIN_H, Math.round(H * 0.68));
-    const span = Math.max(1, Math.min(n - 1, Math.floor(Math.min(W - w, H - h) / CASCADE_STEP)));
-    list.forEach((id, k) => {
-      const win = this.wins.get(id)!;
-      const off = (k % (span + 1)) * CASCADE_STEP;
-      Object.assign(win.st, { x: off, y: off, w: Math.min(w, W), h: Math.min(h, H) });
-      this.apply(win);
+    const lists = groups
+      .map((g) => g.filter((id) => this.wins.has(id)))
+      .filter((g) => g.length)
+      .map((g) => (active && g.includes(active) ? [...g.filter((id) => id !== active), active] : g));
+    const gap = lists.length > 1 ? 3 : 0;
+    const cells = tileRects(lists.length, W, H);
+    lists.forEach((list, gi) => {
+      const c = cells[gi];
+      const cell = { x: c.x + gap, y: c.y + gap, w: c.w - 2 * gap, h: c.h - 2 * gap };
+      cascadeRects(list.length, cell).forEach((r, k) => { const win = this.wins.get(list[k])!; Object.assign(win.st, r); this.apply(win); });
     });
-    this.order = [...this.order.filter((x) => !list.includes(x)), ...list];
+    // o grupo da janela ativa vai por último, para ficar por cima
+    const ordered = [...lists.filter((g) => !(active && g.includes(active))), ...lists.filter((g) => active && g.includes(active))].flat();
+    this.order = [...this.order.filter((x) => !ordered.includes(x)), ...ordered];
     this.restack();
   }
 

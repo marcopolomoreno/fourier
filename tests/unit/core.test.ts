@@ -5,7 +5,7 @@ import { linearFit, polyFit } from '../../src/core/fit/linear';
 import { modelById, userModel } from '../../src/core/fit/models';
 import { nonlinearFit } from '../../src/core/fit/nonlinear';
 import { importText, splitUnits } from '../../src/core/importer';
-import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, refreshFormulas, sheetsInBook, type GraphItem, type ReportItem } from '../../src/core/project';
+import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, bookTitle, refreshFormulas, sheetsInBook, type GraphItem, type ReportItem } from '../../src/core/project';
 import { defaultSeries, newGraph, newInset } from '../../src/plot/model';
 import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
 import { autocorrelation, crossCorrelation, descriptive, histogram, pearson } from '../../src/core/stats';
@@ -324,21 +324,22 @@ describe('recálculo automático', () => {
   });
 });
 
+const grafico = (id: string, sheet: string | null): GraphItem => {
+  const g = newGraph('l' + id);
+  const se = defaultSeries('r' + id, 'y', 'scatter', 0);
+  if (sheet) se.ref = { sheet, x: null, y: 'c' };
+  else se.data = { x: [1, 2], y: [1, 2] };
+  g.layers[0].series.push(se);
+  return { kind: 'graph', id, name: 'G' + id, graph: g };
+};
+
 describe('explorador: gráficos sob a planilha de origem', () => {
-  const grafico = (id: string, sheet: string | null): GraphItem => {
-    const g = newGraph('l' + id);
-    const se = defaultSeries('r' + id, 'y', 'scatter', 0);
-    if (sheet) se.ref = { sheet, x: null, y: 'c' };
-    else se.data = { x: [1, 2], y: [1, 2] };
-    g.layers[0].series.push(se);
-    return { kind: 'graph', id, name: 'G' + id, graph: g };
-  };
 
   test('cada planilha vem seguida dos seus gráficos, na ordem do projeto', () => {
     const p = newProject();
     const a = newSheet(p, 'A'), b = newSheet(p, 'B');
     p.items.push(a, grafico('g1', b.id), b, grafico('g2', a.id), grafico('g3', b.id));
-    const r = explorerRows(p).map((x) => `${x.item.id}${x.parent ? '<' + x.parent : ''}`);
+    const r = explorerRows(p).map((x) => `${x.id}${x.parent ? '<' + x.parent : ''}`);
     expect(r).toEqual([a.id, `g2<${a.id}`, b.id, `g1<${b.id}`, `g3<${b.id}`]);
     expect(explorerRows(p).map((x) => x.children)).toEqual([1, 0, 2, 0, 0]);
   });
@@ -348,7 +349,7 @@ describe('explorador: gráficos sob a planilha de origem', () => {
     const a = newSheet(p, 'A');
     const rel: ReportItem = { kind: 'report', id: 'rp', name: 'R', title: 'R', notes: [], tables: [] };
     p.items.push(a, grafico('g1', null), rel, grafico('g2', a.id));
-    expect(explorerRows(p).map((x) => x.item.id)).toEqual([a.id, 'g2', 'g1', 'rp']);
+    expect(explorerRows(p).map((x) => x.id)).toEqual([a.id, 'g2', 'g1', 'rp']);
   });
 
   test('relatórios e planilhas de resultados ficam sob o item de origem, em qualquer profundidade', () => {
@@ -360,9 +361,9 @@ describe('explorador: gráficos sob a planilha de origem', () => {
     const solto: ReportItem = { kind: 'report', id: 'rs', name: 'S', title: 'S', notes: [], tables: [], source: 'sumiu' };
     p.items.push(rel, a, solto, g, res);
     const rows = explorerRows(p);
-    expect(rows.map((x) => x.item.id)).toEqual([a.id, res.id, 'g1', 'rp', 'rs']);
+    expect(rows.map((x) => x.id)).toEqual([a.id, res.id, 'g1', 'rp', 'rs']);
     expect(rows.map((x) => x.depth)).toEqual([0, 1, 2, 3, 0]);
-    expect(rows.find((x) => x.item.id === 'rp')!.ancestors).toEqual([a.id, res.id, 'g1']);
+    expect(rows.find((x) => x.id === 'rp')!.ancestors).toEqual([a.id, res.id, 'g1']);
     expect(rows.map((x) => x.children)).toEqual([1, 1, 1, 0, 0]);
   });
 
@@ -372,7 +373,7 @@ describe('explorador: gráficos sob a planilha de origem', () => {
     a.source = b.id;
     b.source = a.id;
     p.items.push(a, b);
-    expect(explorerRows(p).map((x) => x.item.id).sort()).toEqual([a.id, b.id].sort());
+    expect(explorerRows(p).map((x) => x.id).sort()).toEqual([a.id, b.id].sort());
   });
 
   test('referência a planilha que não existe mais não prende o gráfico', () => {
@@ -414,5 +415,45 @@ describe('pastas de planilhas', () => {
     const c = newSheet(p, 'C');
     p.items.push(c);
     expect(sheetsInBook(p, c)).toEqual([c]);
+  });
+});
+
+describe('pastas no explorador', () => {
+  test('pasta com duas planilhas vira um nó que as contém; planilha avulsa não ganha pasta', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), b = newSheet(p, 'B'), c = newSheet(p, 'C');
+    const g = grafico('g1', b.id);
+    p.items.push(a, c, b, g);
+    a.book = b.book = a.id;
+    const rows = explorerRows(p);
+    // a pasta entra onde está a primeira planilha dela (A), antes de C
+    expect(rows.map((x) => x.id)).toEqual([`pasta:${a.id}`, a.id, b.id, 'g1', c.id]);
+    expect(rows.map((x) => x.depth)).toEqual([0, 1, 1, 2, 0]);
+    expect(rows[0].item).toBeNull();
+    expect(rows[0].folder?.members).toEqual([a.id, b.id]);
+    expect(rows[0].children).toBe(2);
+    expect(rows.find((x) => x.id === 'g1')!.ancestors).toEqual([`pasta:${a.id}`, b.id]);
+  });
+
+  test('nome da pasta: o escolhido ou "Pasta de <primeira>"', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), b = newSheet(p, 'B');
+    p.items.push(a, b);
+    a.book = b.book = a.id;
+    expect(bookTitle(p, b)).toBe('Pasta de A');
+    b.bookName = 'Abril';
+    expect(bookTitle(p, a)).toBe('Abril');
+    expect(explorerRows(p)[0].folder?.name).toBe('Abril');
+  });
+
+  test('planilha de pasta com `source` fica na pasta; pasta que perdeu membros deixa de existir', () => {
+    const p = newProject();
+    const a = newSheet(p, 'A'), b = newSheet(p, 'B');
+    b.source = a.id;
+    p.items.push(a, b);
+    a.book = b.book = a.id;
+    expect(explorerRows(p).map((x) => x.depth)).toEqual([0, 1, 1]);
+    p.items.pop(); // sobra uma só: sem pasta
+    expect(explorerRows(p).map((x) => x.id)).toEqual([a.id]);
   });
 });

@@ -6,7 +6,7 @@ import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
-  bookOf, columnTitle, errFor, explorerRows, findItem, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, uid, uniqueName, xFor,
+  bookOf, bookTitle, columnTitle, errFor, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
@@ -242,20 +242,30 @@ export class App {
   private renderTabs(winId: string, bar: HTMLElement): void {
     const frag = document.createDocumentFragment();
     const shown = findItem(this.project, winId);
-    for (const it of shown?.kind === 'sheet' ? sheetsInBook(this.project, shown) : []) {
+    const tabs = shown?.kind === 'sheet' ? sheetsInBook(this.project, shown) : [];
+    for (const it of tabs) {
       const tab = document.createElement('button');
       tab.type = 'button';
       tab.className = `sheet-tab${it.id === winId ? ' on' : ''}`;
       tab.textContent = it.name;
+      if (tabs.length > 1) {
+        const x = document.createElement('span');
+        x.className = 'tab-x';
+        x.textContent = '×';
+        x.title = 'Apagar esta aba';
+        x.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) void this.deleteItem(it.id); });
+        tab.append(x);
+      }
       tab.title = it.id === winId ? 'Duplo clique para renomear' : 'Mostrar nesta janela';
       tab.tabIndex = -1;
+      tab.dataset.id = it.id;
       // mousedown (não click): o clique não tira o foco da planilha antes da troca
       tab.addEventListener('mousedown', (e) => {
         e.preventDefault();
         if (e.button === 0 && !e.ctrlKey && it.id !== winId) this.showSheetIn(winId, it.id);
       });
-      tab.addEventListener('dblclick', () => void this.renameItem(it.id));
-      tab.addEventListener('contextmenu', (e) => { e.preventDefault(); this.itemMenu(it.id, e.clientX, e.clientY); });
+      tab.addEventListener('dblclick', () => this.renameTab(winId, it.id, bar));
+      tab.addEventListener('contextmenu', (e) => { e.preventDefault(); this.itemMenu(it.id, e.clientX, e.clientY, true); });
       frag.append(tab);
     }
     const add = document.createElement('button');
@@ -321,7 +331,17 @@ export class App {
   }
 
   tileWindows(): void { this.workspace.tile(this.windowsInProjectOrder()); }
-  cascadeWindows(): void { this.workspace.cascade(this.windowsInProjectOrder()); }
+  /** Janelas abertas agrupadas como no explorador: cada planilha raiz com o que veio dela. */
+  private windowGroups(): string[][] {
+    const groups: string[][] = [];
+    for (const r of explorerRows(this.project)) {
+      if (r.depth === 0) groups.push([]);
+      if (r.item && this.workspace.has(r.id)) groups[groups.length - 1].push(r.id);
+    }
+    return groups.filter((g) => g.length);
+  }
+
+  cascadeWindows(): void { this.workspace.cascade(this.windowGroups()); }
   toggleMaximize(): void { this.workspace.toggleMax(); }
 
   /** Reabre as janelas salvas no projeto; sem elas, abre o primeiro item. */
@@ -353,67 +373,249 @@ export class App {
     // depois, com ele ativo, é escolha do usuário e vale
     if (this.current !== this.revealed) {
       this.revealed = this.current;
-      for (const a of rows.find((r) => r.item.id === this.current)?.ancestors ?? []) this.collapsed.delete(a);
+      for (const a of rows.find((r) => r.id === this.current)?.ancestors ?? []) this.collapsed.delete(a);
     }
-    for (const { item: it, ancestors, depth, children } of rows) {
+    for (const { id, item: it, folder, ancestors, depth, children } of rows) {
       if (ancestors.some((a) => this.collapsed.has(a))) continue;
       const row = document.createElement('div');
-      row.className = `ex-item ex-${it.kind}${depth ? ' ex-child' : ''}${it.id === this.current ? ' active' : ''}${this.workspace.has(it.id) ? '' : ' closed'}`;
+      const opened = folder ? folder.members.some((m) => this.workspace.has(m)) : this.workspace.has(id);
+      const kind = folder ? 'folder' : it!.kind;
+      row.className = `ex-item ex-${kind}${depth ? ' ex-child' : ''}${id === this.current ? ' active' : ''}${opened ? '' : ' closed'}`;
       row.style.paddingLeft = `${6 + depth * 18}px`;
-      row.dataset.id = it.id;
+      row.dataset.id = id;
       const caret = document.createElement('span');
       caret.className = 'ex-caret';
       if (children > 0) {
-        const shut = this.collapsed.has(it.id);
+        const shut = this.collapsed.has(id);
         caret.classList.add('has', shut ? 'shut' : 'open');
         caret.title = shut ? 'Mostrar o que depende deste item' : 'Esconder o que depende deste item';
         caret.addEventListener('mousedown', (e) => {
           e.stopPropagation(); // só recolhe/expande; não abre a janela
           e.preventDefault();
-          if (this.collapsed.has(it.id)) this.collapsed.delete(it.id); else this.collapsed.add(it.id);
+          if (this.collapsed.has(id)) this.collapsed.delete(id); else this.collapsed.add(id);
           this.renderExplorer();
         });
       }
       const ic = document.createElement('span');
       ic.className = 'ex-icon';
-      ic.textContent = icon[it.kind];
+      ic.textContent = it ? icon[it.kind] : '';
       const nm = document.createElement('span');
       nm.className = 'ex-name';
-      nm.textContent = it.name;
+      nm.textContent = folder ? folder.name : it!.name;
       row.append(caret, ic, nm);
-      row.title = `${it.kind === 'sheet' ? 'Planilha' : it.kind === 'graph' ? 'Gráfico' : 'Relatório'}${this.workspace.has(it.id) ? '' : ' (janela fechada: clique para abrir)'}`;
+      row.title = folder
+        ? `Pasta de planilhas: as abas de uma janela${opened ? '' : ' (janela fechada: clique para abrir)'}`
+        : `${it!.kind === 'sheet' ? 'Planilha' : it!.kind === 'graph' ? 'Gráfico' : 'Relatório'}${opened ? '' : ' (janela fechada: clique para abrir)'}`;
+      // pasta: abre a aba que já está na janela (ou a primeira); item: ele mesmo
+      const target = () => (folder ? folder.members.find((m) => this.workspace.has(m)) ?? folder.members[0] : id);
       row.addEventListener('mousedown', (e) => {
         // botão direito (ou ctrl+clique no Mac) só abre o menu: não abre nem traz a janela
         if (e.button !== 0 || e.ctrlKey) return;
-        if (this.current !== it.id) this.select(it.id);
+        const t = target();
+        if (this.current !== t) this.select(t);
         this.explorer.focus();
+        if (it?.kind === 'sheet') this.dragSheet(e, id);
       });
-      row.addEventListener('dblclick', () => void this.renameItem(it.id));
+      row.addEventListener('dblclick', () => this.renameInline(id));
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         // janela aberta: traz à frente como antes; fechada: continua fechada
-        if (this.workspace.has(it.id) && this.current !== it.id) this.select(it.id);
+        const t = target();
+        if (this.workspace.has(t) && this.current !== t) this.select(t);
         this.explorer.focus();
         row.classList.add('ctx');
         const clear = () => row.classList.remove('ctx');
         window.addEventListener('mousedown', clear, { once: true, capture: true });
         window.addEventListener('keydown', clear, { once: true, capture: true });
-        this.itemMenu(it.id, e.clientX, e.clientY);
+        if (folder) this.folderMenu(folder.book, folder.members, e.clientX, e.clientY);
+        else this.itemMenu(id, e.clientX, e.clientY);
       });
       frag.append(row);
     }
     this.explorer.replaceChildren(frag);
   }
 
-  /** Menu de contexto de um item (explorador e abas das planilhas). */
-  private itemMenu(id: string, x: number, y: number): void {
+  /** Menu de uma pasta de planilhas. */
+  private folderMenu(book: string, members: string[], x: number, y: number): void {
+    const open = members.some((m) => this.workspace.has(m));
     contextMenu(x, y, [
-      { label: 'Renomear…', action: () => void this.renameItem(id) },
-      { label: 'Duplicar', action: () => this.duplicateItem(id) },
+      { label: 'Renomear pasta', action: () => this.renameInline(FOLDER_PREFIX + book) },
+      open
+        ? { label: 'Fechar janela', action: () => { for (const m of members) this.closeWindow(m); } }
+        : { label: 'Abrir janela', action: () => this.select(members[0]) },
+      { separator: true, label: '' },
+      { label: 'Desfazer a pasta (cada planilha volta a ter janela própria)', action: () => this.ungroupBook(book) },
+    ]);
+  }
+
+  private ungroupBook(book: string): void {
+    this.beginChange();
+    for (const it of this.project.items) if (it.kind === 'sheet' && bookOf(it) === book) { delete it.book; delete it.bookName; }
+    this.changed();
+  }
+
+  /**
+   * Tira a planilha da sua pasta (`target` nulo) ou a põe na pasta de `target` (uma pasta do
+   * explorador ou outra planilha, que passa a formar uma pasta com ela). Vira aba da janela da pasta.
+   */
+  moveSheet(id: string, target: string | null): void {
+    const s = findItem(this.project, id);
+    if (s?.kind !== 'sheet') return;
+    let book: string | null = null;
+    if (target) {
+      const t = target.startsWith(FOLDER_PREFIX)
+        ? this.project.items.find((i): i is Sheet => i.kind === 'sheet' && bookOf(i) === target.slice(FOLDER_PREFIX.length))
+        : findItem(this.project, target);
+      if (t?.kind !== 'sheet' || bookOf(t) === bookOf(s)) return;
+      book = bookOf(t);
+    } else if (sheetsInBook(this.project, s).length < 2) return;
+    this.beginChange();
+    if (book) for (const t of this.project.items) if (t.kind === 'sheet' && bookOf(t) === book) t.book = book;
+    // sai da pasta de antes: as outras passam a se identificar pela primeira delas
+    const others = sheetsInBook(this.project, s).filter((o) => o !== s);
+    for (const o of others) o.book = others[0].id;
+    delete s.book;
+    delete s.bookName;
+    if (book) {
+      s.book = book;
+      // a pasta tem uma janela só: se a de destino já está aberta, a da planilha cede o lugar
+      if (this.workspace.has(s.id) && sheetsInBook(this.project, s).some((m) => m !== s && this.workspace.has(m.id))) this.dropWindow(s.id);
+    }
+    this.current = s.id;
+    this.changed();
+  }
+
+  /** Arrastar uma planilha no explorador: solta numa pasta ou noutra planilha para juntar; no vazio, para sair da pasta. */
+  private dragSheet(down: MouseEvent, id: string): void {
+    let moving = false;
+    let over: HTMLElement | null = null;
+    let ghost: HTMLElement | null = null;
+    const pick = (e: MouseEvent): { el: HTMLElement | null; empty: boolean } => {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const el = hit?.closest<HTMLElement>('.ex-item') ?? null;
+      const ok = el && el.dataset.id !== id && (el.dataset.id!.startsWith(FOLDER_PREFIX) || findItem(this.project, el.dataset.id!)?.kind === 'sheet');
+      return { el: ok ? el : null, empty: !el && !!hit?.closest('#explorer') };
+    };
+    const move = (e: MouseEvent) => {
+      if (!moving && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 6) return;
+      if (!moving) { // começou a arrastar: a linha de origem apaga e uma sombra segue o mouse
+        moving = true;
+        this.explorer.querySelector(`.ex-item[data-id="${id}"]`)?.classList.add('dragsrc');
+        ghost = document.createElement('div');
+        ghost.className = 'ex-ghost';
+        const gi = document.createElement('span');
+        gi.className = 'ex-icon';
+        gi.textContent = '▦';
+        const gn = document.createElement('span');
+        gn.textContent = findItem(this.project, id)?.name ?? '';
+        ghost.append(gi, gn);
+        document.body.append(ghost);
+      }
+      if (ghost) { ghost.style.left = `${e.clientX + 12}px`; ghost.style.top = `${e.clientY + 8}px`; }
+      const { el, empty } = pick(e);
+      if (el !== over) { over?.classList.remove('drop'); over = el; over?.classList.add('drop'); }
+      this.explorer.classList.add('dragging');
+      // no espaço vazio, soltar tira a planilha da pasta (só se ela estiver numa)
+      this.explorer.classList.toggle('leave', empty && this.inFolder(id));
+    };
+    const up = (e: MouseEvent) => {
+      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mouseup', up, true);
+      over?.classList.remove('drop');
+      ghost?.remove();
+      this.explorer.querySelector('.dragsrc')?.classList.remove('dragsrc');
+      this.explorer.classList.remove('dragging', 'leave');
+      if (!moving) return;
+      const { el, empty } = pick(e);
+      if (el) this.moveSheet(id, el.dataset.id!);
+      else if (empty) this.moveSheet(id, null);
+    };
+    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mouseup', up, true);
+  }
+
+  /** Menu de contexto de um item (explorador e abas das planilhas). */
+  private inFolder(id: string): boolean {
+    const it = findItem(this.project, id);
+    return it?.kind === 'sheet' && sheetsInBook(this.project, it).length > 1;
+  }
+
+  /** Menu de um item; `fromTab`: veio de uma aba da janela (duplicar vira, antes de tudo, duplicar a aba). */
+  private itemMenu(id: string, x: number, y: number, fromTab = false): void {
+    const sheet = findItem(this.project, id)?.kind === 'sheet';
+    const dupWindow = { label: sheet ? 'Duplicar planilha (nova janela)' : 'Duplicar', action: () => this.duplicateItem(id) };
+    const dupTab = { label: fromTab ? 'Duplicar aba' : 'Duplicar como aba', action: () => this.duplicateItem(id, 'tab') };
+    contextMenu(x, y, [
+      { label: 'Renomear', action: () => this.renameInline(id) },
+      ...(sheet ? (fromTab ? [dupTab, dupWindow] : [dupWindow, dupTab]) : [dupWindow]),
+      ...(this.inFolder(id) ? [{ label: 'Tirar da pasta', action: () => this.moveSheet(id, null) }] : []),
       ...(this.workspace.has(id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(id) }] : [{ label: 'Abrir janela', action: () => this.select(id) }]),
       { separator: true, label: '' },
-      { label: 'Apagar', action: () => void this.deleteItem(id) },
+      { label: fromTab ? 'Apagar aba' : sheet ? 'Apagar planilha' : 'Apagar', action: () => void this.deleteItem(id) },
     ]);
+  }
+
+  /**
+   * Campo de texto no lugar de um nome, para renomear ali mesmo. Enter ou sair do campo confirma;
+   * Esc cancela. `put` põe o campo na tela, `restore` redesenha a tela sem ele e `commit` grava
+   * (só chamado com nome novo, não vazio).
+   */
+  private editName(old: string, cls: string, put: (input: HTMLInputElement) => void, restore: () => void, commit: (name: string) => void): void {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = cls;
+    input.value = old;
+    let finished = false;
+    const finish = (save: boolean) => {
+      if (finished) return;
+      finished = true;
+      const name = input.value.trim();
+      if (save && name && name !== old && input.isConnected) commit(name); else restore();
+    };
+    // o campo cuida dos próprios cliques e teclas: nada disso chega ao item (abrir, arrastar, apagar…)
+    for (const t of ['mousedown', 'dblclick', 'click', 'contextmenu'] as const) input.addEventListener(t, (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(input.isConnected));
+    put(input);
+    input.focus();
+    input.select();
+  }
+
+  /** Renomeia direto no explorador: o nome vira um campo de texto na própria linha (item ou pasta). */
+  renameInline(id: string): void {
+    const row = [...this.explorer.children].find((r): r is HTMLElement => r instanceof HTMLElement && r.dataset.id === id);
+    const nm = row?.querySelector<HTMLElement>('.ex-name');
+    if (!nm) return;
+    const book = id.startsWith(FOLDER_PREFIX) ? id.slice(FOLDER_PREFIX.length) : null;
+    const members = book === null ? [] : this.project.items.filter((i): i is Sheet => i.kind === 'sheet' && bookOf(i) === book);
+    const it = book === null ? findItem(this.project, id) : null;
+    const old = book !== null ? (members.length ? bookTitle(this.project, members[0]) : '') : it?.name ?? '';
+    if (!old) return;
+    const back = () => { this.renderExplorer(); this.explorer.focus(); };
+    this.editName(old, 'ex-edit', (input) => nm.replaceChildren(input), back, (name) => {
+      this.beginChange();
+      if (book !== null) for (const m of members) m.bookName = name; else it!.name = name;
+      this.changed();
+      this.explorer.focus();
+    });
+  }
+
+  /** Renomeia uma aba direto nela: o botão da aba vira um campo de texto. */
+  private renameTab(winId: string, sheetId: string, bar: HTMLElement): void {
+    const it = findItem(this.project, sheetId);
+    const tab = [...bar.querySelectorAll<HTMLElement>('.sheet-tab')].find((t) => t.dataset.id === sheetId);
+    if (!it || !tab) return;
+    this.editName(it.name, 'tab-edit', (input) => {
+      input.style.width = `${Math.max(8, it.name.length + 2)}ch`;
+      tab.replaceWith(input);
+    }, () => this.renderTabs(winId, bar), (name) => {
+      this.beginChange();
+      it.name = name;
+      this.changed();
+    });
   }
 
   async renameItem(id: string): Promise<void> {
@@ -428,13 +630,21 @@ export class App {
     this.changed();
   }
 
-  duplicateItem(id: string): void {
+  /**
+   * Duplica um item. Planilha: `'window'` (padrão) cria uma planilha independente, com janela
+   * própria; `'tab'` cria outra aba na pasta (e na janela) da original.
+   */
+  duplicateItem(id: string, as: 'window' | 'tab' = 'window'): void {
     const it = findItem(this.project, id);
     if (!it) return;
     this.beginChange();
     const copy = structuredClone(it);
     copy.id = uid(this.project, it.kind[0]);
     copy.name = uniqueName(this.project, it.name);
+    if (copy.kind === 'sheet' && it.kind === 'sheet') {
+      if (as === 'tab') it.book = copy.book = bookOf(it);
+      else { delete copy.book; delete copy.bookName; }
+    }
     this.project.items.splice(this.project.items.indexOf(it) + 1, 0, copy);
     this.current = copy.id;
     this.changed();
@@ -446,6 +656,12 @@ export class App {
     const used = it.kind === 'sheet' && this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.series.some((s) => s.ref?.sheet === id)));
     if (used && !(await askYesNo(`“${it.name}” é usada em gráficos; as curvas dela vão sumir. Apagar mesmo assim?`))) return;
     this.beginChange();
+    // aba aberta com outras na pasta: a janela passa a mostrar a vizinha em vez de fechar
+    if (it.kind === 'sheet' && this.workspace.has(id)) {
+      const tabs = sheetsInBook(this.project, it);
+      const sib = tabs[tabs.indexOf(it) + 1] ?? tabs[tabs.indexOf(it) - 1];
+      if (sib && sib !== it) { this.swapWindow(id, sib.id); if (this.current === id) this.current = sib.id; }
+    }
     this.project.items.splice(this.project.items.indexOf(it), 1);
     if (it.kind === 'sheet') for (const g of this.project.items) if (g.kind === 'graph') for (const l of allLayers(g.graph)) { l.series = l.series.filter((s) => s.ref?.sheet !== id); pruneBands(l); }
     if (this.current === id) this.current = null; // a janela da frente que sobrar vira a ativa

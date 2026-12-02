@@ -150,6 +150,22 @@ describe('janelas', () => {
     expect(tileRects(3, 1000, 600)[2]).toEqual({ x: 0, y: 300, w: 1000, h: 300 });
   });
 
+  test('cascata fica dentro da célula, com degraus e janelas que não encolhem demais', async () => {
+    const { cascadeRects } = await import('../../src/ui/workspace');
+    const cell = { x: 500, y: 0, w: 500, h: 300 };
+    expect(cascadeRects(0, cell)).toEqual([]);
+    expect(cascadeRects(1, cell)).toEqual([cell]); // uma só ocupa a célula toda
+    for (const n of [2, 3, 6, 20]) {
+      const rs = cascadeRects(n, cell);
+      expect(rs.length).toBe(n);
+      for (const r of rs) {
+        expect(r.x >= cell.x && r.y >= cell.y && r.x + r.w <= cell.x + cell.w && r.y + r.h <= cell.y + cell.h).toBe(true);
+        expect(r.w >= cell.w * 0.6 && r.h >= cell.h * 0.6).toBe(true);
+      }
+      expect(rs[1].x - rs[0].x).toBe(26); // cada janela desce um degrau
+    }
+  });
+
   test('.fpj guarda as janelas abertas; arquivos sem elas continuam abrindo', async () => {
     const { serialize, parseProject } = await import('../../src/core/fpj');
     const layout = { windows: [{ id: 's1', x: 10, y: 20, w: 300, h: 200 }, { id: 'g2', x: 0, y: 0, w: 500, h: 400 }], maximized: true };

@@ -71,7 +71,19 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 #explorer:focus .ex-item.active .ex-icon { color: #fff; }
 .ex-graph .ex-icon { color: #c2410c; }
 .ex-report .ex-icon { color: #4b7a2a; }
+.ex-folder .ex-icon { position: relative; height: 16px; }
+.ex-folder .ex-icon::before { content: ''; position: absolute; left: 1px; top: 5px; width: 14px; height: 9px; border-radius: 2px; background: #d9a21b; }
+.ex-folder .ex-icon::after { content: ''; position: absolute; left: 1px; top: 3px; width: 6px; height: 3px; border-radius: 2px 2px 0 0; background: #d9a21b; }
+.ex-folder .ex-name { font-weight: 600; }
+.ex-item.drop { background: var(--sel-strong); outline: 2px solid var(--accent); outline-offset: -2px; }
+.ex-item.dragsrc { opacity: .35; }
+/* "sombra" que acompanha o mouse ao arrastar uma planilha */
+.ex-ghost { position: fixed; z-index: 1000; pointer-events: none; display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 8px; border-radius: 6px; background: var(--accent); color: #fff; box-shadow: 0 6px 18px rgba(0, 0, 0, .3); opacity: .92; white-space: nowrap; }
+.ex-ghost .ex-icon { color: #fff; }
+#explorer.dragging { cursor: grabbing; }
+#explorer.leave { box-shadow: inset 0 0 0 2px var(--accent); background: rgba(10, 100, 220, .06); }
 .ex-name { overflow: hidden; text-overflow: ellipsis; }
+.ex-name .ex-edit { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-weight: inherit; font-style: normal; color: var(--text, inherit); padding: 0 3px; margin: -1px 0; border: 1px solid var(--accent); border-radius: 3px; outline: none; background: #fff; }
 .ex-item.closed .ex-name { color: var(--muted); font-style: italic; }
 #content { flex: 1; min-width: 0; position: relative; overflow: hidden; }
 #empty-view { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #555; }
@@ -132,7 +144,11 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .sheet-tab { flex: none; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 12px; padding: 3px 12px 4px; border: 1px solid transparent; border-top: 0; border-radius: 0 0 5px 5px; background: transparent; color: #444; cursor: default; }
 .sheet-tab:hover { background: #d4d7dc; }
 .sheet-tab.on { background: #fff; border-color: #c9ccd1; color: #000; font-weight: 600; margin-top: -1px; }
+.sheet-tab .tab-x { display: inline-block; margin-left: 6px; padding: 0 3px; border-radius: 3px; font-weight: 400; opacity: 0; }
+.sheet-tab:hover .tab-x, .sheet-tab.on .tab-x { opacity: .55; }
+.sheet-tab .tab-x:hover { opacity: 1; background: #c9332b; color: #fff; }
 .sheet-tab.add { font-weight: 600; font-size: 14px; padding: 1px 10px 3px; color: #555; }
+.sheet-tabs .tab-edit { flex: none; min-width: 60px; max-width: 220px; box-sizing: content-box; font: inherit; font-size: 12px; padding: 2px 6px; margin: 0 0 1px; border: 1px solid var(--accent); border-radius: 0 0 5px 5px; outline: none; background: #fff; color: #000; }
 .grid-scroll { flex: 1; overflow: auto; position: relative; }
 .grid-inner { position: relative; }
 .grid-head { position: sticky; top: 0; height: 88px; z-index: 3; background: var(--head); }
