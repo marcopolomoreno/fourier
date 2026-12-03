@@ -4,8 +4,8 @@
  * Sem DOM.
  */
 import { drawRich, drawSymbol, richWidth } from './draw';
-import { fontSizes, type Axis, type Graph, type Layer, type Series, type View3D } from './model';
-import { dashFor, type Font, type Painter, type Stroke } from './painter';
+import { fontSizes, textFont, type Axis, type Graph, type Layer, type Series, type View3D } from './model';
+import { dashFor, type Painter, type Stroke } from './painter';
 import { backSides, camera, clipSegment, project, type Vec3 } from './projection';
 import type { Rect, Resolver, SeriesData } from './render';
 import { autoRange, tickLabel, ticksFor, type Ticks } from './scale';
@@ -85,10 +85,9 @@ const overlaps = (a: Rect, b: Rect, m = 2) => a.x < b.x + b.w + m && b.x < a.x +
 export function draw3d(g: Graph, layer: Layer, p: Painter, resolve: Resolver, area: Rect, beside = false): Drawn3d {
   const view = layer.view3d!;
   const fs = fontSizes(g);
-  const font: Font = { family: g.fontFamily, size: fs.ticks };
-  const titleFont: Font = { family: g.fontFamily, size: fs.title };
   const gap = fs.ticks * 0.35;
   const axes = axesOf(layer, view);
+  const fonts = axes.map((a) => ({ ticks: textFont(g, 'ticks', a.tickFont), title: textFont(g, 'title', a.titleFont) }));
 
   const sets: Dataset[] = [];
   for (const s of layer.series) {
@@ -101,7 +100,7 @@ export function draw3d(g: Graph, layer: Layer, p: Painter, resolve: Resolver, ar
 
   // escala: constante enquanto a caixa gira em torno de z; sobra lugar para números e títulos
   const cam = camera(view.azimuth, view.elevation);
-  const room = fs.ticks * 2 + fs.title * 1.2;
+  const room = Math.max(...fonts.map((f) => f.ticks.size)) * 2 + Math.max(...fonts.map((f) => f.title.size)) * 1.2;
   const wide = Math.hypot(side[0], side[1]);
   const tall = wide * Math.abs(cam.forward[2]) + side[2] * Math.abs(cam.up[2]);
   const k = Math.max(10, Math.min((area.w - 2 * room) / wide, (area.h - 2 * room) / tall));
@@ -249,7 +248,8 @@ export function draw3d(g: Graph, layer: Layer, p: Painter, resolve: Resolver, ar
       const u = frac(v, a);
       if (u < -1e-9 || u > 1 + 1e-9) continue;
       const label = tickLabel(v, ticks[a].step, false, g.decimalComma);
-      const w = richWidth(p, label, font), h = fs.ticks * 0.8;
+      const font = fonts[a].ticks;
+      const w = richWidth(p, label, font), h = font.size * 0.8;
       const x = q0[0] + dx * u + nx * off, y = q0[1] + dy * u + ny * off;
       const rect: Rect = {
         x: align === 'left' ? x : align === 'right' ? x - w : x - w / 2,
@@ -263,14 +263,15 @@ export function draw3d(g: Graph, layer: Layer, p: Painter, resolve: Resolver, ar
       drawRich(p, label, x, y, font, BLACK, align, vAlign);
     }
     if (ax.title) {
-      const d = off + extent + gap + fs.title * 0.6;
+      const titleFont = fonts[a].title;
+      const d = off + extent + gap + titleFont.size * 0.6;
       const x = (q0[0] + q1[0]) / 2 + nx * d, y = (q0[1] + q1[1]) / 2 + ny * d;
       let angle = Math.atan2(dy, dx);
       if (angle >= Math.PI / 2 - 0.01) angle -= Math.PI;
       else if (angle < -Math.PI / 2 - 0.01) angle += Math.PI;
       const w = drawRich(p, ax.title, x, y, titleFont, BLACK, 'center', 'middle', angle);
       const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
-      const bw = c * w + s * fs.title, bh = s * w + c * fs.title;
+      const bw = c * w + s * titleFont.size, bh = s * w + c * titleFont.size;
       rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh });
     }
     geomAxes.push({ axis: (['x', 'y', 'z'] as const)[a], edge: [q0[0], q0[1], q1[0], q1[1]], rects });

@@ -91,6 +91,19 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
   linhas, uma coluna de valores por coluna de dados; em janela estreita o segundo bloco desce. Um só
   “Copiar” leva os dois blocos como uma tabela (`descriptiveTables` em `core/stats.ts`; campo
   opcional `ReportItem.sideBySide`). Relatórios já salvos ficam como estavam.
+- (2026-12-03) Janelas de opções móveis (`ui/dialogs.ts`): todas flutuam sobre o app sem
+  bloqueá-lo, arrastam-se pela barra de título e lembram a posição; há uma de cada vez. As que
+  editam o que já existe (eixos, curva, legenda, página e fontes, cores do mapa, trajetória, vista
+  3D, painéis, texto, gráfico inserido, faixas, deslocamentos, eixos extras, coluna) têm Cancelar,
+  Aplicar e OK: cada Aplicar é um passo do desfazer, e Cancelar não desfaz o que já foi aplicado.
+  Os campos que o usuário não mexeu acompanham o gráfico (zoom, desfazer; `ui/formstate.ts`), e a
+  janela fecha se o que ela edita deixa de existir. Elas movem-se dentro da janela do app (não são
+  janelas separadas do sistema). Avisos de erro continuam bloqueando.
+- (2026-12-03) Fontes: “Página e fontes” escolhe família, tamanho e estilo dos números dos eixos,
+  dos títulos e da legenda; cada eixo e a legenda podem ter fonte própria (em branco, segue a
+  página); textos livres escolhem a família (`ui/fontfields.ts`, `textFont` em `plot/model.ts`).
+  Campos opcionais: a versão do `.fpj` continua 1. No PDF, sem fontes embutidas, Georgia e Palatino
+  saem como Times, e Verdana e Arial como Helvetica; PNG e SVG mantêm o nome escolhido.
 
 ## Fase 4: mapas
 

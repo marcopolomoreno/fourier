@@ -805,3 +805,46 @@ describe('textos livres', () => {
     expect(gb.texts).toEqual(g.texts);
   });
 });
+
+describe('fontes por grupo e por eixo', () => {
+  const svg = (g: Graph) => {
+    const p = new SvgPainter(g.width, g.height);
+    const geoms = renderGraph(g, p, resolve);
+    return { text: p.toString(), geoms };
+  };
+  /** O elemento <text> que escreve exatamente `s`. */
+  const tag = (out: string, s: string) => new RegExp(`<text [^>]*>${s.replace(/[()]/g, '\\$&')}</text>`).exec(out)![0];
+
+  test('o eixo com fonte própria não muda o outro; o espaço dele cresce junto', () => {
+    const g = lineGraph();
+    const before = svg(g);
+    g.layers[0].xAxis.titleFont = { family: 'Georgia', size: 40, bold: true };
+    const after = svg(g);
+    expect(tag(after.text, 'Tempo (s)')).toContain('font-family="Georgia,');
+    expect(tag(after.text, 'Tempo (s)')).toContain('font-size="40"');
+    expect(tag(after.text, 'Tempo (s)')).toContain('font-weight="bold"');
+    expect(tag(after.text, 'τ')).toContain('font-family="Arial,');
+    expect(after.geoms[0].box.h).toBeLessThan(before.geoms[0].box.h);
+    expect(after.geoms[0].box.w).toBeCloseTo(before.geoms[0].box.w);
+  });
+
+  test('grupos da página e legenda própria', () => {
+    const g = lineGraph();
+    g.titleFace = { italic: true };
+    g.layers[0].legend.font = { family: 'Verdana', size: 11 };
+    const out = svg(g).text;
+    expect(tag(out, 'Tempo (s)')).toContain('font-style="italic"');
+    expect(tag(out, 'dados')).toContain('font-family="Verdana,');
+    expect(tag(out, 'dados')).toContain('font-size="11"');
+  });
+
+  test('texto livre com família própria; tudo sobrevive ao .fpj', () => {
+    const g = lineGraph();
+    g.texts = [{ ...newTextNote('t', 0.5, 0.5, 'nota'), family: 'Courier New' }];
+    g.layers[0].yAxis.tickFont = { bold: true, italic: false };
+    expect(tag(svg(g).text, 'nota')).toContain('font-family="Courier New,');
+    const p = newProject();
+    p.items.push({ kind: 'graph', id: 'g', name: 'G', graph: g });
+    expect(parseProject(serialize(p)).items.at(-1)).toMatchObject({ graph: { texts: [{ family: 'Courier New' }], layers: [{ yAxis: { tickFont: { bold: true } } }] } });
+  });
+});

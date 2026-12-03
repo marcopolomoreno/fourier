@@ -4,9 +4,16 @@
  */
 
 import type { PaletteName } from '../core/colormap';
+import type { Font } from './painter';
 
 export type ScaleType = 'linear' | 'log';
 export type TickDir = 'in' | 'out' | 'both';
+
+/** Família e estilo de um grupo de textos; campo ausente = o do nível de cima. */
+export interface TextFace { family?: string; bold?: boolean; italic?: boolean }
+/** Fonte própria de um eixo ou de uma legenda: também o tamanho, em px. */
+export interface TextStyle extends TextFace { size?: number }
+export type TextGroup = 'ticks' | 'title' | 'legend';
 
 export interface Axis {
   title: string;
@@ -20,6 +27,9 @@ export interface Axis {
   minor: number;
   ticks: TickDir;
   grid: boolean;
+  /** Fonte própria dos números e do título deste eixo (ausente = a da página). */
+  tickFont?: TextStyle;
+  titleFont?: TextStyle;
 }
 
 export type SeriesKind = 'scatter' | 'line' | 'linesymbol' | 'bar';
@@ -147,6 +157,8 @@ export interface Legend {
   /** Canto superior esquerdo em fração do retângulo dos eixos; null = automático (alto à direita). */
   x: number | null;
   y: number | null;
+  /** Fonte própria desta legenda e dos rótulos junto às curvas (ausente = a da página). */
+  font?: TextStyle;
 }
 
 /** Gráfico inserido: uma camada com `box` (fração da página) desenhada sobre os painéis. */
@@ -247,6 +259,10 @@ export interface Graph {
   titleSize?: number;
   /** Texto da legenda (ausente = 80% do tamanho base). */
   legendSize?: number;
+  /** Família e estilo dos números dos eixos, dos títulos e da legenda (ausente = `fontFamily`, normal). */
+  tickFace?: TextFace;
+  titleFace?: TextFace;
+  legendFace?: TextFace;
   /** Espessura das linhas dos eixos. */
   axisWidth: number;
   /** Vírgula como separador decimal nos números dos eixos. */
@@ -279,6 +295,8 @@ export interface TextNote {
   y: number;
   /** Tamanho em px (ausente = o tamanho base do gráfico). */
   size?: number;
+  /** Família (ausente = a do gráfico). */
+  family?: string;
   color: string;
   align: 'left' | 'center' | 'right';
   bold?: boolean;
@@ -294,6 +312,35 @@ export function newTextNote(id: string, x: number, y: number, text = 'Texto'): T
 /** Tamanhos de fonte de cada elemento do gráfico, em px. */
 export function fontSizes(g: Graph): { base: number; ticks: number; title: number; legend: number } {
   return { base: g.fontSize, ticks: g.tickSize ?? g.fontSize, title: g.titleSize ?? g.fontSize, legend: g.legendSize ?? g.fontSize * 0.8 };
+}
+
+/** Fonte de um grupo de textos: o que o eixo ou a legenda tem de próprio (`own`) sobre o da página. */
+export function textFont(g: Graph, group: TextGroup, own?: TextStyle): Font {
+  const face = group === 'ticks' ? g.tickFace : group === 'title' ? g.titleFace : g.legendFace;
+  const f: Font = { family: own?.family ?? face?.family ?? g.fontFamily, size: own?.size ?? fontSizes(g)[group] };
+  if (own?.bold ?? face?.bold) f.bold = true;
+  if (own?.italic ?? face?.italic) f.italic = true;
+  return f;
+}
+
+export const FONT_FAMILIES = ['Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Palatino', 'Verdana', 'Courier New'];
+
+export type StyleName = 'normal' | 'bold' | 'italic' | 'bolditalic';
+export const STYLE_LABEL: Record<StyleName, string> = { normal: 'Normal', bold: 'Negrito', italic: 'Itálico', bolditalic: 'Negrito itálico' };
+
+/** Nome do estilo de uma fonte; vazio = sem estilo próprio. */
+export function styleName(s?: TextFace): StyleName | '' {
+  if (!s || (s.bold === undefined && s.italic === undefined)) return '';
+  return s.bold ? (s.italic ? 'bolditalic' : 'bold') : s.italic ? 'italic' : 'normal';
+}
+
+/** Fonte própria a partir das escolhas (vazio ou null = não mexe nisso); sem nenhuma, undefined. */
+export function textStyle(family: string, size: number | null, style: string): TextStyle | undefined {
+  const s: TextStyle = {};
+  if (family) s.family = family;
+  if (size !== null) s.size = size;
+  if (style) { s.bold = style.startsWith('bold'); s.italic = style.endsWith('italic'); }
+  return Object.keys(s).length ? s : undefined;
 }
 
 /** Painéis seguidos dos inseridos: o índice `li` das telas e diálogos vale para esta lista. */

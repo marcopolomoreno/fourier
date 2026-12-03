@@ -46,6 +46,18 @@ export function rememberValues(id: string, v: Values, keys: string[]): void {
   write(s);
 }
 
+const PLACE = '_janela';
+
+/** Onde o usuário deixou a última janela de opções que arrastou (px), se arrastou alguma. */
+export function recallPosition(): { x: number; y: number } | null {
+  const s = read()[PLACE];
+  return typeof s?.x === 'number' && typeof s?.y === 'number' ? { x: s.x, y: s.y } : null;
+}
+
+export function rememberPosition(at: { x: number; y: number }): void {
+  rememberValues(PLACE, at, ['x', 'y']);
+}
+
 /** Esquece tudo: os diálogos voltam aos padrões. */
 export function resetPrefs(): void {
   try { localStorage.removeItem(KEY); } catch { /* nada */ }

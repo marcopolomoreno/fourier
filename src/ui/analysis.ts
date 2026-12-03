@@ -13,7 +13,7 @@ import { columnTitle, uid, xFor, errFor, type Column, type GraphItem, type Repor
 import { crossCorrelation, descriptive, descriptiveTables, histogram, pearson, type CorrNormalization } from '../core/stats';
 import { defaultSeries, isStacked, newGraph, newLayer } from '../plot/model';
 import { showError } from '../platform';
-import { buildFields, formDialog, modal, readNumber, type Field } from './dialogs';
+import { buildFields, dialogWindow, formDialog, readNumber, type Field } from './dialogs';
 import { recallFields, rememberValues } from './prefs';
 import { tableElement } from './report';
 
@@ -38,10 +38,12 @@ function sources(app: App): Source[] {
       if (l.role === 'residuals' || l.view3d) return;
       for (const s of l.series) {
         if (!s.visible || s.name.startsWith('Ajuste')) continue;
-        const d = res(s);
-        if (!d) continue;
+        if (!res(s)) continue;
+        // os dados são lidos na hora de calcular: com a janela aberta ainda dá para editar a planilha
+        const d = () => app.resolver()(s)!;
         out.push({
-          label: s.name || 'curva', x: d.x, y: d.y, yErr: d.yErr ?? null, xTitle: l.xAxis.title, yTitle: l.yAxis.title,
+          label: s.name || 'curva', xTitle: l.xAxis.title, yTitle: l.yAxis.title,
+          get x() { return d().x; }, get y() { return d().y; }, get yErr() { return d().yErr ?? null; },
           graph: { item: gi, layer: li, color: s.color, xlog: l.xAxis.scale === 'log' },
         });
       }
@@ -64,7 +66,8 @@ function sources(app: App): Source[] {
     const rows = app.grid.selectedRows();
     const cut = <T extends ArrayLike<number>>(v: T) => (rows ? Array.from(v).slice(rows[0], rows[1] + 1) : v);
     out.push({
-      label: y.longName || y.name, x: cut(x ? x.values : y.values.map((_, i) => i + 1)), y: cut(y.values), yErr: e ? cut(e.values) : null,
+      label: y.longName || y.name,
+      get x() { return cut(x ? x.values : y.values.map((_, i) => i + 1)); }, get y() { return cut(y.values); }, get yErr() { return e ? cut(e.values) : null; },
       xTitle: x ? columnTitle(x) : 'Linha', yTitle: columnTitle(y), sheet: { sheet: sh, x, y, yErr: e },
     });
   }
@@ -199,11 +202,13 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
       return (e as Error).message;
     }
   };
-  const r = await modal('Ajuste de curva', root, [{ label: 'Cancelar', value: 'cancel' }, { label: 'Ajustar', value: 'ok', primary: true }], (b) => {
-    if (b !== 'ok') return true;
-    const msg = run();
-    err.textContent = msg ?? '';
-    return msg === null;
+  const r = await dialogWindow('Ajuste de curva', root, [{ label: 'Cancelar', value: 'cancel' }, { label: 'Ajustar', value: 'ok', primary: true }], {
+    onButton: (b) => {
+      if (b !== 'ok') return true;
+      const msg = run();
+      err.textContent = msg ?? '';
+      return msg === null;
+    },
   });
   if (r !== 'ok' || !result) return;
   rememberValues('fit', values(), FIT_KEYS);
@@ -303,7 +308,7 @@ function applyFit(app: App, s: Source, f: FitResult, o: ApplyOpts): void {
   box.append(p);
   if (f.message) { const w = document.createElement('p'); w.className = 'form-error'; w.textContent = `Atenção: ${f.message}.`; box.append(w); }
   for (const t of tables) box.append(tableElement(t));
-  void modal(`Resultado: ${f.model}`, box, [{ label: 'OK', value: 'ok', primary: true }]);
+  void dialogWindow(`Resultado: ${f.model}`, box, [{ label: 'OK', value: 'ok', primary: true }]);
 }
 
 /**

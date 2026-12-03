@@ -4,7 +4,7 @@
  */
 import { buildGrid, colorRange, colorTable, gridExtent, sampleIndices, valueAt, type MapGrid, type RGB } from '../core/colormap';
 import { compile } from '../core/expr';
-import { cellOf, fontSizes, type Band, type ColorMap, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type TextNote, type TopAxis } from './model';
+import { cellOf, fontSizes, textFont, type Band, type ColorMap, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type TextNote, type TopAxis } from './model';
 import { dashFor, type Font, type Painter, type Stroke } from './painter';
 import { drawRich, drawSymbol, richWidth } from './draw';
 import { draw3d, type View3dGeom } from './render3d';
@@ -141,7 +141,7 @@ function layerBars(layer: Layer, resolve: Resolver): Bar[] {
 /** Largura que as barras de cores (com números e títulos) ocupam à direita dos eixos. */
 function barSpace(g: Graph, p: Painter, layer: Layer, resolve: Resolver, height: number): number {
   const fs = fontSizes(g);
-  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const font = textFont(g, 'ticks');
   const gap = fs.ticks * 0.45;
   let w = 0;
   for (const c of layerBars(layer, resolve)) {
@@ -154,7 +154,7 @@ function barSpace(g: Graph, p: Painter, layer: Layer, resolve: Resolver, height:
 /** Barra de cores vertical, com o canto de cima à esquerda em (x, box.y) e a altura dos eixos. */
 function drawColorBar(p: Painter, g: Graph, c: Bar, box: Rect, x: number): Rect {
   const fs = fontSizes(g);
-  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const font = textFont(g, 'ticks');
   const w = barWidthPx(g), n = c.table.length, gap = fs.ticks * 0.45;
   const step = box.h / n;
   // retângulos (e não imagem) para a barra sair vetorial; a sobra esconde frestas entre eles
@@ -176,7 +176,7 @@ function drawColorBar(p: Painter, g: Graph, c: Bar, box: Rect, x: number): Rect 
   p.polyline(segs, { color: BLACK, width: g.axisWidth });
   let end = x + w + BAR_TICK + gap + labelW;
   if (c.title) {
-    const titleFont: Font = { family: g.fontFamily, size: fs.title };
+    const titleFont = textFont(g, 'title');
     const tx = end + gap + fs.title;
     drawRich(p, c.title, tx, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', -Math.PI / 2);
     end = tx + fs.title * 0.25;
@@ -200,7 +200,7 @@ const NOTE_PAD = 4, NOTE_LINE = 1.3;
 
 /** Retângulo (px da página) e linhas de um texto livre; usado para desenhar e para achar o clique. */
 export function noteLayout(p: Painter, g: Graph, t: TextNote): { rect: Rect; lines: string[]; font: Font } {
-  const font: Font = { family: g.fontFamily, size: t.size ?? g.fontSize, bold: t.bold, italic: t.italic };
+  const font: Font = { family: t.family ?? g.fontFamily, size: t.size ?? g.fontSize, bold: t.bold, italic: t.italic };
   const lines = t.text.split('\n');
   const w = Math.max(...lines.map((s) => richWidth(p, s, font)), font.size * 0.5);
   const h = lines.length * font.size * NOTE_LINE;
@@ -428,26 +428,33 @@ const secTicks = (sec: Sec, w: number, h: number) => ({
   x2: sec.x2 && ticksFor(sec.x2.ax, sec.x2.r[0], sec.x2.r[1], w),
 });
 
+/** Fontes dos números e do título de um eixo. */
+const axisFonts = (g: Graph, a: Axis) => ({ ticks: textFont(g, 'ticks', a.tickFont), title: textFont(g, 'title', a.titleFont) });
+
 /** Margens em volta dos eixos para caber números e títulos (`showX`: números e título do X). */
 function autoMargins(g: Graph, p: Painter, xAxis: Axis, yAxis: Axis, xt: Ticks, yt: Ticks, showX: boolean,
   sec: Sec = {}, st: ReturnType<typeof secTicks> = { y2: undefined, x2: undefined }, bar = 0): Margins {
   const fs = fontSizes(g);
-  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const x = axisFonts(g, xAxis), y = axisFonts(g, yAxis);
   const gap = fs.ticks * 0.45, pad = fs.base * 0.5;
   const outX = xAxis.ticks !== 'in' ? TICK : 0, outY = yAxis.ticks !== 'in' ? TICK : 0;
-  const yLabelW = Math.max(0, ...labelsOf(g, yt, yAxis.scale === 'log').map((s) => richWidth(p, s, font)));
+  const yLabelW = Math.max(0, ...labelsOf(g, yt, yAxis.scale === 'log').map((s) => richWidth(p, s, y.ticks)));
   const xlabels = labelsOf(g, xt, xAxis.scale === 'log');
-  const lastXW = xlabels.length ? richWidth(p, xlabels[xlabels.length - 1], font) : 0;
-  let right = Math.max(pad * 1.5, showX ? lastXW / 2 + 4 : 0), top = Math.max(pad, fs.ticks * 0.7);
+  const lastXW = xlabels.length ? richWidth(p, xlabels[xlabels.length - 1], x.ticks) : 0;
+  let right = Math.max(pad * 1.5, showX ? lastXW / 2 + 4 : 0), top = Math.max(pad, y.ticks.size * 0.7);
   if (sec.y2 && st.y2) {
-    const w2 = Math.max(0, ...labelsOf(g, st.y2, sec.y2.ax.scale === 'log').map((s) => richWidth(p, s, font)));
-    right = Math.max(right, pad + (sec.y2.ax.title ? fs.title * 1.25 + gap : 0) + w2 + gap + (sec.y2.ax.ticks !== 'in' ? TICK : 0));
+    const r = axisFonts(g, sec.y2.ax);
+    const w2 = Math.max(0, ...labelsOf(g, st.y2, sec.y2.ax.scale === 'log').map((s) => richWidth(p, s, r.ticks)));
+    right = Math.max(right, pad + (sec.y2.ax.title ? r.title.size * 1.25 + gap : 0) + w2 + gap + (sec.y2.ax.ticks !== 'in' ? TICK : 0));
   }
   if (bar) right = Math.max(right, (sec.y2 ? right : 0) + bar + pad);
-  if (sec.x2) top = Math.max(top, pad + (sec.x2.ax.title ? fs.title * 1.25 + gap : 0) + fs.ticks * 1.05 + gap + (sec.x2.ax.ticks !== 'in' ? TICK : 0));
+  if (sec.x2) {
+    const t = axisFonts(g, sec.x2.ax);
+    top = Math.max(top, pad + (sec.x2.ax.title ? t.title.size * 1.25 + gap : 0) + t.ticks.size * 1.05 + gap + (sec.x2.ax.ticks !== 'in' ? TICK : 0));
+  }
   return {
-    left: pad + (yAxis.title ? fs.title * 1.25 + gap : 0) + yLabelW + gap + outY,
-    bottom: showX ? pad + (xAxis.title ? fs.title * 1.25 + gap : 0) + fs.ticks * 1.05 + gap + outX : pad,
+    left: pad + (yAxis.title ? y.title.size * 1.25 + gap : 0) + yLabelW + gap + outY,
+    bottom: showX ? pad + (xAxis.title ? x.title.size * 1.25 + gap : 0) + x.ticks.size * 1.05 + gap + outX : pad,
     top, right,
   };
 }
@@ -577,9 +584,8 @@ function renderLayer3d(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o:
 function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: LayerOpts): LayerGeom {
   if (layer.view3d) return renderLayer3d(g, layer, p, resolve, o);
   const fs = fontSizes(g);
-  const font: Font = { family: g.fontFamily, size: fs.ticks };
-  const titleFont: Font = { family: g.fontFamily, size: fs.title };
   const xAxis = o.xAxis ?? layer.xAxis, yAxis = layer.yAxis;
+  const xFont = axisFonts(g, xAxis), yFont = axisFonts(g, yAxis);
   const showX = o.xLabels ?? true;
   let xr = o.xr ?? axisRange(layer, resolve, 'x');
   let yr = o.yr ?? axisRange(layer, resolve, 'y');
@@ -633,6 +639,9 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   } else if (sec.x2) mx2 = mapper(sec.x2.r[0], sec.x2.r[1], box.x, box.x + box.w, x2log);
   const axisStroke: Stroke = { color: BLACK, width: g.axisWidth, cap: 'square' };
 
+  // eixos extras usam a fonte própria; sem eles, o topo e a direita não têm números
+  const x2Font = axisFonts(g, sec.x2?.ax ?? xAxis), y2Font = axisFonts(g, sec.y2?.ax ?? yAxis);
+
   // eixo do topo por função (1/x, por exemplo): os ticks podem se amontoar onde a função varia
   // depressa; ficam só os que não se sobrepõem
   let x2t = st2.x2;
@@ -640,7 +649,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     const f = sec.x2;
     const thin = (t: Ticks): Ticks => {
       const labels = labelsOf(g, t, x2log);
-      const pts = t.major.map((v, i) => ({ v, px: mx2.to(v), w: richWidth(p, labels[i], font) })).filter((q) => Number.isFinite(q.px)).sort((a, b) => a.px - b.px);
+      const pts = t.major.map((v, i) => ({ v, px: mx2.to(v), w: richWidth(p, labels[i], x2Font.ticks) })).filter((q) => Number.isFinite(q.px)).sort((a, b) => a.px - b.px);
       let end = -Infinity;
       const major: number[] = [];
       for (const q of pts) if (q.px - q.w / 2 >= end + 8) { major.push(q.v); end = q.px + q.w / 2; }
@@ -660,7 +669,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   // mapa de cor (no fundo; grade, faixas e curvas vão por cima)
   const map = mapGrid(layer, resolve);
   if (map) drawMap(p, layer.map!, map, box, fromPx);
-  else if (layer.map) drawRich(p, 'os dados do mapa não formam uma grade', box.x + box.w / 2, box.y + box.h / 2, font, '#808080', 'center', 'middle');
+  else if (layer.map) drawRich(p, 'os dados do mapa não formam uma grade', box.x + box.w / 2, box.y + box.h / 2, textFont(g, 'ticks'), '#808080', 'center', 'middle');
 
   // grade
   const gridStroke: Stroke = { color: '#d0d0d0', width: 0.8 };
@@ -729,7 +738,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     if (!px || !s.label || !text) continue;
     const at = labelAnchor(px, box, s.label.pos);
     if (!at) continue;
-    const lf: Font = { family: g.fontFamily, size: fs.legend };
+    const lf = textFont(g, 'legend', layer.legend.font);
     const end = s.label.pos === 'end';
     const x = end ? Math.min(at[0], box.x + box.w - 4) : Math.max(at[0], box.x + 4);
     const y = Math.max(at[1] - lf.size * 0.45, box.y + lf.size);
@@ -779,18 +788,18 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   // números dos eixos
   const xl = labelsOf(g, xt, xlog);
   const labelTop = box.y + box.h + gap + outX;
-  if (showX) xt.major.forEach((v, i) => drawRich(p, xl[i], mx.to(v), labelTop, font, BLACK, 'center', 'top'));
+  if (showX) xt.major.forEach((v, i) => drawRich(p, xl[i], mx.to(v), labelTop, xFont.ticks, BLACK, 'center', 'top'));
   const yl = labelsOf(g, yt, ylog);
   let yLabelW = 0;
   yt.major.forEach((v, i) => {
-    if (o.trimTop && my.to(v) < box.y + fs.ticks * 0.5) return;
-    yLabelW = Math.max(yLabelW, drawRich(p, yl[i], box.x - gap - outY, my.to(v), font, BLACK, 'right', 'middle')); });
+    if (o.trimTop && my.to(v) < box.y + yFont.ticks.size * 0.5) return;
+    yLabelW = Math.max(yLabelW, drawRich(p, yl[i], box.x - gap - outY, my.to(v), yFont.ticks, BLACK, 'right', 'middle')); });
 
   // títulos
-  const xTitleY = showX ? labelTop + fs.ticks * 1.05 + gap : box.y + box.h;
-  if (showX && xAxis.title) drawRich(p, xAxis.title, box.x + box.w / 2, xTitleY, titleFont, BLACK, 'center', 'top');
-  const yTitleX = box.x - gap - outY - yLabelW - gap - fs.title * 0.25;
-  if (yAxis.title) drawRich(p, yAxis.title, yTitleX, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', -Math.PI / 2);
+  const xTitleY = showX ? labelTop + xFont.ticks.size * 1.05 + gap : box.y + box.h;
+  if (showX && xAxis.title) drawRich(p, xAxis.title, box.x + box.w / 2, xTitleY, xFont.title, BLACK, 'center', 'top');
+  const yTitleX = box.x - gap - outY - yLabelW - gap - yFont.title.size * 0.25;
+  if (yAxis.title) drawRich(p, yAxis.title, yTitleX, box.y + box.h / 2, yFont.title, BLACK, 'center', 'baseline', -Math.PI / 2);
 
   // eixo X do topo: números acima da moldura e o título acima deles
   let x2geo: LayerGeom['x2'];
@@ -798,10 +807,10 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     const outT = sec.x2.ax.ticks !== 'in' ? TICK : 0;
     const base = box.y - gap - outT;
     const tl = labelsOf(g, x2t, x2log);
-    x2t.major.forEach((v, i) => { const x = mx2.to(v); if (Number.isFinite(x) && x >= box.x - 0.5 && x <= box.x + box.w + 0.5) drawRich(p, tl[i], x, base, font, BLACK, 'center', 'baseline'); });
-    const titleBase = base - fs.ticks * 1.05 - gap;
-    if (sec.x2.ax.title) drawRich(p, sec.x2.ax.title, box.x + box.w / 2, titleBase, titleFont, BLACK, 'center', 'baseline');
-    const y0 = sec.x2.ax.title ? titleBase - fs.title : base - fs.ticks;
+    x2t.major.forEach((v, i) => { const x = mx2.to(v); if (Number.isFinite(x) && x >= box.x - 0.5 && x <= box.x + box.w + 0.5) drawRich(p, tl[i], x, base, x2Font.ticks, BLACK, 'center', 'baseline'); });
+    const titleBase = base - x2Font.ticks.size * 1.05 - gap;
+    if (sec.x2.ax.title) drawRich(p, sec.x2.ax.title, box.x + box.w / 2, titleBase, x2Font.title, BLACK, 'center', 'baseline');
+    const y0 = sec.x2.ax.title ? titleBase - x2Font.title.size : base - x2Font.ticks.size;
     x2geo = {
       range: sec.x2.r, linked: !!sec.x2.f, fromPx: mx2.from,
       rect: { x: box.x, y: y0, w: box.w, h: box.y + TICK - y0 },
@@ -815,12 +824,12 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     const rl = labelsOf(g, st2.y2, y2log);
     let w2 = 0;
     st2.y2.major.forEach((v, i) => {
-      if (o.trimTop && my2.to(v) < box.y + fs.ticks * 0.5) return;
-      w2 = Math.max(w2, drawRich(p, rl[i], xl0, my2.to(v), font, BLACK, 'left', 'middle'));
+      if (o.trimTop && my2.to(v) < box.y + y2Font.ticks.size * 0.5) return;
+      w2 = Math.max(w2, drawRich(p, rl[i], xl0, my2.to(v), y2Font.ticks, BLACK, 'left', 'middle'));
     });
-    const titleX = xl0 + w2 + gap + fs.title * 0.25;
-    if (sec.y2.ax.title) drawRich(p, sec.y2.ax.title, titleX, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', Math.PI / 2);
-    const x1 = sec.y2.ax.title ? titleX + fs.title : xl0 + w2;
+    const titleX = xl0 + w2 + gap + y2Font.title.size * 0.25;
+    if (sec.y2.ax.title) drawRich(p, sec.y2.ax.title, titleX, box.y + box.h / 2, y2Font.title, BLACK, 'center', 'baseline', Math.PI / 2);
+    const x1 = sec.y2.ax.title ? titleX + y2Font.title.size : xl0 + w2;
     y2geo = {
       range: sec.y2.r, fromPy: my2.from,
       rect: { x: box.x + box.w - TICK, y: box.y, w: x1 - (box.x + box.w - TICK), h: box.h },
@@ -842,8 +851,8 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
 
   return {
     layerId: layer.id, box, xRange: xr, yRange: yr, toPx, fromPx,
-    xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? fs.title : fs.ticks) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
-    yAxisRect: { x: yTitleX - fs.title, y: box.y, w: box.x + TICK - (yTitleX - fs.title), h: box.h },
+    xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? xFont.title.size : xFont.ticks.size) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
+    yAxisRect: { x: yTitleX - yFont.title.size, y: box.y, w: box.x + TICK - (yTitleX - yFont.title.size), h: box.h },
     legendRect, seriesPx, x2: x2geo, y2: y2geo, barRect,
     ...(seriesT.size ? { seriesT, timeBars } : {}),
     ...(map ? { zAt: (px: number, py: number) => valueAt(map, ...fromPx(px, py), layer.map!.smooth) } : {}),
@@ -969,7 +978,7 @@ function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Reso
   const bands = (layer.bands ?? []).filter((b) => b.visible && b.name && bandEdges(layer, b, resolve));
   const items: (Series | Band)[] = [...bands, ...series];
   if (items.length === 0) return null;
-  const font: Font = { family: g.fontFamily, size: fontSizes(g).legend };
+  const font = textFont(g, 'legend', layer.legend.font);
   const row = font.size * 1.45;
   const sample = font.size * 2.2;
   const pad = font.size * 0.45;

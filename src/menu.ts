@@ -141,12 +141,11 @@ async function installNativeMenu(app: App): Promise<void> {
   await menu.setAsAppMenu();
 }
 
-/** Com um campo de texto em foco, desfazer/refazer são do campo; com um diálogo aberto, nada roda. */
+/** Com um campo de texto em foco, desfazer/refazer são do campo. */
 function runGuarded(app: App, c: Command): void {
   const a = document.activeElement;
   const typing = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement;
   if (typing && (c.id === 'undo' || c.id === 'redo')) { document.execCommand(c.id); return; }
-  if (document.querySelector('.modal-back')) return;
   c.run(app);
 }
 
@@ -164,7 +163,6 @@ function matches(e: KeyboardEvent, accel: string): boolean {
  */
 function installKeyboard(app: App): void {
   window.addEventListener('keydown', (e) => {
-    if (document.querySelector('.modal-back')) return;
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
     const cmd = ALL.find((c) => c.accel && matches(e, c.accel));
     if (!cmd) return;

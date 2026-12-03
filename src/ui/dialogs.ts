@@ -1,8 +1,11 @@
 /**
- * Diálogos HTML (modais) montados a partir de uma lista de campos, e menus de contexto.
+ * Janelas de opções, montadas a partir de uma lista de campos, e menus de contexto. Elas flutuam
+ * sobre o app sem bloqueá-lo: arrastam-se pela barra de título e há uma de cada vez (abrir outra
+ * fecha a anterior, sem aplicar).
  */
 
-import { recallFields, rememberValues } from './prefs';
+import { formShape, rawValues, touchedKeys, type Raw } from './formstate';
+import { recallFields, recallPosition, rememberPosition, rememberValues } from './prefs';
 
 export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
@@ -26,45 +29,137 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 };
 
-export interface ModalButton { label: string; value: string; primary?: boolean }
+// ---------------------------------------------------------------- janela flutuante
 
-/** Abre um modal; resolve com o `value` do botão (ou 'cancel' com Esc). */
-export function modal(title: string, body: HTMLElement, buttons: ModalButton[], onKey?: (b: string) => boolean): Promise<string> {
+export interface WindowButton { label: string; value: string; primary?: boolean }
+
+export interface WindowOptions {
+  /** Chamado a cada botão (e ao fechar com Esc ou ×); falso mantém a janela aberta. */
+  onButton?(value: string): boolean;
+  /** Chamado quando o projeto muda; falso fecha a janela (o que ela usava não existe mais). */
+  sync?(): boolean;
+  /** Item do projeto que a janela edita: fechar a janela dele fecha esta. */
+  owner?: string;
+}
+
+interface OpenWindow { box: HTMLElement; owner?: string; sync?(): boolean; cancel(): void }
+
+let current: OpenWindow | null = null;
+/** Para as janelas sem `sync` próprio: no momento da abertura, devolve o teste de “ainda vale”. */
+let guard: (() => () => boolean) | null = null;
+
+export function setDialogGuard(g: () => () => boolean): void { guard = g; }
+
+/** Fecha a janela de opções aberta (como Cancelar); `owner`: só se ela editar esse item. */
+export function closeDialog(owner?: string): void {
+  if (current && (owner === undefined || current.owner === owner)) current.cancel();
+}
+
+/** O projeto mudou: a janela aberta se atualiza, ou fecha. */
+export function syncDialog(): void {
+  const w = current;
+  if (w?.sync && !w.sync() && current === w) w.cancel();
+}
+
+const EDGE = 80, TITLE = 40;
+
+/** Põe a janela no último lugar em que o usuário a deixou (ou no alto, ao centro), inteira na tela. */
+function place(box: HTMLElement): void {
+  const w = box.offsetWidth, h = box.offsetHeight;
+  const at = recallPosition() ?? { x: (window.innerWidth - w) / 2, y: window.innerHeight * 0.08 };
+  box.style.left = `${Math.round(Math.max(0, Math.min(at.x, window.innerWidth - w)))}px`;
+  box.style.top = `${Math.round(Math.max(0, Math.min(at.y, window.innerHeight - h)))}px`;
+}
+
+function draggable(box: HTMLElement, handle: HTMLElement): void {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.ctrlKey || (e.target as HTMLElement).closest('button')) return;
+    e.preventDefault(); // o foco continua no campo
+    handle.setPointerCapture(e.pointerId);
+    const dx = e.clientX - box.offsetLeft, dy = e.clientY - box.offsetTop;
+    const move = (ev: PointerEvent) => {
+      box.style.left = `${Math.round(Math.max(EDGE - box.offsetWidth, Math.min(window.innerWidth - EDGE, ev.clientX - dx)))}px`;
+      box.style.top = `${Math.round(Math.max(0, Math.min(window.innerHeight - TITLE, ev.clientY - dy)))}px`;
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      rememberPosition({ x: box.offsetLeft, y: box.offsetTop });
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+}
+
+/** Abre uma janela de opções; resolve com o `value` do botão que a fechou ('cancel' com Esc ou ×). */
+export function dialogWindow(title: string, body: HTMLElement, buttons: WindowButton[], opts: WindowOptions = {}): Promise<string> {
+  current?.cancel();
   return new Promise((resolve) => {
-    const back = el('div', 'modal-back');
-    const box = el('div', 'modal');
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const box = el('div', 'dlg');
     box.setAttribute('role', 'dialog');
-    box.append(el('h2', 'modal-title', title), body);
-    const bar = el('div', 'modal-buttons');
-    const close = (v: string) => {
-      if (onKey && !onKey(v)) return;
-      back.remove();
-      document.removeEventListener('keydown', key, true);
+    box.setAttribute('aria-label', title);
+    box.tabIndex = -1;
+    const head = el('div', 'dlg-title');
+    const x = el('button', 'dlg-close', '×');
+    x.type = 'button';
+    x.title = 'Fechar (Esc)';
+    x.tabIndex = -1;
+    head.append(el('h2', '', title), x);
+    const main = el('div', 'dlg-body');
+    main.append(body);
+    const bar = el('div', 'dlg-buttons');
+    const life = new AbortController();
+    const finish = (v: string) => {
+      if (current !== win) return;
+      current = null;
+      life.abort();
+      const had = box.contains(document.activeElement);
+      box.remove();
+      if (had && before?.isConnected) before.focus({ preventScroll: true });
       resolve(v);
     };
+    const press = (v: string) => { if (!opts.onButton || opts.onButton(v)) finish(v); };
+    // cancelar por fora (outra janela, projeto trocado) não pergunta nada a ninguém
+    const win: OpenWindow = { box, owner: opts.owner, sync: opts.sync, cancel: () => finish('cancel') };
+    if (!win.sync && guard) win.sync = guard();
+    x.addEventListener('click', () => press('cancel'));
     for (const b of buttons) {
       const btn = el('button', b.primary ? 'primary' : '', b.label);
       btn.type = 'button';
-      btn.addEventListener('click', () => close(b.value));
+      btn.dataset.value = b.value;
+      btn.addEventListener('click', () => press(b.value));
       bar.append(btn);
     }
-    box.append(bar);
-    back.append(box);
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close('cancel'); }
+    box.append(head, main, bar);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); press('cancel'); }
       else if (e.key === 'Enter' && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLButtonElement)) {
         const p = buttons.find((b) => b.primary);
-        if (p) { e.preventDefault(); e.stopPropagation(); close(p.value); }
+        if (p) { e.preventDefault(); press(p.value); }
       }
-      e.stopPropagation(); // atalhos do app não valem com o diálogo aberto
-    };
-    document.addEventListener('keydown', key, true);
-    document.body.append(back);
-    const first = box.querySelector<HTMLElement>('input:not([type=checkbox]), select, textarea');
-    (first ?? box.querySelector('button.primary'))?.focus();
+      // teclas soltas ficam na janela; os atalhos do app (⌘…) continuam valendo
+      if (!(e.metaKey || e.ctrlKey)) e.stopPropagation();
+    });
+    // Esc com o foco em lugar nenhum (depois de um clique no gráfico) também fecha
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target === document.body) press('cancel'); }, { signal: life.signal });
+    window.addEventListener('resize', () => {
+      box.style.left = `${Math.max(EDGE - box.offsetWidth, Math.min(box.offsetLeft, window.innerWidth - EDGE))}px`;
+      box.style.top = `${Math.max(0, Math.min(box.offsetTop, window.innerHeight - TITLE))}px`;
+    }, { signal: life.signal });
+    current = win;
+    document.body.append(box);
+    place(box);
+    draggable(box, head);
+    const first = main.querySelector<HTMLElement>('input:not([type=checkbox]), select, textarea');
+    (first ?? bar.querySelector<HTMLElement>('button.primary') ?? box).focus({ preventScroll: true });
     if (first instanceof HTMLInputElement) first.select();
   });
 }
+
+// ---------------------------------------------------------------- formulários
 
 /** Lê um número digitado aceitando vírgula decimal; vazio = null. */
 export function readNumber(s: string): number | null {
@@ -74,9 +169,11 @@ export function readNumber(s: string): number | null {
   return Number.isFinite(v) ? v : NaN;
 }
 
-export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement> } {
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, Control> } {
   const root = el('div', 'form');
-  const inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
+  const inputs = new Map<string, Control>();
   for (const f of fields) {
     if (f.kind === 'heading') { root.append(el('h3', 'form-heading', f.label)); continue; }
     if (f.kind === 'note') { root.append(el('p', 'form-note', f.label)); continue; }
@@ -90,7 +187,7 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
       inputs.set(f.key, i);
     } else {
       row.append(el('span', 'form-label', f.label));
-      let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+      let input: Control;
       if (f.kind === 'area') {
         const ta = el('textarea', 'form-area');
         ta.rows = f.rows ?? 3;
@@ -133,8 +230,20 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
   return { root, values, inputs };
 }
 
+const isCheck = (i: Control): i is HTMLInputElement => i instanceof HTMLInputElement && i.type === 'checkbox';
+const shownIn = (inputs: Map<string, Control>): Record<string, Raw> =>
+  Object.fromEntries([...inputs].map(([k, i]) => [k, isCheck(i) ? i.checked : i.value]));
+const show = (i: Control, v: Raw): void => { if (isCheck(i)) i.checked = v === true; else if (i.value !== v) i.value = String(v); };
+
+/** Mensagem para o primeiro campo numérico que não é número, ou o que `validate` disser. */
+function problem(fields: Field[], v: Values, validate?: (v: Values) => string | null): string | null {
+  for (const f of fields) if (f.kind === 'number' && Number.isNaN(v[f.key])) return `“${f.label}” não é um número.`;
+  return validate?.(v) ?? null;
+}
+
 /**
- * Formulário modal. `validate` devolve uma mensagem de erro (o diálogo continua aberto) ou null.
+ * Formulário que decide uma ação (criar, calcular, exportar): Cancelar ou OK. `validate` devolve
+ * uma mensagem de erro (a janela continua aberta) ou null.
  */
 export async function formDialog(title: string, fields: Field[], opts: { ok?: string; validate?: (v: Values) => string | null; extra?: HTMLElement; remember?: Remember } = {}): Promise<Values | null> {
   const rem = opts.remember;
@@ -142,13 +251,13 @@ export async function formDialog(title: string, fields: Field[], opts: { ok?: st
   const err = el('p', 'form-error');
   if (opts.extra) root.append(opts.extra);
   root.append(err);
-  const r = await modal(title, root, [{ label: 'Cancelar', value: 'cancel' }, { label: opts.ok ?? 'OK', value: 'ok', primary: true }], (b) => {
-    if (b !== 'ok') return true;
-    const v = values();
-    for (const f of fields) if (f.kind === 'number' && Number.isNaN(v[f.key])) { err.textContent = `“${f.label}” não é um número.`; return false; }
-    const msg = opts.validate?.(v) ?? null;
-    err.textContent = msg ?? '';
-    return msg === null;
+  const r = await dialogWindow(title, root, [{ label: 'Cancelar', value: 'cancel' }, { label: opts.ok ?? 'OK', value: 'ok', primary: true }], {
+    onButton: (b) => {
+      if (b !== 'ok') return true;
+      const msg = problem(fields, values(), opts.validate);
+      err.textContent = msg ?? '';
+      return msg === null;
+    },
   });
   if (r !== 'ok') return null;
   const v = values();
@@ -156,8 +265,90 @@ export async function formDialog(title: string, fields: Field[], opts: { ok?: st
   return v;
 }
 
+export interface EditSpec {
+  title: string;
+  /** Item do projeto editado (fechar a janela dele fecha esta). */
+  owner?: string;
+  /** Campos com os valores atuais do que se edita; null = não existe mais (a janela fecha). */
+  fields(): Field[] | null;
+  validate?(v: Values): string | null;
+  /** Grava no projeto. `touched`: campos que o usuário mudou desde a última leitura. */
+  apply(v: Values, touched: Set<string>): void;
+  /** A janela cria algo: o primeiro Aplicar (ou OK) vale mesmo sem nada mexido. */
+  creating?: boolean;
+}
+
+/**
+ * Janela de opções de algo que já está no projeto: Aplicar grava e a mantém aberta, OK grava e
+ * fecha, Cancelar fecha sem gravar (o que já foi aplicado fica; ⌘Z desfaz).
+ */
+export function editDialog(spec: EditSpec): Promise<void> {
+  const first = spec.fields();
+  if (!first) return Promise.resolve();
+  let fields = first;
+  let pending = !!spec.creating;
+  let busy = false;
+  const root = el('div');
+  const err = el('p', 'form-error');
+  let form = buildFields(fields);
+  let base = shownIn(form.inputs);
+  root.append(form.root, err);
+
+  /** Relê os campos; `keep`: o que o usuário mexeu continua como ele deixou. */
+  const reload = (keep: boolean): boolean => {
+    const next = spec.fields();
+    if (!next) return false;
+    const shown = shownIn(form.inputs);
+    const touched = keep ? touchedKeys(shown, base) : new Set<string>();
+    const rebuild = formShape(next) !== formShape(fields);
+    fields = next;
+    if (rebuild) {
+      const active = [...form.inputs].find(([, i]) => i === document.activeElement)?.[0];
+      const fresh = buildFields(fields);
+      form.root.replaceWith(fresh.root);
+      form = fresh;
+      base = shownIn(form.inputs);
+      if (active) form.inputs.get(active)?.focus({ preventScroll: true });
+    } else {
+      const raw = rawValues(fields);
+      for (const [k, i] of form.inputs) if (!touched.has(k)) { show(i, raw[k]); base[k] = isCheck(i) ? i.checked : i.value; }
+    }
+    for (const k of touched) { const i = form.inputs.get(k); if (i) show(i, shown[k]); }
+    return true;
+  };
+
+  /** Valida e grava; falso se há erro (a janela continua aberta, com a mensagem). */
+  const commit = (): boolean => {
+    const touched = touchedKeys(shownIn(form.inputs), base);
+    if (!pending && touched.size === 0) { err.textContent = ''; return true; }
+    const v = form.values();
+    const msg = problem(fields, v, spec.validate);
+    err.textContent = msg ?? '';
+    if (msg !== null) return false;
+    busy = true; // a mudança no projeto chama o sync no meio da gravação
+    try { spec.apply(v, touched); }
+    catch (e) { err.textContent = (e as Error).message; return false; }
+    finally { busy = false; }
+    pending = false;
+    return true;
+  };
+
+  return dialogWindow(spec.title, root, [
+    { label: 'Cancelar', value: 'cancel' }, { label: 'Aplicar', value: 'apply' }, { label: 'OK', value: 'ok', primary: true },
+  ], {
+    owner: spec.owner,
+    sync: () => busy || reload(true),
+    onButton: (b) => {
+      if (b === 'cancel') return true;
+      if (!commit()) return false;
+      if (b === 'ok') return true;
+      return !reload(false); // aplicado: a janela fica, a não ser que o editado tenha sido removido
+    },
+  }).then(() => undefined);
+}
+
 export async function alertDialog(title: string, message: string): Promise<void> {
-  await modal(title, el('p', 'form-note', message), [{ label: 'OK', value: 'ok', primary: true }]);
+  await dialogWindow(title, el('p', 'form-note', message), [{ label: 'OK', value: 'ok', primary: true }]);
 }
 
 // ---------------------------------------------------------------- menu de contexto
