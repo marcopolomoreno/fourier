@@ -7,14 +7,15 @@ import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
-  bookOf, bookTitle, columnTitle, errFor, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, uid, uniqueName, xFor,
+  bookOf, bookTitle, columnTitle, errFor, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
 import {
-  addPanel, allLayers, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, newColorMap, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, setLayerMap, SYMBOL_LABEL, usesX2, usesY2, xOwner,
-  type Axis, type Band, type BandKind, type ColorMap, type Graph, type Layer, type PanelLabelPos, type PanelLabelStyle, type Series, type SeriesKind, type TextNote,
+  addPanel, allLayers, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, DEFAULT_VIEW, newColorMap, setLayer3d, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, setLayerMap, SYMBOL_LABEL, usesX2, usesY2, xOwner,
+  type Axis, type Band, type BandKind, type ColorMap, type Graph, type Layer, type PanelLabelPos, type PanelLabelStyle, type Series, type SeriesKind, type TextNote, type TimeColor, type Trajectory,
 } from './plot/model';
+import { FRONT_VIEW, normalizeView, SIDE_VIEW, TOP_VIEW } from './plot/projection';
 import { renderGraph, type MapData, type Resolver } from './plot/render';
 import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
@@ -30,7 +31,9 @@ import { renderReport } from './ui/report';
 import { Workspace } from './ui/workspace';
 
 const UNDO_LIMIT = 40;
-const AXIS_NAME = { x: 'X', y: 'Y', x2: 'X do topo', y2: 'Y da direita' } as const;
+const AXIS_NAME = { x: 'X', y: 'Y', z: 'Z', x2: 'X do topo', y2: 'Y da direita' } as const;
+/** Escolhas do diálogo de trajetória; `z` e `shadows` valem na vista 3D. */
+interface TrajectoryChoice { x: string; y: string; z?: string; equal: boolean; shadows: boolean; width: number; trajectory: Trajectory }
 
 /** Conteúdo de uma janela: a vista do item. */
 type View =
@@ -227,6 +230,7 @@ export class App {
           moveLegend: (li, fx, fy) => this.moveLegend(li, fx, fy),
           moveInset: (li, box) => this.moveInset(li, box),
           moveText: (id, fx, fy) => this.moveText(id, fx, fy),
+          rotate: (li, az, el) => this.rotateView(li, az, el),
           edit: (hit) => this.editHit(hit),
           menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
           status: (m) => this.status(m),
@@ -853,16 +857,22 @@ export class App {
     if (!s || cols.length === 0) return;
     const ids = new Set(cols.map((c) => c.id));
     const mapUses = (l: Layer) => l.map?.ref.sheet === s.id && [l.map.ref.x, l.map.ref.y, l.map.ref.z].some((c) => ids.has(c));
-    const used = this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => mapUses(l) || l.series.some((x) => x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c)))));
+    const used = this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => mapUses(l) || l.series.some((x) => x.ref?.sheet === s.id && [x.ref.x, x.ref.y, x.ref.z].some((c) => c && ids.has(c)))));
     if (used && !(await askYesNo('Há gráficos usando essas colunas; as curvas e os mapas delas vão sumir. Apagar mesmo assim?'))) return;
     this.beginChange();
     s.columns = s.columns.filter((c) => !ids.has(c.id));
     for (const g of this.project.items) {
       if (g.kind !== 'graph') continue;
       for (const l of allLayers(g.graph)) {
-        l.series = l.series.filter((x) => !(x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c))));
+        l.series = l.series.filter((x) => !(x.ref?.sheet === s.id && [x.ref.x, x.ref.y, x.ref.z].some((c) => c && ids.has(c))));
         pruneBands(l);
         if (mapUses(l)) delete l.map;
+        for (const x of l.series) {
+          const tr = x.trajectory;
+          if (x.ref?.sheet !== s.id || !tr?.t || !ids.has(tr.t)) continue;
+          tr.t = null;
+          if (tr.color) Object.assign(tr.color, { min: null, max: null, title: 'Linha' });
+        }
         for (const x of l.series) if (x.ref?.sheet === s.id) { if (x.ref.yErr && ids.has(x.ref.yErr)) x.ref.yErr = null; if (x.ref.xErr && ids.has(x.ref.xErr)) x.ref.xErr = null; }
       }
     }
@@ -964,6 +974,8 @@ export class App {
       { label: 'Gráfico de linha', action: () => this.plot('line') },
       { label: 'Linha + símbolo', action: () => this.plot('linesymbol') },
       { label: 'Mapa de cor (X, Y, Z)…', action: () => void this.plotMap() },
+      { label: 'Trajetória 2D (t, x, y)…', action: () => void this.plotTrajectory() },
+      { label: 'Trajetória 3D (t, x, y, z)…', action: () => void this.plotTrajectory(true) },
     ];
     contextMenu(x, y, items);
   }
@@ -1000,7 +1012,7 @@ export class App {
       if (!sheet || !y) return null;
       const xc = col(r.x);
       const x = xc ? xc.values : y.values.map((_, i) => i + 1);
-      return { x, y: y.values, yErr: col(r.yErr)?.values ?? null, xErr: col(r.xErr)?.values ?? null };
+      return { x, y: y.values, yErr: col(r.yErr)?.values ?? null, xErr: col(r.xErr)?.values ?? null, t: col(s.trajectory?.t)?.values ?? null, z: col(r.z)?.values ?? null };
     };
     // o mesmo objeto para o mesmo mapa: o desenho monta a grade uma vez só
     const maps = new Map<string, MapData | null>();
@@ -1112,6 +1124,238 @@ export class App {
     };
   }
 
+  // ============================================================ trajetórias
+
+  /** Com um gráfico em foco, abre a trajetória dele; numa planilha, cria uma (no plano ou em 3D). */
+  async plotTrajectory(three = false): Promise<void> {
+    const gi = this.graphItem;
+    if (gi) {
+      const layers = allLayers(gi.graph);
+      const li = layers.findIndex((l) => !!l.view3d === three && l.series.some((s) => s.trajectory));
+      if (li >= 0) return this.trajectoryDialog(li, layers[li].series.find((s) => s.trajectory)!.id);
+      void showError(three
+        ? 'Este gráfico não tem trajetória 3D. Escolha uma planilha com as colunas x, y e z.'
+        : 'Este gráfico não tem trajetória 2D. Escolha uma planilha, ou clique com o botão direito numa curva e escolha “Trajetória…”.');
+      return;
+    }
+    const s = this.sheet;
+    if (!s || s.columns.length < (three ? 3 : 2)) {
+      void showError(three
+        ? 'A trajetória 3D precisa de uma planilha com as colunas x, y e z (e, de preferência, o tempo).'
+        : 'A trajetória precisa de uma planilha com as colunas x e y (e, de preferência, o tempo).');
+      return;
+    }
+    // colunas selecionadas: uma a mais que as coordenadas = t primeiro; senão, o tempo é sugerido
+    const picked = this.grid.selectedColumns();
+    const chosen = picked.length >= (three ? 3 : 2) ? picked : [];
+    const start = three ? trajectoryColumns3(s, chosen) : { ...trajectoryColumns(s, chosen), z: undefined };
+    const r = await this.askTrajectory(three ? 'Trajetória 3D' : 'Trajetória', s, {
+      x: start.x.id, y: start.y.id, z: start.z?.id, equal: !start.z || sameUnits([start.x, start.y, start.z]), shadows: false, width: 2,
+      trajectory: { t: start.t?.id ?? null, color: { palette: 'viridis', min: null, max: null, bar: true, title: '' }, ends: true, arrows: 3 },
+    }, true);
+    if (!r) return;
+    const col = (id: string) => s.columns.find((c) => c.id === id)!;
+    this.beginChange();
+    const g = newGraph(uid(this.project, 'l'));
+    Object.assign(g, three ? { width: 640, height: 520 } : { width: 600, height: 480 });
+    const layer = g.layers[0];
+    const se = defaultSeries(uid(this.project, 'r'), three ? s.name : col(r.y).longName || col(r.y).name, 'line', 0);
+    Object.assign(se, { ref: { sheet: s.id, x: r.x, y: r.y, ...(r.z ? { z: r.z } : {}) }, lineWidth: r.width, symbolSize: 9, trajectory: r.trajectory });
+    layer.series = [se];
+    layer.xAxis.title = columnTitle(col(r.x));
+    layer.yAxis.title = columnTitle(col(r.y));
+    layer.legend.show = false;
+    if (r.z) setLayer3d(layer, columnTitle(col(r.z)));
+    if (r.equal) layer.equalScale = true;
+    if (r.shadows) layer.view3d!.shadows = true;
+    this.add({ kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, three ? 'Trajetória 3D' : 'Trajetória'), graph: g });
+    this.changed();
+  }
+
+  /** Trajetória de uma curva que já está no gráfico (cria, se ela ainda não é uma). */
+  async trajectoryDialog(li: number, id: string): Promise<void> {
+    const l = this.layerOf(li);
+    const se = l?.series.find((q) => q.id === id);
+    const ref = se?.ref;
+    if (!l || !se || !ref) { void showError('Só curvas ligadas a uma planilha podem virar trajetória.'); return; }
+    const s = findItem(this.project, ref.sheet, 'sheet');
+    if (!s) { void showError('A planilha dos dados desta curva não existe mais.'); return; }
+    const three = !!l.view3d;
+    const old = se.trajectory;
+    let start = { x: ref.x ?? s.columns[0].id, y: ref.y, z: three ? ref.z : undefined, t: old?.t ?? null };
+    if (!old && s.columns.length >= 2) {
+      // curva comum virando trajetória: se o X dela é a primeira coluna (e sobram outras), é o tempo
+      const filled = s.columns.filter((c) => c.values.some(Number.isFinite));
+      const own = [ref.x, ref.y, ...(three ? [ref.z] : [])].map((cid) => s.columns.find((c) => c.id === cid));
+      const preferred = own.filter((c, i): c is Column => !!c && !(i === 0 && filled.length > own.length && c === filled[0]));
+      const g = three ? trajectoryColumns3(s, preferred, true) : { ...trajectoryColumns(s, preferred, true), z: undefined };
+      start = { x: g.x.id, y: g.y.id, z: g.z?.id, t: g.t?.id ?? null };
+    }
+    const r = await this.askTrajectory(three ? 'Trajetória 3D' : 'Trajetória', s, {
+      x: start.x, y: start.y, z: start.z, equal: old || three ? !!l.equalScale : true, shadows: !!l.view3d?.shadows, width: se.lineWidth,
+      trajectory: old ?? { t: start.t, color: { palette: 'viridis', min: null, max: null, bar: true, title: '' }, ends: true, arrows: 3 },
+    }, !old);
+    if (!r) return;
+    this.beginChange();
+    // colunas trocadas: os títulos que ainda eram os das colunas antigas acompanham
+    const title = (cid: string | null | undefined) => { const c = s.columns.find((q) => q.id === cid); return c ? columnTitle(c) : ''; };
+    if (l.xAxis.title === title(ref.x)) l.xAxis.title = title(r.x);
+    if (l.yAxis.title === title(ref.y)) l.yAxis.title = title(r.y);
+    if (l.view3d && l.view3d.zAxis.title === title(ref.z)) l.view3d.zAxis.title = title(r.z);
+    if (r.x !== ref.x) ref.xErr = null;
+    if (r.y !== ref.y) ref.yErr = null;
+    Object.assign(ref, { x: r.x, y: r.y, ...(r.z ? { z: r.z } : {}) });
+    se.trajectory = r.trajectory;
+    se.lineWidth = r.width;
+    if (se.kind === 'bar') se.kind = 'line';
+    if (r.equal) l.equalScale = true; else delete l.equalScale;
+    if (l.view3d) { if (r.shadows) l.view3d.shadows = true; else delete l.view3d.shadows; }
+    this.changed();
+  }
+
+  /** Nova vista (graus) da camada 3D. */
+  rotateView(li: number, azimuth: number, elevation: number): void {
+    const v = this.layerOf(li)?.view3d;
+    if (!v) return;
+    this.beginChange();
+    Object.assign(v, { azimuth, elevation });
+    this.changed();
+  }
+
+  /** Ângulos da vista digitados, mesma escala e sombras. */
+  async viewDialog(li: number): Promise<void> {
+    const l = this.layerOf(li);
+    const view = l?.view3d;
+    if (!l || !view) return;
+    const v = await formDialog('Vista 3D', [
+      { kind: 'number', key: 'azimuth', label: 'Azimute (°)', value: view.azimuth, hint: 'giro em torno de z; 0 = de frente' },
+      { kind: 'number', key: 'elevation', label: 'Elevação (°)', value: view.elevation, hint: '0 = de lado; 90 = de cima; −90 = de baixo' },
+      { kind: 'check', key: 'equal', label: 'Mesma escala nos três eixos', value: !!l.equalScale },
+      { kind: 'check', key: 'shadows', label: 'Sombras da curva nas faces do fundo', value: !!view.shadows },
+    ], {
+      validate: (vv) => {
+        if (vv.azimuth === null || vv.elevation === null) return 'Informe o azimute e a elevação.';
+        if (Math.abs(vv.elevation as number) > 90) return 'A elevação vai de −90 a 90.';
+        return null;
+      },
+    });
+    if (!v) return;
+    this.beginChange();
+    Object.assign(view, normalizeView(v.azimuth as number, v.elevation as number));
+    if (v.equal) l.equalScale = true; else delete l.equalScale;
+    if (v.shadows) view.shadows = true; else delete view.shadows;
+    this.changed();
+  }
+
+  toggleShadows(li: number): void {
+    const v = this.layerOf(li)?.view3d;
+    if (!v) return;
+    this.beginChange();
+    if (v.shadows) delete v.shadows; else v.shadows = true;
+    this.changed();
+  }
+
+  /** Há uma vista 3D no gráfico em foco? Se há, avisa que `what` não vale nela. */
+  private refuse3d(what: string): boolean {
+    if (!this.graphItem?.graph.layers.some((l) => l.view3d)) return false;
+    void showError(`${what} não vale num gráfico 3D.`);
+    return true;
+  }
+
+  /** Acrescenta ao gráfico 3D `gi` uma trajetória com as colunas da planilha em foco. */
+  private addTrajectory3d(gi: GraphItem, kind: SeriesKind): void {
+    const s = this.sheet;
+    const layer = gi.graph.layers[0];
+    if (!s || s.columns.length < 3) { void showError('A trajetória 3D precisa de uma planilha com as colunas x, y e z.'); return; }
+    const picked = this.grid.selectedColumns();
+    const { t, x, y, z } = trajectoryColumns3(s, picked.length >= 3 ? picked : []);
+    this.beginChange();
+    const se = defaultSeries(uid(this.project, 'r'), s.name, kind === 'bar' ? 'line' : kind, layer.series.length);
+    // cor própria (sem a escala do tempo), para distinguir das que já estão na caixa
+    Object.assign(se, { ref: { sheet: s.id, x: x.id, y: y.id, z: z.id }, lineWidth: 2, trajectory: { t: t?.id ?? null, ends: true, arrows: 3 } });
+    if (se.color === '#000000') se.color = PALETTE[1];
+    layer.series.push(se);
+    layer.legend.show = true;
+    this.current = gi.id;
+    this.changed();
+  }
+
+  removeTrajectory(li: number, id: string): void {
+    const se = this.layerOf(li)?.series.find((q) => q.id === id);
+    if (!se?.trajectory) return;
+    this.beginChange();
+    delete se.trajectory;
+    this.changed();
+  }
+
+  toggleEqualScale(li: number): void {
+    const l = this.layerOf(li);
+    if (!l) return;
+    this.beginChange();
+    if (l.equalScale) delete l.equalScale; else l.equalScale = true;
+    this.changed();
+    const g = this.graphItem!.graph;
+    if (l.equalScale && (l.xAxis.scale === 'log' || l.yAxis.scale === 'log' || (li < g.layers.length && panelSpec(g)?.shareX))) {
+      this.status('A mesma escala não vale com eixo logarítmico nem em painéis com o eixo X comum');
+    }
+  }
+
+  private async askTrajectory(heading: string, s: Sheet, init: TrajectoryChoice, creating: boolean): Promise<TrajectoryChoice | null> {
+    const three = init.z !== undefined;
+    const columns = s.columns.map((c): [string, string] => [c.id, c.longName ? `${c.name} (${c.longName})` : c.name]);
+    const column = (id: string) => s.columns.find((c) => c.id === id);
+    const tr = init.trajectory;
+    const c: TimeColor = tr.color ?? { palette: 'viridis', min: null, max: null, bar: true, title: '' };
+    const v = await formDialog(heading, [
+      { kind: 'select', key: 'x', label: 'x', value: init.x, options: columns },
+      { kind: 'select', key: 'y', label: 'y', value: init.y, options: columns },
+      ...(three ? [{ kind: 'select', key: 'z', label: 'z', value: init.z!, options: columns } as Field] : []),
+      { kind: 'select', key: 't', label: 'Tempo (t)', value: tr.t ?? '', options: [['', 'Número da linha'], ...columns] },
+      { kind: 'note', label: 'Os pontos são ligados na ordem das linhas; uma linha vazia separa trechos.' },
+      { kind: 'check', key: 'equal', label: three ? 'Mesma escala nos três eixos' : 'Mesma escala em x e y', value: init.equal },
+      ...(three ? [{ kind: 'check', key: 'shadows', label: 'Sombras da curva nas faces do fundo', value: init.shadows } as Field] : []),
+      { kind: 'number', key: 'width', label: 'Espessura da linha', value: init.width },
+      { kind: 'heading', label: 'Sentido' },
+      { kind: 'check', key: 'ends', label: 'Marcar o começo (círculo) e o fim (quadrado)', value: tr.ends },
+      { kind: 'number', key: 'arrows', label: 'Setas de sentido', value: tr.arrows || null, placeholder: 'nenhuma' },
+      { kind: 'heading', label: 'Cor segundo o tempo' },
+      { kind: 'check', key: 'color', label: 'Colorir a curva segundo t', value: !!tr.color },
+      { kind: 'select', key: 'palette', label: 'Paleta', value: c.palette, options: Object.entries(PALETTE_LABEL) },
+      { kind: 'check', key: 'reverse', label: 'Inverter a paleta', value: !!c.reverse },
+      { kind: 'number', key: 'min', label: 't de', value: c.min },
+      { kind: 'number', key: 'max', label: 't até', value: c.max },
+      { kind: 'check', key: 'bar', label: 'Mostrar a barra de cores', value: c.bar },
+      { kind: 'text', key: 'barTitle', label: 'Título da barra', value: c.title, hint: creating || !tr.color ? 'vazio = o nome da coluna do tempo' : 'vazio = sem título' },
+    ], {
+      ...(creating ? { remember: { id: three ? 'trajectory3d' : 'trajectory', keys: [three ? 'shadows' : 'equal', 'width', 'ends', 'arrows', 'color', 'palette', 'reverse', 'bar'] } } : {}),
+      validate: (vv) => {
+        if (vv.x === vv.y || (three && (vv.z === vv.x || vv.z === vv.y))) return three ? 'Escolha colunas diferentes para x, y e z.' : 'Escolha colunas diferentes para x e y.';
+        const w = vv.width as number | null, n = vv.arrows as number | null;
+        const min = vv.min as number | null, max = vv.max as number | null;
+        if (w === null || !(w > 0)) return 'A espessura da linha deve ser positiva.';
+        if (n !== null && !(Number.isInteger(n) && n >= 0 && n <= 50)) return 'Setas de sentido: de 0 a 50.';
+        if (min !== null && max !== null && !(max > min)) return '“t até” deve ser maior que “t de”.';
+        return null;
+      },
+    });
+    if (!v) return null;
+    const t = String(v.t) || null;
+    const timeName = (id: string | null) => { const q = id ? column(id) : undefined; return q ? columnTitle(q) : 'Linha'; };
+    let barTitle = String(v.barTitle).trim();
+    // título automático: na criação, ou se ainda era o da coluna antiga
+    if ((!barTitle && (creating || !tr.color)) || (tr.color && barTitle === timeName(tr.t))) barTitle = timeName(t);
+    return {
+      x: String(v.x), y: String(v.y), ...(three ? { z: String(v.z) } : {}), equal: !!v.equal, shadows: !!v.shadows, width: v.width as number,
+      trajectory: {
+        t, ends: !!v.ends, arrows: (v.arrows as number | null) ?? 0,
+        ...(v.color ? { color: {
+          palette: v.palette as PaletteName, ...(v.reverse ? { reverse: true } : {}),
+          min: v.min as number | null, max: v.max as number | null, bar: !!v.bar, title: barTitle,
+        } } : {}),
+      },
+    };
+  }
+
   /** Curvas para as colunas Y selecionadas (com X e erros associados). */
   private seriesFromSelection(kind: SeriesKind, start: number): { series: Series[]; xCol: Column | null } | null {
     const s = this.sheet;
@@ -1173,13 +1417,19 @@ export class App {
     const maxPanels = Math.max(...graphs.map((g) => g.graph.layers.length));
     const v = await formDialog('Adicionar ao gráfico', [
       { kind: 'select', key: 'g', label: 'Gráfico', value: graphs[graphs.length - 1].id, options: graphs.map((g) => [g.id, g.name]) },
-      { kind: 'select', key: 'kind', label: 'Tipo', value: 'scatter', options: Object.entries(KIND_LABEL) },
+      // num gráfico 3D o que se acrescenta é uma trajetória: linha
+      { kind: 'select', key: 'kind', label: 'Tipo', value: graphs[graphs.length - 1].graph.layers.some((l) => l.view3d) ? 'line' : 'scatter', options: Object.entries(KIND_LABEL) },
       { kind: 'select', key: 'panel', label: 'Painel', value: '0', options: [...Array.from({ length: maxPanels }, (_, i): [string, string] => [String(i), i === 0 ? 'Painel 1 (o primeiro)' : `Painel ${i + 1}`]), ['new', 'Novo painel']] },
       { kind: 'note', label: 'Painéis só existem em gráficos que já os têm; um painel que não existe no gráfico escolhido cai no primeiro.' },
     ]);
     if (!v) return;
     const gi = graphs.find((g) => g.id === v.g)!;
     const g = gi.graph;
+    if (g.layers.some((l) => l.view3d)) {
+      if (v.panel === 'new') { void showError('Um gráfico 3D tem um painel só: a nova trajetória entra na mesma caixa (escolha “Painel 1”).'); return; }
+      this.addTrajectory3d(gi, v.kind as SeriesKind);
+      return;
+    }
     const idx = v.panel === 'new' ? -1 : Number(v.panel);
     const existing = idx >= 0 && idx < g.layers.length ? g.layers[idx] : g.layers[0];
     const r = this.seriesFromSelection(v.kind as SeriesKind, v.panel === 'new' ? 0 : existing.series.length);
@@ -1231,7 +1481,7 @@ export class App {
     const g = this.graphItem;
     if (!g) return;
     this.beginChange();
-    for (const l of allLayers(g.graph)) for (const a of [l.xAxis, l.yAxis, ...(l.y2 ? [l.y2] : []), ...(l.x2 ? [l.x2] : [])]) { a.min = null; a.max = null; a.step = null; }
+    for (const l of allLayers(g.graph)) for (const a of [l.xAxis, l.yAxis, ...(l.y2 ? [l.y2] : []), ...(l.x2 ? [l.x2] : []), ...(l.view3d ? [l.view3d.zAxis] : [])]) { a.min = null; a.max = null; a.step = null; }
     this.changed();
   }
 
@@ -1250,6 +1500,7 @@ export class App {
     else if (hit.kind === 'series') void this.seriesDialog(hit.layer, hit.seriesId);
     else if (hit.kind === 'legend') void this.legendDialog(hit.layer);
     else if (hit.kind === 'colorbar') void this.mapDialog(hit.layer);
+    else if (hit.kind === 'timebar') void this.trajectoryDialog(hit.layer, hit.seriesId);
     else if (hit.kind === 'plot') this.rescale();
     else void this.graphDialog();
   }
@@ -1266,8 +1517,11 @@ export class App {
       );
     }
     items.push({ label: 'Adicionar texto aqui…', action: () => void this.textDialog(null, at.fx, at.fy) }, { separator: true, label: '' });
-    if (hit.kind === 'series') {
+    if (hit.kind === 'series' || hit.kind === 'timebar') {
       items.push({ label: 'Propriedades da curva…', action: () => void this.seriesDialog(hit.layer, hit.seriesId) });
+      const se = this.layerOf(hit.layer)?.series.find((q) => q.id === hit.seriesId);
+      if (se?.ref) items.push({ label: 'Trajetória…', action: () => void this.trajectoryDialog(hit.layer, hit.seriesId) });
+      if (se?.trajectory && !this.layerOf(hit.layer)?.view3d) items.push({ label: 'Tirar a trajetória', action: () => this.removeTrajectory(hit.layer, hit.seriesId) });
       items.push({ label: 'Remover curva', action: () => this.removeSeries(hit.layer, hit.seriesId) });
       items.push({ separator: true, label: '' });
     }
@@ -1283,8 +1537,32 @@ export class App {
       const li = hit.layer;
       items.push({ label: this.layerOf(li)?.role === 'residuals' ? 'Remover painel de resíduos' : `Remover o painel ${li + 1}`, action: () => this.removePanel(li) }, { separator: true, label: '' });
     }
+    const at3d = 'layer' in hit ? hit.layer : 0;
+    if (this.layerOf(at3d)?.view3d) {
+      items.push(
+        { label: 'Reescalar (automático)', action: () => this.rescale() },
+        { separator: true, label: '' },
+        ...([['Vista inicial', DEFAULT_VIEW], ['Vista de cima (x–y)', TOP_VIEW], ['Vista de frente (x–z)', FRONT_VIEW], ['Vista de lado (y–z)', SIDE_VIEW]] as const)
+          .map(([label, v]) => ({ label, action: () => this.rotateView(at3d, v.azimuth, v.elevation) })),
+        { label: 'Vista 3D (ângulos)…', action: () => void this.viewDialog(at3d) },
+        { separator: true, label: '' },
+        { label: 'Mesma escala nos três eixos', checked: !!this.layerOf(at3d)!.equalScale, action: () => this.toggleEqualScale(at3d) },
+        { label: 'Sombras nas faces do fundo', checked: !!this.layerOf(at3d)!.view3d!.shadows, action: () => this.toggleShadows(at3d) },
+        { separator: true, label: '' },
+        { label: 'Eixo X…', action: () => void this.axisDialog(at3d, 'x') },
+        { label: 'Eixo Y…', action: () => void this.axisDialog(at3d, 'y') },
+        { label: 'Eixo Z…', action: () => void this.axisDialog(at3d, 'z') },
+        { label: 'Legenda…', action: () => void this.legendDialog(at3d) },
+        { label: 'Página e fontes…', action: () => void this.graphDialog() },
+        { separator: true, label: '' },
+        ...this.exportItems(),
+      );
+      contextMenu(x, y, items);
+      return;
+    }
     items.push(
       { label: 'Reescalar (automático)', action: () => this.rescale() },
+      { label: 'Mesma escala em X e Y', checked: !!this.layerOf('layer' in hit ? hit.layer : 0)?.equalScale, action: () => this.toggleEqualScale('layer' in hit ? hit.layer : 0) },
       { label: 'Eixo X…', action: () => void this.axisDialog(Math.max(0, 'layer' in hit ? hit.layer : 0), 'x') },
       { label: 'Eixo Y…', action: () => void this.axisDialog(Math.max(0, 'layer' in hit ? hit.layer : 0), 'y') },
       { label: 'Eixo Y direito e X do topo…', action: () => void this.extraAxesDialog(Math.max(0, 'layer' in hit ? hit.layer : 0)) },
@@ -1295,12 +1573,18 @@ export class App {
       { label: 'Página e fontes…', action: () => void this.graphDialog() },
       { label: 'Painéis e rótulos…', action: () => void this.panelsDialog() },
       { separator: true, label: '' },
+      ...this.exportItems(),
+    );
+    contextMenu(x, y, items);
+  }
+
+  private exportItems(): MenuItem[] {
+    return [
       { label: 'Copiar imagem', action: () => void this.copyGraphImage() },
       { label: 'Exportar PNG…', action: () => void this.exportGraph('png') },
       { label: 'Exportar SVG…', action: () => void this.exportGraph('svg') },
       { label: 'Exportar PDF…', action: () => void this.exportGraph('pdf') },
-    );
-    contextMenu(x, y, items);
+    ];
   }
 
   /**
@@ -1322,6 +1606,7 @@ export class App {
 
   /** Disposição dos painéis (pilha ou grade) e rótulos (a), (b)… */
   async panelsDialog(): Promise<void> {
+    if (this.refuse3d('A divisão em painéis')) return;
     const g = this.graphItem?.graph;
     if (!g) { void showError('Escolha um gráfico.'); return; }
     const spec = panelSpec(g);
@@ -1465,6 +1750,7 @@ export class App {
    * ampliadas na região dada; senão, edita o inserido `li` (índice de `allLayers`).
    */
   async insetDialog(li: number, parent = 0): Promise<void> {
+    if (this.refuse3d('O gráfico inserido')) return;
     const gi = this.graphItem;
     if (!gi) { void showError('Escolha um gráfico.'); return; }
     const g = gi.graph;
@@ -1567,6 +1853,7 @@ export class App {
 
   /** Curvas deslocadas verticalmente (cascata) com o rótulo junto a cada uma. */
   async shiftDialog(li: number): Promise<void> {
+    if (this.refuse3d('O deslocamento de curvas')) return;
     const l = this.layerOf(li);
     if (!l || l.series.length === 0) { void showError('Este painel ainda não tem curvas.'); return; }
     const shown = l.series.filter((s) => s.visible);
@@ -1592,6 +1879,7 @@ export class App {
 
   /** Faixas sombreadas do painel: entre duas curvas, curva ± erro, curva ± valor fixo. */
   async bandsDialog(li: number): Promise<void> {
+    if (this.refuse3d('A faixa sombreada')) return;
     const l = this.layerOf(li);
     if (!l) { void showError('Escolha um gráfico.'); return; }
     if (l.series.length === 0) { void showError('Este painel ainda não tem curvas.'); return; }
@@ -1648,6 +1936,7 @@ export class App {
 
   /** Eixo Y da direita (duplo eixo) e eixo X do topo (função do X de baixo, ou independente). */
   async extraAxesDialog(li: number): Promise<void> {
+    if (this.refuse3d('O eixo extra')) return;
     const l = this.layerOf(li);
     if (!l) { void showError('Escolha um gráfico.'); return; }
     const mode = !l.x2 ? 'none' : l.x2.expr.trim() ? 'link' : 'own';
@@ -1679,9 +1968,9 @@ export class App {
     this.changed();
   }
 
-  async axisDialog(li: number, which: 'x' | 'y' | 'x2' | 'y2'): Promise<void> {
+  async axisDialog(li: number, which: 'x' | 'y' | 'z' | 'x2' | 'y2'): Promise<void> {
     const l = which === 'x' ? this.xLayerOf(li) : this.layerOf(li);
-    const ax: Axis | null | undefined = !l ? null : which === 'x' ? l.xAxis : which === 'y' ? l.yAxis : which === 'x2' ? l.x2 : l.y2;
+    const ax: Axis | null | undefined = !l ? null : which === 'x' ? l.xAxis : which === 'y' ? l.yAxis : which === 'z' ? l.view3d?.zAxis : which === 'x2' ? l.x2 : l.y2;
     if (!l || !ax) return;
     // eixo do topo definido por função: faixa e posição dos ticks vêm do X de baixo
     const linked = which === 'x2' && !!l.x2?.expr.trim();
@@ -1691,7 +1980,8 @@ export class App {
         { kind: 'number', key: 'min', label: 'De', value: ax.min } as Field,
         { kind: 'number', key: 'max', label: 'Até', value: ax.max } as Field,
       ]),
-      { kind: 'select', key: 'scale', label: 'Escala', value: ax.scale, options: [['linear', 'Linear'], ['log', 'Logarítmica']] },
+      // na vista 3D os eixos são lineares
+      ...(l.view3d ? [] : [{ kind: 'select', key: 'scale', label: 'Escala', value: ax.scale, options: [['linear', 'Linear'], ['log', 'Logarítmica']] } as Field]),
       { kind: 'number', key: 'step', label: 'Passo dos ticks', value: ax.step },
       { kind: 'select', key: 'minor', label: 'Ticks secundários', value: String(ax.minor), options: ['0', '1', '2', '3', '4', '9'].map((n) => [n, n]) },
       { kind: 'select', key: 'ticks', label: 'Ticks', value: ax.ticks, options: [['in', 'Para dentro'], ['out', 'Para fora'], ['both', 'Cruzando']] },
@@ -1707,7 +1997,7 @@ export class App {
     if (!v) return;
     this.beginChange();
     Object.assign(ax, {
-      title: String(v.title), ...(linked ? {} : { min: v.min, max: v.max }), scale: v.scale, step: v.step,
+      title: String(v.title), ...(linked ? {} : { min: v.min, max: v.max }), scale: v.scale ?? ax.scale, step: v.step,
       minor: Number(v.minor), ticks: v.ticks, grid: v.grid,
     });
     this.changed();
@@ -1719,12 +2009,15 @@ export class App {
     if (!l || !s) return;
     const colors = PALETTE.map((c) => c);
     const g = this.graphItem!.graph;
-    const v = await formDialog('Curva', [
+    const three = !!l.view3d;
+    // numa vista 3D não há painéis, eixos extras, deslocamento, rótulo, erros nem barras
+    const flat = ['panel', 'yax', 'xax', 'yOffset', 'lblPos', 'lblText', 'errorBars', 'fill'];
+    const fields: Field[] = [
       { kind: 'text', key: 'name', label: 'Nome (legenda)', value: s.name },
       ...(allLayers(g).length > 1 ? [{ kind: 'select', key: 'panel', label: 'Painel', value: String(li), options: allLayers(g).map((_, i): [string, string] => [String(i), isInset(g, i) ? `Inserido ${i - g.layers.length + 1}` : `Painel ${i + 1}`]) } as Field] : []),
       { kind: 'select', key: 'yax', label: 'Eixo Y', value: usesY2(l, s) ? 'right' : 'left', options: [['left', 'Esquerdo'], ['right', l.y2 ? 'Direito' : 'Direito (cria o eixo)']] },
       ...(l.x2?.expr.trim() ? [] : [{ kind: 'select', key: 'xax', label: 'Eixo X', value: usesX2(l, s) ? 'top' : 'bottom', options: [['bottom', 'Embaixo'], ['top', l.x2 ? 'Topo' : 'Topo (cria o eixo)']] } as Field]),
-      { kind: 'select', key: 'kind', label: 'Tipo', value: s.kind, options: Object.entries(KIND_LABEL) },
+      { kind: 'select', key: 'kind', label: 'Tipo', value: s.kind, options: Object.entries(KIND_LABEL).filter(([k]) => !three || k !== 'bar') },
       { kind: 'number', key: 'yOffset', label: 'Deslocamento em Y', value: s.yOffset ?? null, placeholder: '0', hint: 'soma a Y só no desenho; os dados não mudam' },
       { kind: 'select', key: 'lblPos', label: 'Rótulo junto à curva', value: s.label?.pos ?? 'none', options: [['none', 'Sem rótulo'], ['end', 'No fim da curva'], ['start', 'No começo da curva']] },
       { kind: 'text', key: 'lblText', label: 'Texto do rótulo', value: s.label?.text ?? '', hint: 'vazio = o nome da curva' },
@@ -1739,10 +2032,14 @@ export class App {
       { kind: 'check', key: 'errorBars', label: 'Mostrar barras de erro', value: s.errorBars },
       { kind: 'heading', label: 'Colunas (barras)' },
       { kind: 'color', key: 'fill', label: 'Preenchimento', value: s.fillColor ?? lighten(s.color) },
-    ], {
+    ];
+    const shown = !three ? fields : fields.filter((f) => !('key' in f && flat.includes(f.key)) && !(f.kind === 'heading' && f.label === 'Colunas (barras)'));
+    const answer = await formDialog('Curva', shown, {
       validate: (vv) => ((vv.lineWidth as number) > 0 && (vv.symbolSize as number) > 0 ? null : 'Espessura e tamanho devem ser positivos.'),
     });
-    if (!v) return;
+    if (!answer) return;
+    // os campos escondidos ficam como estavam
+    const v: typeof answer = three ? { yax: 'left', yOffset: s.yOffset ?? null, lblPos: 'none', lblText: '', errorBars: s.errorBars, fill: s.fillColor ?? lighten(s.color), ...answer } : answer;
     this.beginChange();
     // preenchimento que segue a cor da curva até o usuário escolher outro
     s.fillColor = v.fill === (s.fillColor ?? lighten(s.color)) && !s.fillColor ? undefined : String(v.fill);

@@ -120,6 +120,85 @@ export function xFor(sheet: Sheet, col: Column): Column | null {
   return sheet.columns.find((c) => c.role === 'X' && c !== col) ?? null;
 }
 
+const TIME_NAME = /^(t|tempo|time)(?![\p{L}\p{N}])/iu;
+const isTime = (c: Column) => TIME_NAME.test(c.longName.trim() || c.name);
+
+/** Coluna cujo nome longo é x, y ou z (com ou sem a unidade junto): 0, 1 ou 2; -1 = outro nome. */
+function axisNamed(c: Column): number {
+  const m = /^([xyz])\s*(?:$|[([/])/i.exec(c.longName.trim());
+  return m ? 'xyz'.indexOf(m[1].toLowerCase()) : -1;
+}
+
+/** As colunas chamadas x, y(, z) primeiro; no resto, a ordem dada. */
+function namedFirst(cols: Column[], dims: number): Column[] {
+  const other = (c: Column) => Number(axisNamed(c) < 0 || axisNamed(c) >= dims);
+  return [...cols].sort((a, b) => other(a) - other(b));
+}
+
+/**
+ * Coordenadas postas nos lugares que os nomes pedem. Todas com nomes diferentes entre x, y e z:
+ * nessa ordem. Senão, cada uma que tem nome vai para o seu lugar e as outras ocupam o que sobra.
+ * Se o tempo faz papel de coordenada (não sobrou coluna), a ordem não muda: x contra t.
+ */
+function byName(coords: Column[]): Column[] {
+  if (coords.some(isTime)) return coords;
+  const ranks = coords.map(axisNamed);
+  if (ranks.every((r) => r >= 0) && new Set(ranks).size === ranks.length) return [...coords].sort((a, b) => axisNamed(a) - axisNamed(b));
+  const out: (Column | undefined)[] = coords.map(() => undefined);
+  const rest: Column[] = [];
+  coords.forEach((c, i) => {
+    const r = ranks[i];
+    if (r >= 0 && r < coords.length && !out[r]) out[r] = c;
+    else rest.push(c);
+  });
+  return out.map((c) => c ?? rest.shift()!);
+}
+
+/**
+ * Tempo e `dims` coordenadas sugeridos para uma trajetória. O tempo é a coluna chamada t, tempo ou
+ * time ou, sobrando uma com dados, a primeira (a não ser que ela tenha sido escolhida como
+ * coordenada ou se chame x, y ou z). As coordenadas são as preferidas (selecionadas) e, faltando,
+ * as outras com dados, vindo antes as chamadas x, y, z; os nomes dizem o lugar de cada uma. Com
+ * mais preferidas que coordenadas, o tempo sai delas. `ordered`: a ordem das preferidas já diz o
+ * lugar (vêm de uma curva desenhada) e, estando todas, é mantida. t nulo = número da linha.
+ */
+function suggestColumns(sheet: Sheet, preferred: Column[], dims: number, ordered: boolean): { t: Column | null; coords: Column[] } {
+  if (preferred.length > dims) {
+    const t = preferred.find(isTime) ?? preferred.find((c) => axisNamed(c) < 0) ?? preferred[0];
+    const picked = namedFirst(preferred.filter((c) => c !== t), dims).slice(0, dims);
+    return { t, coords: byName(preferred.filter((c) => picked.includes(c))) };
+  }
+  const filled = sheet.columns.filter((c) => c.values.some(Number.isFinite));
+  const data = filled.length >= dims ? filled : sheet.columns;
+  const chosen = preferred.length === dims;
+  let t: Column | null = data.find(isTime) ?? null;
+  if (!t && data.length > dims && axisNamed(data[0]) < 0 && !(chosen && preferred.includes(data[0]))) t = data[0];
+  if (data.filter((c) => c !== t).length < dims) t = null;
+  const coords = preferred.filter((c) => c !== t);
+  if (coords.length === dims) return { t, coords: ordered ? coords : byName(coords) };
+  coords.push(...namedFirst(data.filter((c) => c !== t && !coords.includes(c)), dims).slice(0, dims - coords.length));
+  coords.sort((a, b) => sheet.columns.indexOf(a) - sheet.columns.indexOf(b));
+  return { t, coords: byName(coords) };
+}
+
+/** Colunas sugeridas para uma trajetória no plano (`ordered`: ver `suggestColumns`). */
+export function trajectoryColumns(sheet: Sheet, preferred: Column[], ordered = false): { t: Column | null; x: Column; y: Column } {
+  const { t, coords: [x, y] } = suggestColumns(sheet, preferred, 2, ordered);
+  return { t, x, y };
+}
+
+/** Colunas sugeridas para uma trajetória no espaço (a planilha precisa de pelo menos três). */
+export function trajectoryColumns3(sheet: Sheet, preferred: Column[], ordered = false): { t: Column | null; x: Column; y: Column; z: Column } {
+  const { t, coords: [x, y, z] } = suggestColumns(sheet, preferred, 3, ordered);
+  return { t, x, y, z };
+}
+
+/** Todas com a mesma unidade, escrita: sugere a mesma escala nos eixos. */
+export function sameUnits(cols: Column[]): boolean {
+  const u = cols.map((c) => c.units.trim());
+  return !!u[0] && u.every((v) => v === u[0]);
+}
+
 /** Coluna de erro associada a uma Y: a primeira yErr (ou xErr) logo depois, antes da próxima Y/X. */
 export function errFor(sheet: Sheet, col: Column, kind: 'yErr' | 'xErr'): Column | null {
   const i = sheet.columns.indexOf(col);

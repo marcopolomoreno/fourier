@@ -33,6 +33,8 @@ export interface DataRef {
   y: string;
   xErr?: string | null;
   yErr?: string | null;
+  /** Coluna z (curvas de uma vista 3D). */
+  z?: string;
 }
 
 export interface CurveLabel { text?: string; pos: 'end' | 'start' }
@@ -63,7 +65,48 @@ export interface Series {
   onY2?: boolean;
   /** Curva no eixo X do topo (vale se a camada tem `x2` independente, sem `expr`). */
   onX2?: boolean;
+  /** Curva desenhada como trajetória (x(t), y(t)), ligada na ordem das linhas. */
+  trajectory?: Trajectory;
 }
+
+/** Cor ao longo de uma trajetória segundo o tempo. */
+export interface TimeColor {
+  palette: PaletteName;
+  reverse?: boolean;
+  /** Faixa do tempo nas cores; null = automática. */
+  min: number | null;
+  max: number | null;
+  /** Barra de cores à direita, com este título. */
+  bar: boolean;
+  title: string;
+}
+
+export interface Trajectory {
+  /** Coluna do tempo, na planilha da curva; null = número da linha. */
+  t: string | null;
+  /** Cor segundo o tempo; ausente = a cor da curva. */
+  color?: TimeColor;
+  /** Marca o começo (círculo) e o fim (quadrado). */
+  ends: boolean;
+  /** Número de setas de sentido ao longo da curva; 0 = nenhuma. */
+  arrows: number;
+}
+
+/**
+ * Vista 3D: a camada vira uma caixa com os eixos x, y e z (`Layer.xAxis`, `Layer.yAxis` e
+ * `zAxis`), vista em projeção ortográfica. Só as curvas com coluna z aparecem.
+ */
+export interface View3D {
+  /** Giro do observador em torno de z, em graus. */
+  azimuth: number;
+  /** Altura do olhar, em graus: 0 = de lado, 90 = de cima. */
+  elevation: number;
+  zAxis: Axis;
+  /** A curva projetada em cinza nas três faces do fundo. */
+  shadows?: boolean;
+}
+
+export const DEFAULT_VIEW = { azimuth: -40, elevation: 25 };
 
 /**
  * Eixo X do topo. Com `expr` (em `x`, o X de baixo) é a mesma grandeza em outra unidade, por
@@ -151,6 +194,13 @@ export interface Layer {
   bands?: Band[];
   /** Mapa de cor no fundo da camada. */
   map?: ColorMap;
+  /** Caixa 3D no lugar da moldura plana (trajetórias 3D). */
+  view3d?: View3D;
+  /**
+   * Mesma escala nos eixos (um círculo sai redondo). No plano, só com eixos lineares e X próprio;
+   * na vista 3D vale para os três, e os lados da caixa ficam proporcionais às faixas.
+   */
+  equalScale?: boolean;
   legend: Legend;
   /** Painel de resíduos de um ajuste (fica embaixo do painel dos dados). */
   role?: 'residuals';
@@ -360,6 +410,12 @@ export function newAxis(title = ''): Axis {
 
 export function newLayer(id: string): Layer {
   return { id, box: null, xAxis: newAxis(), yAxis: newAxis(), series: [], legend: { show: true, x: null, y: null } };
+}
+
+/** Transforma a camada numa vista 3D: grade nas faces do fundo e ticks para fora. */
+export function setLayer3d(l: Layer, zTitle = ''): void {
+  l.view3d = { ...DEFAULT_VIEW, zAxis: newAxis(zTitle) };
+  for (const a of [l.xAxis, l.yAxis, l.view3d.zAxis]) { a.grid = true; a.ticks = 'out'; }
 }
 
 export function newColorMap(ref: ColorMap['ref']): ColorMap {

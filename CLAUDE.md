@@ -51,7 +51,8 @@ src/
              project.ts (modelo)  fpj.ts (salvar/abrir)
   plot/      model.ts (modelo do gráfico)  scale.ts (ticks)  render.ts (desenha com um Painter)
              painter.ts + canvas.ts + svg.ts + pdf.ts (PDF vetorial, fontes padrão sem embutir)
-             png.ts (imagem dos mapas de cor no SVG)
+             png.ts (imagem dos mapas de cor no SVG)  trajectory.ts (trajetórias)
+             projection.ts + render3d.ts (vista 3D)  draw.ts (texto rico e símbolos)
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts  dialogs.ts  e os diálogos
 src-tauri/   Rust fino: ler/gravar arquivos, arquivos abertos pelo Finder
 tests/unit/  Vitest

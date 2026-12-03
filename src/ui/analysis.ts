@@ -35,7 +35,7 @@ function sources(app: App): Source[] {
   if (gi) {
     const res = app.resolver();
     gi.graph.layers.forEach((l, li) => {
-      if (l.role === 'residuals') return;
+      if (l.role === 'residuals' || l.view3d) return;
       for (const s of l.series) {
         if (!s.visible || s.name.startsWith('Ajuste')) continue;
         const d = res(s);

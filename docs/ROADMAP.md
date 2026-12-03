@@ -109,6 +109,33 @@ vira imagem; eixos, barra e textos continuam vetoriais.
 Para depois: figura composta (mapa com cortes ao lado; falta ligar o eixo Y entre painéis
 vizinhos). Cascata 3D ficou de fora.
 
+## Trajetórias
+
+- 2D (t, x, y). **Feito** em 2026-12-03 (`plot/trajectory.ts`; campos opcionais `Series.trajectory`
+  e `Layer.equalScale`, a versão do `.fpj` continua 1): menu Gráfico › Trajetória…; pontos ligados
+  na ordem das linhas; mesma escala em x e y (a moldura encolhe, centrada; não vale com eixo log nem
+  com X comum entre painéis); cor segundo t com barra de cores vertical; marcas de começo (círculo) e
+  fim (quadrado); setas de sentido; o t do ponto aparece na barra de estado. Qualquer curva ligada a
+  uma planilha vira trajetória pelo botão direito.
+  O tempo vem sugerido: a coluna t, tempo ou time, ou a primeira de três (`trajectoryColumns` em
+  `core/project.ts`); “Número da linha” só quando não sobra coluna ou se escolhido. Colunas com nome
+  longo x, y ou z (com ou sem a unidade) são reconhecidas em qualquer ordem, no plano e em 3D; ao
+  converter uma curva já desenhada, a ordem dela é mantida.
+- 3D (t, x, y, z). Plano aprovado em 2026-12-03, inclusive a ampliação do motor gráfico (D2):
+  projeção ortográfica própria, sem mudar o `Painter`; campos opcionais `DataRef.z` e
+  `Layer.view3d`, a versão do `.fpj` continua 1.
+  1. **Feito** (`plot/projection.ts`, `plot/render3d.ts`, texto e símbolos em `plot/draw.ts`): menu
+     Gráfico › Trajetória 3D…; caixa com grade nas faces do fundo e três eixos; curva ordenada por
+     profundidade, com cor segundo t, setas, começo e fim; arrastar gira (com desfazer); botão
+     direito tem “Vista inicial” e os eixos; limites cortam a curva na caixa; “Adicionar colunas a
+     um gráfico” põe outra trajetória na mesma caixa; exportação vetorial.
+  2. **Feito** em 2026-12-03: mesma escala nos três eixos (`Layer.equalScale`; os lados da caixa
+     ficam proporcionais às faixas; vem marcada quando as três colunas têm a mesma unidade); sombras
+     nas faces do fundo (campo opcional `View3D.shadows`); no botão direito, vistas de cima, de
+     frente e de lado e “Vista 3D (ângulos)…”; t, x, y e z na barra de estado junto à curva.
+  Fora: eixos log, barras de erro, ajustes, faixas, gráfico inserido e vários painéis em 3D.
+  Para depois, se pedido: estilo com três eixos saindo da origem.
+
 ## Fase 5: distribuição
 
 1. `.app` assinado e `.dmg` notarizado (como o `release-mac.sh` do Vieta).

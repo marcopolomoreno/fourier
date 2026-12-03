@@ -31,7 +31,7 @@ export function parseProject(text: string): Project {
     if (it.kind === 'sheet') for (const c of it.columns) c.values = c.values.map((v) => (v === null ? NaN : v));
     if (it.kind === 'graph') {
       for (const l of [...it.graph.layers, ...(it.graph.insets ?? [])]) {
-        for (const ax of [l.xAxis, l.yAxis, ...(l.y2 ? [l.y2] : []), ...(l.x2 ? [l.x2] : [])]) for (const k of ['min', 'max', 'step'] as const) if (ax[k] === undefined) ax[k] = null;
+        for (const ax of [l.xAxis, l.yAxis, ...(l.y2 ? [l.y2] : []), ...(l.x2 ? [l.x2] : []), ...(l.view3d ? [l.view3d.zAxis] : [])]) for (const k of ['min', 'max', 'step'] as const) if (ax[k] === undefined) ax[k] = null;
         for (const s of l.series) {
           if (!s.data) continue;
           const back = (a: (number | null)[]) => a.map((v) => v ?? NaN);

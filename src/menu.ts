@@ -47,6 +47,8 @@ export const COMMANDS: Record<string, Command[]> = {
     C('plot-line', 'Linha', (a) => a.plot('line')),
     C('plot-ls', 'Linha + símbolo', (a) => a.plot('linesymbol')),
     C('plot-map', 'Mapa de cor…', (a) => void a.plotMap()),
+    C('plot-traj', 'Trajetória 2D…', (a) => void a.plotTrajectory()),
+    C('plot-traj3', 'Trajetória 3D…', (a) => void a.plotTrajectory(true)),
     C('add-to-graph', 'Adicionar colunas a um gráfico…', (a) => void a.addToGraph()),
     C('reader', 'Leitor de dados (liga/desliga)', (a) => a.toggleDataReader()),
     C('rescale', 'Reescalar (automático)', (a) => a.rescale(), 'CmdOrCtrl+R'),
@@ -127,7 +129,7 @@ async function installNativeMenu(app: App): Promise<void> {
         items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
       }),
       await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
-      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'add-to-graph', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
+      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
       await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
       await Submenu.new({
         text: 'Janela',

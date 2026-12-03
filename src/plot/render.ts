@@ -4,16 +4,22 @@
  */
 import { buildGrid, colorRange, colorTable, gridExtent, sampleIndices, valueAt, type MapGrid, type RGB } from '../core/colormap';
 import { compile } from '../core/expr';
-import { cellOf, fontSizes, type Band, type ColorMap, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type SymbolShape, type TextNote, type TopAxis } from './model';
+import { cellOf, fontSizes, type Band, type ColorMap, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type TextNote, type TopAxis } from './model';
 import { dashFor, type Font, type Painter, type Stroke } from './painter';
-import { parseRich, SCRIPT_SCALE, SCRIPT_SHIFT } from './richtext';
+import { drawRich, drawSymbol, richWidth } from './draw';
+import { draw3d, type View3dGeom } from './render3d';
 import { autoRange, mapper, niceStep, tickLabel, ticksFor } from './scale';
+import { drawTimeLine, drawTrajectoryMarks, equalScale, hex, seriesScale, timeColor, timesOf, timeScale } from './trajectory';
 
 export interface SeriesData {
   x: ArrayLike<number>;
   y: ArrayLike<number>;
   xErr?: ArrayLike<number> | null;
   yErr?: ArrayLike<number> | null;
+  /** Tempo das trajetórias; ausente = número da linha. */
+  t?: ArrayLike<number> | null;
+  /** Terceira coordenada (vistas 3D). */
+  z?: ArrayLike<number> | null;
 }
 
 /** Colunas de um mapa de cor. */
@@ -47,6 +53,11 @@ export interface LayerGeom {
   /** Mapa de cor: valor no ponto (px da página; NaN fora dele) e a região clicável da barra de cores. */
   zAt?: (px: number, py: number) => number;
   barRect?: Rect;
+  /** Barras de cores das trajetórias e o tempo de cada ponto delas (mesmos índices de `seriesPx`). */
+  timeBars?: { seriesId: string; rect: Rect }[];
+  seriesT?: Map<string, ArrayLike<number>>;
+  /** Camada 3D: a vista e onde ficam os eixos (`toPx`/`fromPx` não valem nela). */
+  view3d?: View3dGeom;
 }
 
 const TICK = 8, MINOR = 4;
@@ -112,29 +123,44 @@ function barTicks(g: Graph, lo: number, hi: number, log: boolean, length: number
   return { values: t.major, labels: labelsOf(g, t, log) };
 }
 
-/** Largura que a barra de cores (com números e título) ocupa à direita dos eixos. */
-function barSpace(g: Graph, p: Painter, layer: Layer, resolve: Resolver, height: number): number {
+/** O que uma barra de cores mostra: a do mapa da camada, ou a do tempo de uma trajetória. */
+interface Bar { lo: number; hi: number; log: boolean; table: RGB[]; title: string; seriesId?: string }
+
+function layerBars(layer: Layer, resolve: Resolver): Bar[] {
+  const out: Bar[] = [];
   const m = layer.map, grid = m?.bar.show ? mapGrid(layer, resolve) : null;
-  if (!m || !grid) return 0;
+  if (m && grid) out.push({ ...mapColors(m, grid), title: m.bar.title });
+  for (const s of layer.series) {
+    const c = s.trajectory?.color;
+    const d = s.visible && c?.bar ? resolve(s) : null;
+    if (c && d) out.push({ ...timeScale(c, timesOf(d)), log: false, title: c.title, seriesId: s.id });
+  }
+  return out;
+}
+
+/** Largura que as barras de cores (com números e títulos) ocupam à direita dos eixos. */
+function barSpace(g: Graph, p: Painter, layer: Layer, resolve: Resolver, height: number): number {
   const fs = fontSizes(g);
-  const c = mapColors(m, grid);
   const font: Font = { family: g.fontFamily, size: fs.ticks };
-  const labelW = Math.max(0, ...barTicks(g, c.lo, c.hi, c.log, height).labels.map((s) => richWidth(p, s, font)));
   const gap = fs.ticks * 0.45;
-  return gap * 2 + barWidthPx(g) + BAR_TICK + gap + labelW + (m.bar.title ? fs.title * 1.25 + gap : 0);
+  let w = 0;
+  for (const c of layerBars(layer, resolve)) {
+    const labelW = Math.max(0, ...barTicks(g, c.lo, c.hi, c.log, height).labels.map((s) => richWidth(p, s, font)));
+    w += gap * 2 + barWidthPx(g) + BAR_TICK + gap + labelW + (c.title ? fs.title * 1.25 + gap : 0);
+  }
+  return w;
 }
 
 /** Barra de cores vertical, com o canto de cima à esquerda em (x, box.y) e a altura dos eixos. */
-function drawColorBar(p: Painter, g: Graph, m: ColorMap, grid: MapGrid, box: Rect, x: number): Rect {
+function drawColorBar(p: Painter, g: Graph, c: Bar, box: Rect, x: number): Rect {
   const fs = fontSizes(g);
   const font: Font = { family: g.fontFamily, size: fs.ticks };
-  const c = mapColors(m, grid);
   const w = barWidthPx(g), n = c.table.length, gap = fs.ticks * 0.45;
   const step = box.h / n;
   // retângulos (e não imagem) para a barra sair vetorial; a sobra esconde frestas entre eles
   c.table.forEach((col, k) => {
     const y = box.y + box.h - (k + 1) * step;
-    p.rect(x, y, w, step + (k > 0 ? 0.6 : 0), `#${col.map((v) => v.toString(16).padStart(2, '0')).join('')}`, null);
+    p.rect(x, y, w, step + (k > 0 ? 0.6 : 0), hex(col), null);
   });
   p.rect(x, box.y, w, box.h, null, { color: BLACK, width: g.axisWidth, cap: 'square' });
   const at = mapper(c.lo, c.hi, box.y + box.h, box.y, c.log);
@@ -149,10 +175,10 @@ function drawColorBar(p: Painter, g: Graph, m: ColorMap, grid: MapGrid, box: Rec
   });
   p.polyline(segs, { color: BLACK, width: g.axisWidth });
   let end = x + w + BAR_TICK + gap + labelW;
-  if (m.bar.title) {
+  if (c.title) {
     const titleFont: Font = { family: g.fontFamily, size: fs.title };
     const tx = end + gap + fs.title;
-    drawRich(p, m.bar.title, tx, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', -Math.PI / 2);
+    drawRich(p, c.title, tx, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', -Math.PI / 2);
     end = tx + fs.title * 0.25;
   }
   return { x, y: box.y, w: end - x, h: box.h };
@@ -217,35 +243,6 @@ function renderInsets(g: Graph, p: Painter, resolve: Resolver, main: LayerGeom[]
     p.rect(b.x * g.width, b.y * g.height, b.w * g.width, b.h * g.height, '#fff', null);
     return renderLayer(gi, l, p, resolve, {});
   });
-}
-
-// ---------------------------------------------------------------- texto rico
-
-function richWidth(p: Painter, src: string, font: Font): number {
-  let w = 0;
-  for (const r of parseRich(src)) w += p.measure(r.text, r.script ? { ...font, size: font.size * SCRIPT_SCALE } : font);
-  return w;
-}
-
-/**
- * Desenha texto rico. `align` no eixo do texto; `vAlign`: 'baseline', 'middle' (centro das
- * maiúsculas) ou 'top'. `rot` em radianos, em torno de (x, y).
- */
-export function drawRich(p: Painter, src: string, x: number, y: number, font: Font, color: string,
-  align: 'left' | 'center' | 'right' = 'left', vAlign: 'baseline' | 'middle' | 'top' = 'baseline', rot = 0): number {
-  const runs = parseRich(src);
-  const w = richWidth(p, src, font);
-  let cx = align === 'center' ? -w / 2 : align === 'right' ? -w : 0;
-  const base = vAlign === 'middle' ? font.size * 0.35 : vAlign === 'top' ? font.size * 0.75 : 0;
-  p.push(x, y, rot);
-  for (const r of runs) {
-    const f = r.script ? { ...font, size: font.size * SCRIPT_SCALE } : font;
-    const dy = r.script ? SCRIPT_SHIFT[r.script] * font.size : 0;
-    p.text(r.text, cx, base + dy, f, color);
-    cx += p.measure(r.text, f);
-  }
-  p.pop();
-  return w;
 }
 
 // ---------------------------------------------------------------- faixas
@@ -373,7 +370,7 @@ export function axisRange(layer: Layer, resolve: Resolver, which: AxisWhich): [n
       if (layer.role === 'residuals' && dim === 'y' && !log) { const a = Math.max(Math.abs(lo), Math.abs(hi)) || 1; lo = -a; hi = a; }
       range = autoRange(lo, hi, log);
       // símbolos encostados na moldura: meio passo de folga só no lado em que encostam
-      const symbols = mine.some((s) => s.visible && (s.kind === 'scatter' || s.kind === 'linesymbol'));
+      const symbols = mine.some((s) => s.visible && (s.kind === 'scatter' || s.kind === 'linesymbol' || s.trajectory?.ends));
       if (symbols && !log && hi > lo) {
         const half = niceStep(range[1] - range[0], 5) / 2;
         const tol = (range[1] - range[0]) * 0.01;
@@ -524,7 +521,7 @@ function renderGrid(g: Graph, p: Painter, resolve: Resolver, spec: PanelSpec): L
     const box: Rect = { x: colX[colOf(li)], y: rowY[rowOf(li)], w: colW[colOf(li)], h: rowH[rowOf(li)] };
     return renderLayer(g, l, p, resolve, {
       box, xr: xrs[li], yr: yrs[li], sec: secs[li], xAxis: xAxisOf[li], xLabels: showX(li),
-      trimTop: rowOf(li) > 0 && spec.shareX, label: panelLabel(g, li),
+      trimTop: rowOf(li) > 0 && spec.shareX, label: panelLabel(g, li), sharedX: spec.shareX,
     });
   });
 }
@@ -543,17 +540,50 @@ interface LayerOpts {
   trimTop?: boolean;
   /** Rótulo do painel (“(a)”); vazio = nenhum. */
   label?: string;
+  /** O X é dividido com outros painéis: a escala igual não vale (desalinharia a coluna). */
+  sharedX?: boolean;
+}
+
+/** Camada 3D: a caixa ocupa a área da camada, com as barras de cores à direita e a legenda dentro. */
+function renderLayer3d(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: LayerOpts): LayerGeom {
+  const fs = fontSizes(g);
+  const pad = fs.base * 0.5, gap = fs.ticks * 0.45;
+  const bars = barSpace(g, p, layer, resolve, g.height * 0.7);
+  let box: Rect;
+  if (o.box) box = o.box;
+  else if (layer.box) box = { x: layer.box.x * g.width, y: layer.box.y * g.height, w: layer.box.w * g.width, h: layer.box.h * g.height };
+  else box = { x: pad, y: pad, w: Math.max(80, g.width - 2 * pad - (bars ? bars + pad : 0)), h: Math.max(80, g.height - 2 * pad) };
+  const drawn = draw3d(g, layer, p, resolve, box, bars > 0);
+  const timeBars: { seriesId: string; rect: Rect }[] = [];
+  // a barra é mais baixa que a área: acompanha a caixa, que não vai de borda a borda
+  const barBox: Rect = { x: box.x, y: box.y + box.h * 0.14, w: box.w, h: box.h * 0.72 };
+  let end = drawn.right;
+  for (const bar of layerBars(layer, resolve)) {
+    const rect = drawColorBar(p, g, bar, barBox, end + gap);
+    end = rect.x + rect.w;
+    if (bar.seriesId) timeBars.push({ seriesId: bar.seriesId, rect });
+  }
+  const legendRect = layer.legend.show ? drawLegend(p, g, layer, box, resolve) : null;
+  if (o.label && g.panelLabels) drawPanelLabel(p, g, box, o.label, g.panelLabels);
+  const none: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  return {
+    layerId: layer.id, box, xRange: drawn.ranges[0], yRange: drawn.ranges[1],
+    toPx: () => [NaN, NaN], fromPx: () => [NaN, NaN], xAxisRect: none, yAxisRect: none,
+    legendRect, seriesPx: drawn.seriesPx, view3d: drawn.view,
+    ...(drawn.seriesT.size ? { seriesT: drawn.seriesT, timeBars } : {}),
+  };
 }
 
 function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: LayerOpts): LayerGeom {
+  if (layer.view3d) return renderLayer3d(g, layer, p, resolve, o);
   const fs = fontSizes(g);
   const font: Font = { family: g.fontFamily, size: fs.ticks };
   const titleFont: Font = { family: g.fontFamily, size: fs.title };
   const xAxis = o.xAxis ?? layer.xAxis, yAxis = layer.yAxis;
   const showX = o.xLabels ?? true;
-  const xr = o.xr ?? axisRange(layer, resolve, 'x');
-  const yr = o.yr ?? axisRange(layer, resolve, 'y');
-  const sec = o.sec ?? secondary(layer, resolve, xr);
+  let xr = o.xr ?? axisRange(layer, resolve, 'x');
+  let yr = o.yr ?? axisRange(layer, resolve, 'y');
+  let sec = o.sec ?? secondary(layer, resolve, xr);
   const xlog = xAxis.scale === 'log', ylog = yAxis.scale === 'log';
   const outX = xAxis.ticks !== 'in' ? TICK : 0, outY = yAxis.ticks !== 'in' ? TICK : 0;
   const gap = fs.ticks * 0.45;
@@ -567,6 +597,12 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     const w0 = g.width * 0.75, h0 = g.height * 0.75;
     const m = autoMargins(g, p, xAxis, yAxis, ticksFor(xAxis, xr[0], xr[1], w0), ticksFor(yAxis, yr[0], yr[1], h0), true, sec, secTicks(sec, w0, h0), barSpace(g, p, layer, resolve, h0));
     box = { x: m.left, y: m.top, w: Math.max(40, g.width - m.left - m.right), h: Math.max(40, g.height - m.top - m.bottom) };
+  }
+  if (layer.equalScale && !o.sharedX && !xlog && !ylog) {
+    const auto = (a: Axis) => a.min === null && a.max === null;
+    const eq = equalScale(box, xr, yr, auto(xAxis), auto(yAxis));
+    ({ box, xr, yr } = eq);
+    sec = secondary(layer, resolve, xr);
   }
   const xt = ticksFor(xAxis, xr[0], xr[1], box.w);
   const yt = ticksFor(yAxis, yr[0], yr[1], box.h);
@@ -674,6 +710,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
 
   // curvas (cada uma no seu par de eixos)
   const seriesPx = new Map<string, Float64Array>();
+  const seriesT = new Map<string, ArrayLike<number>>();
   p.clip(box.x - 0.5, box.y - 0.5, box.w + 1, box.h + 1);
   for (const s of layer.series) {
     if (!s.visible) continue;
@@ -681,6 +718,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     if (!d) continue;
     const top = usesX2(layer, s) && !!sec.x2, right = usesY2(layer, s) && !!sec.y2;
     seriesPx.set(s.id, drawSeries(p, s, d, (top ? mx2 : mx).to, (right ? my2 : my).to, top ? x2log : xlog, right ? y2log : ylog, box));
+    if (s.trajectory) seriesT.set(s.id, timesOf(d));
   }
   p.unclip();
 
@@ -789,7 +827,15 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     };
   }
 
-  const barRect = map && layer.map!.bar.show ? drawColorBar(p, g, layer.map!, map, box, (y2geo ? y2geo.rect.x + y2geo.rect.w : box.x + box.w) + gap * 2) : undefined;
+  let barRect: Rect | undefined;
+  const timeBars: { seriesId: string; rect: Rect }[] = [];
+  let barEnd = y2geo ? y2geo.rect.x + y2geo.rect.w : box.x + box.w;
+  for (const bar of layerBars(layer, resolve)) {
+    const rect = drawColorBar(p, g, bar, box, barEnd + gap * 2);
+    barEnd = rect.x + rect.w;
+    if (bar.seriesId) timeBars.push({ seriesId: bar.seriesId, rect });
+    else barRect = rect;
+  }
 
   const legendRect = layer.legend.show ? drawLegend(p, g, layer, box, resolve) : null;
   if (o.label && g.panelLabels) drawPanelLabel(p, g, box, o.label, g.panelLabels);
@@ -799,6 +845,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? fs.title : fs.ticks) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
     yAxisRect: { x: yTitleX - fs.title, y: box.y, w: box.x + TICK - (yTitleX - fs.title), h: box.h },
     legendRect, seriesPx, x2: x2geo, y2: y2geo, barRect,
+    ...(seriesT.size ? { seriesT, timeBars } : {}),
     ...(map ? { zAt: (px: number, py: number) => valueAt(map, ...fromPx(px, py), layer.map!.smooth) } : {}),
   };
 }
@@ -826,7 +873,10 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
     pts[2 * i] = ok ? tx(x) : NaN;
     pts[2 * i + 1] = ok ? ty(y) : NaN;
   }
+  const t = s.trajectory ? timesOf(d) : null;
+  const scale = t ? seriesScale(s, t) : null;
   if (s.kind === 'bar') drawBars(p, s, d, tx, ty, xlog, ylog, box);
+  else if (s.kind !== 'scatter' && t && scale) drawTimeLine(p, pts, t, scale, s.lineWidth);
   else if (s.kind !== 'scatter') {
     p.polyline(decimate(pts, box), { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth), cap: s.lineStyle === 'dot' ? 'round' : 'butt' });
   }
@@ -854,9 +904,10 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
     for (let i = 0; i < n; i++) {
       const px = pts[2 * i], py = pts[2 * i + 1];
       if (!Number.isFinite(px) || px < box.x - 20 || px > box.x + box.w + 20 || py < box.y - 20 || py > box.y + box.h + 20) continue;
-      drawSymbol(p, s.symbol, px, py, s.symbolSize, s.color, s.symbolFill === 'solid');
+      drawSymbol(p, s.symbol, px, py, s.symbolSize, scale ? timeColor(scale, t![i]) : s.color, s.symbolFill === 'solid');
     }
   }
+  if (t) drawTrajectoryMarks(p, s, pts, t, scale, box);
   return pts;
 }
 
@@ -911,31 +962,6 @@ function decimate(pts: Float64Array, box: Rect): Float64Array {
   return Float64Array.from(out);
 }
 
-export function drawSymbol(p: Painter, shape: SymbolShape, x: number, y: number, size: number, color: string, solid: boolean): void {
-  const r = size / 2;
-  const fill = solid ? color : '#fff';
-  const stroke: Stroke = { color, width: Math.max(1, size / 8) };
-  switch (shape) {
-    case 'circle': p.circle(x, y, r, fill, stroke); break;
-    case 'square': p.rect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8, fill, stroke); break;
-    case 'diamond': p.polygon([x, y - r * 1.15, x + r * 1.15, y, x, y + r * 1.15, x - r * 1.15, y], fill, stroke); break;
-    case 'triangle': p.polygon([x, y - r * 1.15, x + r, y + r * 0.6, x - r, y + r * 0.6], fill, stroke); break;
-    case 'triangleDown': p.polygon([x, y + r * 1.15, x + r, y - r * 0.6, x - r, y - r * 0.6], fill, stroke); break;
-    case 'star': {
-      const pts: number[] = [];
-      for (let k = 0; k < 10; k++) {
-        const a = -Math.PI / 2 + (k * Math.PI) / 5;
-        const rr = k % 2 ? r * 0.5 : r * 1.2;
-        pts.push(x + rr * Math.cos(a), y + rr * Math.sin(a));
-      }
-      p.polygon(pts, fill, stroke);
-      break;
-    }
-    case 'cross': p.polyline([x - r, y - r, x + r, y + r, NaN, NaN, x - r, y + r, x + r, y - r], { ...stroke, width: Math.max(1.2, size / 6) }); break;
-    case 'plus': p.polyline([x - r, y, x + r, y, NaN, NaN, x, y - r, x, y + r], { ...stroke, width: Math.max(1.2, size / 6) }); break;
-  }
-}
-
 // ---------------------------------------------------------------- legenda
 
 function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Resolver): Rect | null {
@@ -965,6 +991,15 @@ function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Reso
     if (!('lineWidth' in s)) {
       // faixa sombreada: retângulo na cor e opacidade dela
       p.polygon([x0 + sample * 0.1, cy - font.size * 0.4, x1 - sample * 0.1, cy - font.size * 0.4, x1 - sample * 0.1, cy + font.size * 0.4, x0 + sample * 0.1, cy + font.size * 0.4], s.color, null, s.opacity);
+      drawRich(p, s.name, x1 + pad, cy, font, BLACK, 'left', 'middle');
+      return;
+    }
+    const scale = s.trajectory?.color ? timeScale(s.trajectory.color, []) : null;
+    if (scale) {
+      // colorida pelo tempo: a amostra percorre a paleta
+      const color = (u: number) => hex(scale.table[Math.round(u * (scale.table.length - 1))]);
+      if (s.kind !== 'scatter') for (let k = 0; k < 6; k++) p.polyline([x0 + (sample * k) / 6, cy, x0 + (sample * (k + 1)) / 6, cy], { color: color((k + 0.5) / 6), width: s.lineWidth });
+      if (s.kind !== 'line') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, Math.min(s.symbolSize, font.size * 0.8), color(0.5), s.symbolFill === 'solid');
       drawRich(p, s.name, x1 + pad, cy, font, BLACK, 'left', 'middle');
       return;
     }

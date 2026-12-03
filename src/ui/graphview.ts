@@ -5,13 +5,15 @@
 import { CanvasPainter } from '../plot/canvas';
 import type { Painter } from '../plot/painter';
 import { allLayers, type Graph } from '../plot/model';
+import { dragView } from '../plot/projection';
 import { noteLayout, renderGraph, type LayerGeom, type Rect, type Resolver } from '../plot/render';
 
 export type GraphHit =
   | { kind: 'series'; layer: number; seriesId: string }
-  | { kind: 'axis'; layer: number; axis: 'x' | 'y' | 'x2' | 'y2' }
+  | { kind: 'axis'; layer: number; axis: 'x' | 'y' | 'x2' | 'y2' | 'z' }
   | { kind: 'legend'; layer: number }
   | { kind: 'colorbar'; layer: number }
+  | { kind: 'timebar'; layer: number; seriesId: string }
   | { kind: 'plot'; layer: number }
   | { kind: 'text'; id: string }
   | { kind: 'none' };
@@ -23,6 +25,8 @@ export interface GraphViewHost {
   moveInset(layer: number, box: { x: number; y: number; w: number; h: number }): void;
   /** Nova âncora (fração da página) do texto livre `id`. */
   moveText(id: string, fx: number, fy: number): void;
+  /** Nova vista da camada 3D `layer` (graus). */
+  rotate(layer: number, azimuth: number, elevation: number): void;
   edit(hit: GraphHit): void;
   /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
   menu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void;
@@ -40,7 +44,7 @@ export class GraphView {
   private geoms: LayerGeom[] = [];
   private painter: Painter | null = null;
   private scale = 1;
-  private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text'; layer: number; id?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
+  private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
 
   /** Leitor de dados: uma bolinha segue o mouse e gruda no ponto mais próximo de uma curva. */
   private reader = false;
@@ -94,11 +98,11 @@ export class GraphView {
   private hideReader(): void { this.dot.hidden = this.tip.hidden = true; }
 
   /** Ponto de dados (de uma curva visível) mais próximo do mouse, a até `maxD` px da página. */
-  private nearestPoint(x: number, y: number, maxD = 30): { px: number; py: number; color: string; name: string; dx: number; dy: number } | null {
+  private nearestPoint(x: number, y: number, maxD = 30): { px: number; py: number; color: string; name: string; dx: number; dy: number; dz?: number } | null {
     const g = this.graph, resolve = this.resolve;
     if (!g || !resolve) return null;
     const layers = allLayers(g);
-    let best: { px: number; py: number; color: string; name: string; dx: number; dy: number } | null = null;
+    let best: { px: number; py: number; color: string; name: string; dx: number; dy: number; dz?: number } | null = null;
     let bestD = maxD * maxD;
     this.geoms.forEach((geo, li) => {
       if (!inside(geo.box, x, y, maxD)) return;
@@ -114,10 +118,42 @@ export class GraphView {
         const s = layers[li]?.series.find((q) => q.id === id);
         const data = s && resolve(s);
         if (!s || !data) continue;
-        best = { px: pts[2 * at], py: pts[2 * at + 1], color: s.color, name: s.name, dx: data.x[at], dy: data.y[at] };
+        best = { px: pts[2 * at], py: pts[2 * at + 1], color: s.color, name: s.name, dx: data.x[at], dy: data.y[at], dz: geo.view3d ? data.z?.[at] : undefined };
       }
     });
     return best;
+  }
+
+  /** Tempo do ponto de trajetória junto ao mouse, para a barra de estado; vazio longe delas. */
+  private timeAt(geo: LayerGeom, x: number, y: number): string {
+    let best = 8 * 8, t: number | undefined;
+    for (const [id, times] of geo.seriesT ?? []) {
+      const pts = geo.seriesPx.get(id)!;
+      for (let i = 0; 2 * i + 1 < pts.length; i++) {
+        const d = (pts[2 * i] - x) ** 2 + (pts[2 * i + 1] - y) ** 2;
+        if (d < best) { best = d; t = times[i]; }
+      }
+    }
+    return t !== undefined && Number.isFinite(t) ? `   t = ${fmt(t)}` : '';
+  }
+
+  /** Ponto de curva 3D junto ao mouse, para a barra de estado: t, x, y e z; vazio longe delas. */
+  private point3d(li: number, x: number, y: number): string {
+    const geo = this.geoms[li];
+    let best = 8 * 8, id = '', at = -1;
+    for (const [key, pts] of geo.seriesPx) {
+      for (let i = 0; 2 * i + 1 < pts.length; i++) {
+        const d = (pts[2 * i] - x) ** 2 + (pts[2 * i + 1] - y) ** 2;
+        if (d < best) { best = d; id = key; at = i; }
+      }
+    }
+    const s = at < 0 ? undefined : allLayers(this.graph!)[li]?.series.find((q) => q.id === id);
+    const data = s && this.resolve!(s);
+    if (!s || !data) return '';
+    const t = geo.seriesT?.get(id)?.[at];
+    const name = geo.seriesPx.size > 1 ? `${s.name}:   ` : '';
+    const time = t !== undefined && Number.isFinite(t) ? `t = ${fmt(t)}   ` : '';
+    return `${name}${time}x = ${fmt(data.x[at])}   y = ${fmt(data.y[at])}   z = ${fmt(data.z![at])}`;
   }
 
   /** Posiciona a bolinha e a etiqueta sobre o ponto; devolve o texto para a barra de estado. */
@@ -126,7 +162,8 @@ export class GraphView {
     if (!pt) { this.hideReader(); return 'Leitor de dados: aproxime o mouse de uma curva'; }
     const sc = this.scale;
     Object.assign(this.dot.style, { left: `${pt.px * sc}px`, top: `${pt.py * sc}px`, borderColor: pt.color });
-    this.tip.textContent = `${pt.name}\nx = ${fmt(pt.dx)}\ny = ${fmt(pt.dy)}`;
+    const z = pt.dz === undefined ? null : fmt(pt.dz);
+    this.tip.textContent = `${pt.name}\nx = ${fmt(pt.dx)}\ny = ${fmt(pt.dy)}${z === null ? '' : `\nz = ${z}`}`;
     this.dot.hidden = this.tip.hidden = false;
     // etiqueta à direita e acima do ponto; vira para o outro lado perto das bordas da página
     const w = this.tip.offsetWidth, h = this.tip.offsetHeight;
@@ -134,7 +171,7 @@ export class GraphView {
     const left = pt.px * sc + 12 + w > pageW ? pt.px * sc - 12 - w : pt.px * sc + 12;
     const top = Math.max(2, pt.py * sc - 12 - h);
     Object.assign(this.tip.style, { left: `${Math.max(2, left)}px`, top: `${top}px` });
-    return `${pt.name}:   x = ${fmt(pt.dx)}   y = ${fmt(pt.dy)}`;
+    return `${pt.name}:   x = ${fmt(pt.dx)}   y = ${fmt(pt.dy)}${z === null ? '' : `   z = ${z}`}`;
   }
 
   show(graph: Graph, resolve: Resolver): void {
@@ -183,6 +220,13 @@ export class GraphView {
       const g = this.geoms[li];
       if (g.legendRect && inside(g.legendRect, x, y)) return { kind: 'legend', layer: li };
       if (g.barRect && inside(g.barRect, x, y, 3)) return { kind: 'colorbar', layer: li };
+      const bar = g.timeBars?.find((b) => inside(b.rect, x, y, 3));
+      if (bar) return { kind: 'timebar', layer: li, seriesId: bar.seriesId };
+      if (g.view3d) {
+        const hit = this.hit3d(g, li, x, y);
+        if (hit) return hit;
+        continue;
+      }
       if (inside(g.box, x, y)) {
         let best: string | null = null, bestD = 7;
         for (const [id, pts] of g.seriesPx) {
@@ -198,6 +242,25 @@ export class GraphView {
       if (inside(g.box, x, y)) return { kind: 'plot', layer: li };
     }
     return { kind: 'none' };
+  }
+
+  /** O que há em (x, y) numa camada 3D: uma curva, um eixo (aresta ou números) ou a caixa. */
+  private hit3d(g: LayerGeom, li: number, x: number, y: number): GraphHit | null {
+    if (!inside(g.box, x, y)) return null;
+    let best: string | null = null, bestD = 7;
+    for (const [id, pts] of g.seriesPx) {
+      const d = distance(pts, x, y);
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    if (best) return { kind: 'series', layer: li, seriesId: best };
+    const axis = g.view3d!.axes.find((a) => a.rects.some((r) => inside(r, x, y, 3)) || distance(Float64Array.from(a.edge), x, y) < 6);
+    if (axis) return { kind: 'axis', layer: li, axis: axis.axis };
+    return { kind: 'plot', layer: li };
+  }
+
+  /** Vista da camada 3D que está sendo girada, depois de o mouse chegar a (x, y). */
+  private turned(d: { x0: number; y0: number; ox?: number; oy?: number }, x: number, y: number) {
+    return dragView(d.ox!, d.oy!, (x - d.x0) * this.scale, (y - d.y0) * this.scale);
   }
 
   /** Borda (mover) ou canto de baixo à direita (redimensionar) de um gráfico inserido sob o mouse. */
@@ -232,6 +295,10 @@ export class GraphView {
       const r = this.geoms[hit.layer].legendRect!;
       this.drag = { kind: 'legend', layer: hit.layer, x0: x, y0: y, ox: r.x, oy: r.y };
       e.preventDefault();
+    } else if ((hit.kind === 'plot' || hit.kind === 'series') && this.geoms[hit.layer].view3d) {
+      const v = this.geoms[hit.layer].view3d!;
+      this.drag = { kind: 'rotate', layer: hit.layer, x0: x, y0: y, ox: v.azimuth, oy: v.elevation };
+      e.preventDefault();
     } else if (hit.kind === 'plot' || hit.kind === 'series') {
       this.drag = { kind: 'zoom', layer: hit.layer, x0: x, y0: y };
       e.preventDefault();
@@ -251,7 +318,16 @@ export class GraphView {
   private onMove(e: MouseEvent): void {
     if (!this.graph) return;
     const [x, y] = this.local(e);
-    if (this.drag?.kind === 'text') {
+    if (this.drag?.kind === 'rotate') {
+      const view = allLayers(this.graph)[this.drag.layer]?.view3d;
+      if (!view) return;
+      const v = this.turned(this.drag, x, y);
+      // gira ao vivo; o modelo só muda de vez (com desfazer) ao soltar
+      Object.assign(view, v);
+      this.draw();
+      this.canvas.style.cursor = 'grabbing';
+      this.host.status(viewText(v));
+    } else if (this.drag?.kind === 'text') {
       const r = this.noteRect(this.drag.id!);
       this.canvas.style.cursor = 'move';
       if (r) {
@@ -287,18 +363,20 @@ export class GraphView {
         this.band.hidden = false;
       }
     } else if (e.target === this.canvas) {
-      const g = this.geoms.find((gg) => inside(gg.box, x, y));
+      const gi = this.geoms.findIndex((gg) => inside(gg.box, x, y));
+      const g = this.geoms[gi];
       if (this.reader) this.host.status(g ? this.showReader(x, y) : (this.hideReader(), ''));
+      else if (g?.view3d) this.host.status(this.point3d(gi, x, y) || `Arraste para girar   ${viewText(g.view3d)}`);
       else if (g) {
         const [dx, dy] = g.fromPx(x, y);
         const z = g.zAt?.(x, y);
         const extra = (z !== undefined && Number.isFinite(z) ? `   z = ${fmt(z)}` : '') + (g.x2 ? `   x₂ = ${fmt(g.x2.fromPx(x))}` : '') + (g.y2 ? `   y₂ = ${fmt(g.y2.fromPy(y))}` : '');
-        this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}${extra}`);
+        this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}${extra}${this.timeAt(g, x, y)}`);
       } else this.host.status('');
       const hit = this.hitTest(x, y);
       const handle = this.insetHandle(x, y);
       if (handle) { this.canvas.style.cursor = handle.kind === 'inset-move' ? 'move' : 'nwse-resize'; return; }
-      this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' || hit.kind === 'colorbar' ? 'pointer' : hit.kind === 'plot' ? 'crosshair' : 'default';
+      this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' || hit.kind === 'colorbar' || hit.kind === 'timebar' ? 'pointer' : hit.kind === 'plot' ? (this.geoms[hit.layer].view3d ? 'grab' : 'crosshair') : 'default';
     }
   }
 
@@ -318,6 +396,15 @@ export class GraphView {
     }
     const geo = this.geoms[d.layer];
     if (!geo) return;
+    if (d.kind === 'rotate') {
+      const view = this.graph && allLayers(this.graph)[d.layer]?.view3d;
+      if (!view) return;
+      const v = this.turned(d, x, y);
+      Object.assign(view, { azimuth: d.ox, elevation: d.oy });
+      if (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2) this.host.rotate(d.layer, v.azimuth, v.elevation);
+      else this.draw();
+      return;
+    }
     if (d.kind === 'inset-move' || d.kind === 'inset-size') {
       if (Math.abs(x - d.x0) < 2 && Math.abs(y - d.y0) < 2) return;
       const nb = this.insetBox(d, geo.box, x, y);
@@ -359,5 +446,7 @@ function distance(pts: Float64Array, x: number, y: number): number {
   }
   return best;
 }
+
+const viewText = (v: { azimuth: number; elevation: number }) => `azimute ${Math.round(v.azimuth)}°, elevação ${Math.round(v.elevation)}°`;
 
 const fmt = (v: number) => (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(4) : Number(v.toPrecision(6)).toString());
