@@ -2,6 +2,7 @@
  * Estatística: descritiva, correlação de Pearson, correlação cruzada e autocorrelação.
  */
 import { fft, nextPow2 } from './fft';
+import type { ReportTable } from './project';
 import { studentTwoTailed } from './special';
 
 export interface Descriptive {
@@ -54,6 +55,22 @@ export function descriptive(values: ArrayLike<number>): Descriptive {
     median: quantile(s, 0.5), q1: quantile(s, 0.25), q3: quantile(s, 0.75),
     skewness, kurtosis,
   };
+}
+
+/** Os dois blocos do relatório descritivo: título e medidas (rótulo e campo). */
+const DESCRIPTIVE_BLOCKS: [string, [string, keyof Descriptive][]][] = [
+  ['Posição', [['N', 'n'], ['Vazias', 'missing'], ['Mínimo', 'min'], ['Q1', 'q1'], ['Mediana', 'median'], ['Q3', 'q3'], ['Máximo', 'max']]],
+  ['Média e dispersão', [['Média', 'mean'], ['DP', 'sd'], ['EP', 'se'], ['Soma', 'sum'], ['Amplitude', 'range'], ['Assimetria', 'skewness'], ['Curtose', 'kurtosis']]],
+];
+
+/** Tabelas do relatório descritivo: uma medida por linha, uma coluna de valores para cada coluna de dados. */
+export function descriptiveTables(columns: { name: string; values: ArrayLike<number> }[]): ReportTable[] {
+  const stats = columns.map((c) => descriptive(c.values));
+  return DESCRIPTIVE_BLOCKS.map(([title, measures]) => ({
+    title,
+    header: ['Medida', ...columns.map((c) => c.name)],
+    rows: measures.map(([label, key]) => [label, ...stats.map((d) => d[key])]),
+  }));
 }
 
 export interface Pearson { r: number; r2: number; n: number; t: number; p: number }

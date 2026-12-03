@@ -86,6 +86,10 @@ estatística (descritiva, Pearson, correlação cruzada e autocorrelação), FFT
 - A seta de recolher do explorador funciona sempre; o item ativo só é reaberto quando muda.
 - Escolhas dos diálogos lembradas (`ui/prefs.ts`, armazenamento local da janela): FFT, ajuste,
   correlações, histograma e PNG; Arquivo › Restaurar escolhas padrão dos diálogos apaga tudo.
+- Estatística descritiva em dois blocos lado a lado (“Posição” e “Média e dispersão”): medidas nas
+  linhas, uma coluna de valores por coluna de dados; em janela estreita o segundo bloco desce. Um só
+  “Copiar” leva os dois blocos como uma tabela (`descriptiveTables` em `core/stats.ts`; campo
+  opcional `ReportItem.sideBySide`). Relatórios já salvos ficam como estavam.
 
 ## Fase 4: mapas
 

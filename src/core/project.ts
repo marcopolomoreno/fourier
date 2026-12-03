@@ -35,8 +35,11 @@ export interface Sheet { kind: 'sheet'; id: string; name: string; columns: Colum
 export interface GraphItem { kind: 'graph'; id: string; name: string; graph: Graph }
 
 export interface ReportTable { title?: string; header: string[]; rows: (string | number)[][] }
-/** `source`: planilha ou gráfico analisado; o explorador põe o relatório sob ele. */
-export interface ReportItem { kind: 'report'; id: string; name: string; title: string; notes: string[]; tables: ReportTable[]; source?: string }
+/**
+ * `source`: planilha ou gráfico analisado; o explorador põe o relatório sob ele.
+ * `sideBySide`: as tabelas são blocos de uma só (mesmo cabeçalho), mostrados lado a lado.
+ */
+export interface ReportItem { kind: 'report'; id: string; name: string; title: string; notes: string[]; tables: ReportTable[]; source?: string; sideBySide?: boolean }
 
 export type Item = Sheet | GraphItem | ReportItem;
 

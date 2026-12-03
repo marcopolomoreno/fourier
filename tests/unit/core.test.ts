@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { compile, ExprError } from '../../src/core/expr';
+import { parseProject, serialize } from '../../src/core/fpj';
 import { fft, spectrum } from '../../src/core/fft';
 import { linearFit, polyFit } from '../../src/core/fit/linear';
 import { modelById, userModel } from '../../src/core/fit/models';
@@ -8,7 +9,8 @@ import { importText, splitUnits } from '../../src/core/importer';
 import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, bookTitle, refreshFormulas, sheetsInBook, type GraphItem, type ReportItem } from '../../src/core/project';
 import { defaultSeries, newGraph, newInset } from '../../src/plot/model';
 import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
-import { autocorrelation, crossCorrelation, descriptive, histogram, pearson } from '../../src/core/stats';
+import { autocorrelation, crossCorrelation, descriptive, descriptiveTables, histogram, pearson } from '../../src/core/stats';
+import { joinTables, tableTsv } from '../../src/ui/report';
 
 /** Ruído pseudoaleatório reprodutível (gaussiano aproximado). */
 function noise(seed: number) {
@@ -218,6 +220,28 @@ describe('estatística', () => {
     expect(d.q1).toBe(4);
     expect(d.q3).toBeCloseTo(5.5);
     expect(d.skewness).toBeCloseTo(0.8184875533567997, 10); // DISTORÇÃO do Excel
+  });
+  test('relatório descritivo: dois blocos, medidas nas linhas, copiados como uma tabela', () => {
+    const cols = [{ name: 'A', values: [1, 2, 3, 4, NaN] }, { name: 'B', values: [10, 20, 30, 40, 50] }];
+    const t = descriptiveTables(cols);
+    expect(t.map((b) => b.title)).toEqual(['Posição', 'Média e dispersão']);
+    for (const b of t) {
+      expect(b.header).toEqual(['Medida', 'A', 'B']);
+      expect(b.rows.length).toBe(7);
+    }
+    const all = joinTables(t);
+    const row = (label: string) => all.rows.find((r) => r[0] === label)!.slice(1);
+    expect(row('N')).toEqual([4, 5]);
+    expect(row('Vazias')).toEqual([1, 0]);
+    expect(row('Média')).toEqual([2.5, 30]);
+    expect(row('Máximo')).toEqual([4, 50]);
+    expect(tableTsv(all).trimEnd().split('\n').length).toBe(15); // cabeçalho + 14 medidas
+    // o campo opcional sobrevive ao .fpj
+    const p = newProject();
+    p.items.push({ kind: 'report', id: 'p1', name: 'Estatística', title: 't', notes: [], tables: t, sideBySide: true });
+    const back = parseProject(serialize(p)).items.at(-1) as ReportItem;
+    expect(back.sideBySide).toBe(true);
+    expect(back.tables).toEqual(t);
   });
   test('Pearson com valor-p', () => {
     const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];

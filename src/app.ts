@@ -206,7 +206,8 @@ export class App {
     if (!it || this.workspace.has(id)) return;
     const size = it.kind === 'graph'
       ? { w: Math.round(it.graph.width * 1.1 + 40), h: Math.round(it.graph.height * 1.1 + 40) }
-      : it.kind === 'sheet' ? { w: 600, h: 420 } : { w: 640, h: 460 };
+      : it.kind === 'sheet' ? { w: 600, h: 420 }
+      : { w: it.kind === 'report' && it.sideBySide ? 700 : 640, h: 460 };
     const body = this.workspace.open(id, it.kind, it.name, size, at);
     if (it.kind === 'sheet') {
       // planilha + faixa de abas embaixo (uma aba por planilha do projeto, como numa pasta de trabalho)

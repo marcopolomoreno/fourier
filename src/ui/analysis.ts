@@ -10,7 +10,7 @@ import { nonlinearFit } from '../core/fit/nonlinear';
 import type { FitResult } from '../core/fit/result';
 import { cleanData } from '../core/fit/result';
 import { columnTitle, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
-import { crossCorrelation, descriptive, histogram, pearson, type CorrNormalization } from '../core/stats';
+import { crossCorrelation, descriptive, descriptiveTables, histogram, pearson, type CorrNormalization } from '../core/stats';
 import { defaultSeries, isStacked, newGraph, newLayer } from '../plot/model';
 import { showError } from '../platform';
 import { buildFields, formDialog, modal, readNumber, type Field } from './dialogs';
@@ -353,16 +353,14 @@ function selectedNumeric(app: App, min: number, what: string): Column[] | null {
 export function descriptiveCommand(app: App): void {
   const cols = selectedNumeric(app, 1, 'a estatística descritiva');
   if (!cols) return;
-  const rows = cols.map((c) => {
-    const d = descriptive(c.values);
-    return [c.longName || c.name, d.n, d.mean, d.sd, d.se, d.min, d.q1, d.median, d.q3, d.max, d.range, d.sum, d.skewness, d.kurtosis, d.missing];
-  });
+  const tables = descriptiveTables(cols.map((c) => ({ name: c.longName || c.name, values: c.values })));
   app.beginChange();
   app.addReport({
     title: `Estatística descritiva — ${app.sheet!.name}`,
     notes: ['DP: desvio padrão amostral (n − 1). EP: erro padrão da média. Quartis por interpolação linear (como o QUARTIL.INC do Excel). Curtose: excesso (0 para a normal).'],
     source: app.sheet!.id,
-    tables: [{ header: ['Coluna', 'N', 'Média', 'DP', 'EP', 'Mínimo', 'Q1', 'Mediana', 'Q3', 'Máximo', 'Amplitude', 'Soma', 'Assimetria', 'Curtose', 'Vazias'], rows }],
+    tables,
+    sideBySide: true,
   }, 'Estatística', true);
   app.changed();
 }

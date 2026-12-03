@@ -203,6 +203,10 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .rep-section th, .rep-section td { border: 1px solid #ddd; padding: 3px 9px; text-align: left; white-space: nowrap; }
 .rep-section th { background: #f1f1f1; font-weight: 600; }
 .rep-section td.num { text-align: right; font-family: Menlo, monospace; font-size: 12px; }
+/* blocos lado a lado: a folha acompanha a janela (as notas quebram) e o bloco que não couber desce */
+.rep-page.side { width: fit-content; min-width: min-content; max-width: 980px; padding: 16px 18px 22px; }
+.rep-bar { margin: 12px 0 -6px; }
+.rep-blocks { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 20px; }
 
 /* ---------------- diálogos ---------------- */
 .modal-back { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .18); display: flex; align-items: flex-start; justify-content: center; padding-top: 8vh; }

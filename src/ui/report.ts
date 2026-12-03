@@ -14,12 +14,12 @@ export function tableTsv(t: ReportTable): string {
   return [t.header, ...t.rows.map((r) => r.map((c) => (typeof c === 'number' ? String(c) : c)))].map((r) => r.join('\t')).join('\n') + '\n';
 }
 
-export function tableElement(t: ReportTable): HTMLElement {
-  const wrap = document.createElement('section');
-  wrap.className = 'rep-section';
-  const head = document.createElement('div');
-  head.className = 'rep-head';
-  if (t.title) { const h = document.createElement('h3'); h.textContent = t.title; head.append(h); }
+/** Blocos de uma mesma tabela (mesmo cabeçalho) juntos de novo, para copiar de uma vez. */
+export function joinTables(tables: ReportTable[]): ReportTable {
+  return { header: tables[0]?.header ?? [], rows: tables.flatMap((t) => t.rows) };
+}
+
+function copyButton(t: ReportTable): HTMLButtonElement {
   const copy = document.createElement('button');
   copy.className = 'rep-copy';
   copy.textContent = 'Copiar';
@@ -28,7 +28,16 @@ export function tableElement(t: ReportTable): HTMLElement {
     try { await navigator.clipboard.writeText(tableTsv(t)); copy.textContent = 'Copiado'; setTimeout(() => (copy.textContent = 'Copiar'), 1200); }
     catch { copy.textContent = 'Falhou'; }
   });
-  head.append(copy);
+  return copy;
+}
+
+export function tableElement(t: ReportTable, withCopy = true): HTMLElement {
+  const wrap = document.createElement('section');
+  wrap.className = 'rep-section';
+  const head = document.createElement('div');
+  head.className = 'rep-head';
+  if (t.title) { const h = document.createElement('h3'); h.textContent = t.title; head.append(h); }
+  if (withCopy) head.append(copyButton(t));
   const table = document.createElement('table');
   const tr = document.createElement('tr');
   for (const h of t.header) { const th = document.createElement('th'); th.textContent = h; tr.append(th); }
@@ -56,9 +65,19 @@ export function renderReport(host: HTMLElement, r: ReportItem): void {
   h.textContent = r.title;
   frag.append(h);
   for (const n of r.notes) { const p = document.createElement('p'); p.className = 'rep-note'; p.textContent = n; frag.append(p); }
-  for (const t of r.tables) frag.append(tableElement(t));
+  if (r.sideBySide) {
+    const bar = document.createElement('div');
+    bar.className = 'rep-head rep-bar';
+    bar.append(copyButton(joinTables(r.tables)));
+    const blocks = document.createElement('div');
+    blocks.className = 'rep-blocks';
+    for (const t of r.tables) blocks.append(tableElement(t, false));
+    frag.append(bar, blocks);
+  } else {
+    for (const t of r.tables) frag.append(tableElement(t));
+  }
   const page = document.createElement('div');
-  page.className = 'rep-page';
+  page.className = r.sideBySide ? 'rep-page side' : 'rep-page';
   page.append(frag);
   host.replaceChildren(page);
 }
