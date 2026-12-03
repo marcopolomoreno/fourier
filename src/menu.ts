@@ -13,6 +13,7 @@ export const COMMANDS: Record<string, Command[]> = {
   file: [
     C('new', 'Novo projeto', (a) => void a.newProjectCmd(), 'CmdOrCtrl+N'),
     C('open', 'Abrir projeto…', (a) => void a.open(), 'CmdOrCtrl+O'),
+    C('open-foreign', 'Abrir projeto de outro programa (.opj)…', (a) => void a.openForeign()),
     C('import', 'Importar dados (.txt, .csv)…', (a) => void a.importData(), 'CmdOrCtrl+I'),
     C('save', 'Salvar', (a) => void a.save(), 'CmdOrCtrl+S'),
     C('saveas', 'Salvar como…', (a) => void a.saveAs(), 'CmdOrCtrl+Shift+S'),

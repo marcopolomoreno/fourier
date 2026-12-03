@@ -8,9 +8,13 @@ export const inTauri = isTauri();
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const APP_NAME = 'Fourier';
 
+// no macOS o diálogo junta as extensões de todos os filtros e apaga o resto ("*" não libera nada)
 const PROJECT_FILTER = [{ name: 'Projeto do Fourier', extensions: ['fpj'] }];
+const FOREIGN_FILTER = [{ name: 'Projeto de outro programa de análise de dados (.opj)', extensions: ['opj', 'opju'] }];
+const OPEN_FILTER = [...PROJECT_FILTER, ...FOREIGN_FILTER];
 const DATA_FILTER = [
   { name: 'Dados em colunas (.txt, .csv, .dat)', extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },
+  ...FOREIGN_FILTER,
   { name: 'Todos os arquivos', extensions: ['*'] },
 ];
 
@@ -73,15 +77,24 @@ export async function writeBytes(path: string, contents: Uint8Array): Promise<vo
   await invoke('write_file_bytes', { path, contents: Array.from(contents) });
 }
 
+/** Projeto do Fourier (.fpj) ou de outro programa (.opj). */
 export async function pickOpenProject(): Promise<string | null> {
-  if (!inTauri) return pickWeb('.fpj');
+  if (!inTauri) return pickWeb('.fpj,.opj,.opju');
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const r = await open({ multiple: false, directory: false, filters: PROJECT_FILTER });
+  const r = await open({ multiple: false, directory: false, filters: OPEN_FILTER });
+  return typeof r === 'string' ? r : null;
+}
+
+/** Projeto de outro programa de análise de dados (.opj). */
+export async function pickOpenForeign(): Promise<string | null> {
+  if (!inTauri) return pickWeb('.opj,.opju');
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const r = await open({ multiple: false, directory: false, filters: FOREIGN_FILTER });
   return typeof r === 'string' ? r : null;
 }
 
 export async function pickImport(): Promise<string[]> {
-  if (!inTauri) { const r = await pickWeb('.txt,.csv,.dat,.tsv,.prn,.asc,text/plain'); return r ? [r] : []; }
+  if (!inTauri) { const r = await pickWeb('.txt,.csv,.dat,.tsv,.prn,.asc,.opj,.opju,text/plain'); return r ? [r] : []; }
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: true, directory: false, filters: DATA_FILTER });
   return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];

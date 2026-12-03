@@ -5,6 +5,7 @@
 import { buildGrid, MAX_LEVELS, PALETTE_LABEL, type PaletteName } from './core/colormap';
 import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
+import { opjKind, opjToProject, readOpj } from './core/opj';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
   bookOf, bookTitle, columnTitle, errFor, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
@@ -20,7 +21,7 @@ import { renderGraph, type MapData, type Resolver } from './plot/render';
 import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
 import {
-  APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenProject,
+  APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenForeign, pickOpenProject,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { contextMenu, formDialog, type Field, type MenuItem } from './ui/dialogs';
@@ -44,6 +45,8 @@ type View =
 export class App {
   project: Project = newProject();
   path: string | null = null;
+  /** Arquivo de outro programa de onde veio o projeto (ainda não salvo como .fpj). */
+  private importedFrom: string | null = null;
   dirty = false;
   /** Item da janela ativa (a da frente). */
   current: string | null = null;
@@ -167,7 +170,7 @@ export class App {
         : '<p>Projeto vazio.</p><p>Importe um arquivo de dados (⌘I) ou crie uma planilha.</p>';
     }
     document.body.dataset.view = it?.kind ?? 'none';
-    const name = this.path ? baseName(this.path) : 'Sem título';
+    const name = this.path ? baseName(this.path) : this.importedFrom ? `${baseName(this.importedFrom)} (importado)` : 'Sem título';
     void setTitle(`${name}${this.dirty ? ' — editado' : ''} — ${APP_NAME}`);
   }
 
@@ -680,6 +683,7 @@ export class App {
     this.closeAllWindows(true);
     this.project = newProject();
     this.path = null;
+    this.importedFrom = null;
     this.undoStack = [];
     this.redoStack = [];
     this.add(newSheet(this.project, 'Planilha'));
@@ -703,18 +707,50 @@ export class App {
   async open(): Promise<void> {
     if (!(await this.confirmDiscard())) return;
     const path = await pickOpenProject();
-    if (path) await this.openPath(path, true);
+    if (path && /\.opju?$/i.test(path)) await this.openForeignPath(path);
+    else if (path) await this.openPath(path, true);
   }
 
-  /** Abre arquivos vindos do Finder ou arrastados: .fpj abre o projeto; o resto é importado. */
+  /** Abre um projeto de outro programa de análise de dados (.opj) como projeto novo. */
+  async openForeign(): Promise<void> {
+    if (!(await this.confirmDiscard())) return;
+    const path = await pickOpenForeign();
+    if (path) await this.openForeignPath(path);
+  }
+
+  /** Abre arquivos vindos do Finder ou arrastados: .fpj ou .opj abre o projeto; o resto é importado. */
   async openMany(paths: string[]): Promise<void> {
-    const projects = paths.filter((p) => /\.fpj$/i.test(p));
-    const data = paths.filter((p) => !/\.fpj$/i.test(p));
+    const isProject = (p: string) => /\.(fpj|opju?)$/i.test(p);
+    const projects = paths.filter(isProject);
+    const data = paths.filter((p) => !isProject(p));
     if (projects.length) {
       if (!(await this.confirmDiscard())) return;
-      await this.openPath(projects[0], true);
+      if (/\.fpj$/i.test(projects[0])) await this.openPath(projects[0], true);
+      else await this.openForeignPath(projects[0]);
     }
     if (data.length) await this.importPaths(data);
+  }
+
+  /** Lê o .opj e o troca pelo projeto atual (já confirmado); abre a primeira planilha e o relatório. */
+  private async openForeignPath(path: string): Promise<void> {
+    try {
+      const p = opjToProject(readOpj(await readBytes(path)), baseName(path));
+      this.project = p;
+      this.path = null;
+      this.importedFrom = path;
+      this.dirty = false;
+      this.undoStack = [];
+      this.redoStack = [];
+      this.restoreLayout();
+      // o relatório fica atrás; na frente, o primeiro gráfico (ou a primeira planilha)
+      const first = p.items.find((i) => i.kind === 'graph') ?? p.items.find((i) => i.kind === 'sheet');
+      const report = p.items.find((i) => i.kind === 'report');
+      if (report) this.select(report.id);
+      if (first) this.select(first.id);
+      this.status(`${baseName(path)} importado; salve como projeto do Fourier (.fpj) para guardar as alterações`);
+    } catch (e) {
+      await showError(`Não foi possível abrir ${baseName(path)}:\n${(e as Error).message}`);
+    }
   }
 
   private async openPath(path: string, confirmed: boolean): Promise<void> {
@@ -723,6 +759,7 @@ export class App {
       const p = parseProject(decodeText(await readBytes(path)));
       this.project = p;
       this.path = path;
+      this.importedFrom = null;
       this.dirty = false;
       this.undoStack = [];
       this.redoStack = [];
@@ -738,7 +775,7 @@ export class App {
   }
 
   async saveAs(): Promise<boolean> {
-    const path = await pickSaveProject(this.path ?? 'Projeto.fpj');
+    const path = await pickSaveProject(this.path ?? (this.importedFrom ? baseName(this.importedFrom).replace(/\.[^.]+$/, '.fpj') : 'Projeto.fpj'));
     if (!path) return false;
     return this.writeTo(path);
   }
@@ -747,6 +784,7 @@ export class App {
     try {
       await writeText(path, serialize({ ...this.project, layout: this.workspace.layout() }));
       this.path = path;
+      this.importedFrom = null;
       this.dirty = false;
       this.refresh();
       this.status(`Salvo em ${baseName(path)}`);
@@ -762,13 +800,32 @@ export class App {
     if (paths.length) await this.importPaths(paths);
   }
 
-  /** Importa cada arquivo numa planilha nova (ou na atual, se estiver vazia). */
+  /**
+   * Importa cada arquivo numa planilha nova (ou na atual, se estiver vazia). Um projeto de outro
+   * programa (.opj, reconhecido pelo conteúdo) não é texto: abre como projeto.
+   */
   async importPaths(paths: string[]): Promise<void> {
-    this.beginChange();
-    let last: Sheet | null = null;
+    const texts: { path: string; bytes: Uint8Array }[] = [];
+    let foreign: string | null = null;
     for (const path of paths) {
       try {
-        const r = importText(decodeText(await readBytes(path)));
+        const bytes = await readBytes(path);
+        if (opjKind(bytes)) foreign ??= path;
+        else texts.push({ path, bytes });
+      } catch (e) {
+        await showError(`Não foi possível importar ${baseName(path)}:\n${(e as Error).message}`);
+      }
+    }
+    if (texts.length) await this.importTexts(texts);
+    if (foreign && (await this.confirmDiscard())) await this.openForeignPath(foreign);
+  }
+
+  private async importTexts(files: { path: string; bytes: Uint8Array }[]): Promise<void> {
+    this.beginChange();
+    let last: Sheet | null = null;
+    for (const { path, bytes } of files) {
+      try {
+        const r = importText(decodeText(bytes));
         const name = baseName(path).replace(/\.[^.]+$/, '');
         const cur = this.sheet;
         const empty = cur && cur.columns.every((c) => c.values.length === 0 && !c.longName);

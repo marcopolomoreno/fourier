@@ -3,7 +3,8 @@
 Cada fase termina com algo que se usa, com testes passando e commits pequenos. Escopo combinado
 com o usuário em 2026-12-02: gráficos básicos (os que aparecem nos artigos dele), ajustes básicos,
 estatística (descritiva, Pearson, correlação cruzada e autocorrelação), FFT; dados em `.txt` e
-`.csv`; começar do zero (sem abrir `.opju`); vai ser usado também por alunos.
+`.csv`; começar do zero (sem abrir `.opju`); vai ser usado também por alunos. Em 2026-12-03 o
+usuário pediu para abrir os projetos do outro programa (ver “Projetos de outro programa”).
 
 ## Fase 1: o essencial do dia a dia
 
@@ -135,6 +136,37 @@ vizinhos). Cascata 3D ficou de fora.
      frente e de lado e “Vista 3D (ângulos)…”; t, x, y e z na barra de estado junto à curva.
   Fora: eixos log, barras de erro, ajustes, faixas, gráfico inserido e vários painéis em 3D.
   Para depois, se pedido: estilo com três eixos saindo da origem.
+
+## Projetos de outro programa (.opj, .opju)
+
+Pedido em 2026-12-03: a dor principal é não poder ver no Mac os gráficos que colaboradores mandam
+do Windows. Licença do Fourier passou a GPL-3 (D7) para seguir a liborigin, que lê o `.opj`.
+O arquivo vira um projeto do Fourier comum (editável, salvo em `.fpj`); gravar de volta no formato
+do outro programa está fora. Na interface, “projeto de outro programa”, sem citar a marca.
+
+1. Planilhas do `.opj`. **Feito** (`core/opj.ts`: `readOpj` lê blocos, colunas, papéis, valores
+   numéricos e de texto, nome longo, unidade, comentário e a ordem das colunas na planilha;
+   `richFromOpj` converte `\g(d)\-(21)` em `δ_{21}`; `opjToProject` monta as planilhas, pastas
+   com várias abas e um relatório “Importação” com o que ficou de fora). Arquivo › Abrir projeto de
+   outro programa (.opj)…, ou arrastar o arquivo para a janela. Conferido nos 30 `.opj` do usuário;
+   `OPJ_AMOSTRAS=<pasta> npm test` roda o teste sobre uma pasta de arquivos reais (fora do git).
+2. Gráficos do `.opj`. **Feito**: `readOpj` lê página, camadas (retângulo, faixas e escala dos
+   eixos, ticks, grade, tamanhos de fonte), curvas (colunas pela posição do conjunto de dados,
+   tipo, cor, espessura, traço, símbolo), títulos dos eixos, legenda e textos; `opjToProject` monta
+   os gráficos ligados às colunas das planilhas, com o mesmo tamanho de página (unidade = 1/600 pol.,
+   conferido com um EPS exportado pelo outro programa). Duas camadas no mesmo retângulo com o X
+   ligado viram o eixo Y da direita; camadas uma embaixo da outra viram painéis empilhados; texto
+   vertical à esquerda vira título do Y; curva de barras de erro vira o erro da curva anterior;
+   `%(?X)`, `%(1)`, `\l(2.1)` são resolvidos. A página cresce um pouco quando os títulos não cabem
+   (o Fourier espaça números e títulos mais que o original). Ao abrir, o primeiro gráfico fica na
+   frente. Conferido nos 25 `.opj` do usuário (Seminários, Pesquisa), sem curvas perdidas.
+   Fica de fora, por falta no motor de gráficos (pedir antes, D2): cor dos eixos, legenda sem
+   moldura e transparente (a do Fourier é branca e cobre pontos), textos girados fora do Y,
+   linhas, setas e figuras desenhadas, eixo escondido de um lado, ticks “nenhum”.
+3. `.opju`: investigação com prazo. Mesmas estruturas do `.opj` numa codificação compacta; os
+   números parecem guardados como diferença do anterior; cada gráfico tem uma miniatura PNG
+   200×153. Se não der, mostrar ao menos as miniaturas.
+4. Matrizes (mapas), ligadas à Fase 4, etapa 2.
 
 ## Fase 5: distribuição
 
