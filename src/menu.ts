@@ -4,6 +4,7 @@
 import type { App } from './app';
 import { inTauri, isMac } from './platform';
 import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
+import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
 
 export interface Command { id: string; text: string; accel?: string; run(app: App): void }
 
@@ -51,6 +52,11 @@ export const COMMANDS: Record<string, Command[]> = {
     C('plot-traj', 'Trajetória 2D…', (a) => void a.plotTrajectory()),
     C('plot-traj3', 'Trajetória 3D…', (a) => void a.plotTrajectory(true)),
     C('add-to-graph', 'Adicionar colunas a um gráfico…', (a) => void a.addToGraph()),
+    C('tpl', 'Modelo de gráfico…', (a) => void templateCommand(a)),
+    C('tpl-new', 'Novo gráfico a partir de modelo…', (a) => void newFromTemplateCommand(a)),
+    C('tpl-apply', 'Aplicar modelo…', (a) => void applyTemplateCommand(a)),
+    C('tpl-save', 'Salvar como modelo…', (a) => void saveTemplateCommand(a)),
+    C('tpl-manage', 'Modelos de gráfico…', (a) => void manageTemplatesCommand(a)),
     C('reader', 'Leitor de dados (liga/desliga)', (a) => a.toggleDataReader()),
     C('rescale', 'Reescalar (automático)', (a) => a.rescale(), 'CmdOrCtrl+R'),
     C('axis-x', 'Eixo X…', (a) => void a.axisDialog(0, 'x')),
@@ -130,7 +136,7 @@ async function installNativeMenu(app: App): Promise<void> {
         items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
       }),
       await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
-      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
+      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
       await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
       await Submenu.new({
         text: 'Janela',

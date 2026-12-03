@@ -121,6 +121,37 @@ export async function pickExport(defaultPath: string, ext: 'png' | 'svg' | 'pdf'
   return r.toLowerCase().endsWith(`.${ext}`) ? r : `${r}.${ext}`;
 }
 
+// ---------------------------------------------------------------- modelos de gráfico
+
+const TEMPLATES_KEY = 'fourier.templates';
+const TEMPLATE_FILTER = [{ name: 'Modelo de gráfico do Fourier', extensions: ['fpt'] }];
+
+/** O texto da biblioteca de modelos do usuário (na pasta de dados do app); null se ainda não há. */
+export async function readTemplateStore(): Promise<string | null> {
+  if (!inTauri) return localStorage.getItem(TEMPLATES_KEY);
+  return invoke<string | null>('read_templates');
+}
+
+export async function writeTemplateStore(contents: string): Promise<void> {
+  if (!inTauri) return localStorage.setItem(TEMPLATES_KEY, contents);
+  await invoke('write_templates', { contents });
+}
+
+export async function pickOpenTemplate(): Promise<string | null> {
+  if (!inTauri) return pickWeb('.fpt');
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const r = await open({ multiple: false, directory: false, filters: TEMPLATE_FILTER });
+  return typeof r === 'string' ? r : null;
+}
+
+export async function pickSaveTemplate(defaultPath: string): Promise<string | null> {
+  if (!inTauri) return `web:${defaultPath}`;
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const r = await save({ defaultPath, filters: TEMPLATE_FILTER });
+  if (!r) return null;
+  return /\.fpt$/i.test(r) ? r : `${r}.fpt`;
+}
+
 // ---------------------------------------------------------------- diálogos
 
 /** Alterações não salvas: Salvar (padrão), Não salvar ou Cancelar. */

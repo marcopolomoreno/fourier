@@ -37,6 +37,9 @@ pasta do projeto (`origin/`) é só local.
 | D6 | **Explorador do projeto** à esquerda e, à direita, uma **área de trabalho com janelas internas** (`ui/workspace.ts`): cada item abre numa janela que se move, redimensiona, maximiza e fecha; lado a lado e cascata; as janelas abertas são salvas no `.fpj` (campo opcional `layout`). Pedido do usuário em 2026-12-02 | Ver várias planilhas e gráficos ao mesmo tempo, como nos programas clássicos | Um item por vez (versão anterior); tela dividida |
 | D7 | Licença **GPL-3.0-or-later** (arquivo `LICENSE`), escolhida pelo usuário em 2026-12-03 | O leitor de `.opj` (`core/opj.ts`) segue a liborigin (GPL-3), que documenta o formato | Implementação própria por engenharia reversa (mais lenta, menos completa) |
 
+Modelos de gráfico ficam fora do projeto, em JSON versionado próprio: a biblioteca do usuário
+(`modelos.json`, na pasta de dados do app) e o arquivo avulso `.fpt`.
+
 Mudar D2, D3 ou D5 é decisão grande: **perguntar antes**.
 
 ## Arquitetura
@@ -55,8 +58,10 @@ src/
              painter.ts + canvas.ts + svg.ts + pdf.ts (PDF vetorial, fontes padrão sem embutir)
              png.ts (imagem dos mapas de cor no SVG)  trajectory.ts (trajetórias)
              projection.ts + render3d.ts (vista 3D)  draw.ts (texto rico e símbolos)
+             template.ts (modelos de gráfico: extrair, preencher, aplicar; arquivo .fpt)
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts
              dialogs.ts (janelas de opções móveis, com Aplicar)  formstate.ts e fontfields.ts (sem DOM)
+             templates.ts (janelas dos modelos)  templatestore.ts (biblioteca do usuário)
 src-tauri/   Rust fino: ler/gravar arquivos, arquivos abertos pelo Finder
 tests/unit/  Vitest
 ```

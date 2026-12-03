@@ -9,7 +9,7 @@ import { opjKind, opjToProject } from './core/opj';
 import { readForeign } from './core/opju';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
-  bookOf, bookTitle, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
+  bookOf, bookTitle, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
@@ -21,6 +21,7 @@ import { FRONT_VIEW, normalizeView, SIDE_VIEW, TOP_VIEW } from './plot/projectio
 import { renderGraph, type MapData, type Resolver } from './plot/render';
 import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
+import { applyDefaults, defaultTemplate } from './plot/template';
 import {
   APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenForeign, pickOpenProject,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
@@ -31,6 +32,8 @@ import { resetPrefs } from './ui/prefs';
 import { Grid } from './ui/grid';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
+import { applyTemplateCommand, importTemplates, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand } from './ui/templates';
+import { templateLibrary } from './ui/templatestore';
 import { Workspace } from './ui/workspace';
 
 const UNDO_LIMIT = 40;
@@ -191,6 +194,12 @@ export class App {
     this.current = id;
     this.workspace.raise(id);
     this.updateChrome();
+  }
+
+  /** Dá a um gráfico recém-criado a aparência do modelo padrão, se houver um. */
+  styleNewGraph(g: Graph): void {
+    const t = defaultTemplate(templateLibrary());
+    if (t) applyDefaults(g, t);
   }
 
   private add(item: Item, select = true): void {
@@ -604,7 +613,8 @@ export class App {
 
   /** Menu de um item; `fromTab`: veio de uma aba da janela (duplicar vira, antes de tudo, duplicar a aba). */
   private itemMenu(id: string, x: number, y: number, fromTab = false): void {
-    const sheet = findItem(this.project, id)?.kind === 'sheet';
+    const kind = findItem(this.project, id)?.kind;
+    const sheet = kind === 'sheet';
     const dupWindow = { label: sheet ? 'Duplicar planilha (nova janela)' : 'Duplicar', action: () => this.duplicateItem(id) };
     const dupTab = { label: fromTab ? 'Duplicar aba' : 'Duplicar como aba', action: () => this.duplicateItem(id, 'tab') };
     contextMenu(x, y, [
@@ -612,6 +622,11 @@ export class App {
       ...(sheet ? (fromTab ? [dupTab, dupWindow] : [dupWindow, dupTab]) : [dupWindow]),
       ...(this.inFolder(id) ? [{ label: 'Tirar da pasta', action: () => this.moveSheet(id, null) }] : []),
       ...(this.workspace.has(id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(id) }] : [{ label: 'Abrir janela', action: () => this.select(id) }]),
+      ...(kind === 'graph' ? [
+        { separator: true, label: '' },
+        { label: 'Salvar como modelo…', action: () => { this.select(id); void saveTemplateCommand(this); } },
+        { label: 'Aplicar modelo…', action: () => { this.select(id); void applyTemplateCommand(this); } },
+      ] : []),
       { separator: true, label: '' },
       { label: fromTab ? 'Apagar aba' : sheet ? 'Apagar planilha' : 'Apagar', action: () => void this.deleteItem(id) },
     ]);
@@ -772,7 +787,10 @@ export class App {
   async openMany(paths: string[]): Promise<void> {
     const isProject = (p: string) => /\.(fpj|opju?)$/i.test(p);
     const projects = paths.filter(isProject);
-    const data = paths.filter((p) => !isProject(p));
+    const isTemplate = (p: string) => /\.fpt$/i.test(p);
+    const data = paths.filter((p) => !isProject(p) && !isTemplate(p));
+    const templates = paths.filter(isTemplate);
+    if (templates.length) await importTemplates(this, templates);
     if (projects.length) {
       if (!(await this.confirmDiscard())) return;
       if (/\.fpj$/i.test(projects[0])) await this.openPath(projects[0], true);
@@ -1108,6 +1126,7 @@ export class App {
       { label: 'Mapa de cor (X, Y, Z)…', action: () => void this.plotMap() },
       { label: 'Trajetória 2D (t, x, y)…', action: () => void this.plotTrajectory() },
       { label: 'Trajetória 3D (t, x, y, z)…', action: () => void this.plotTrajectory(true) },
+      { label: 'Gráfico a partir de modelo…', action: () => void newFromTemplateCommand(this) },
     ];
     contextMenu(x, y, items);
   }
@@ -1191,6 +1210,7 @@ export class App {
     setLayerMap(layer, map);
     layer.xAxis.title = columnTitle(col(map.ref.x));
     layer.yAxis.title = columnTitle(col(map.ref.y));
+    this.styleNewGraph(g);
     this.add({ kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, 'Mapa'), graph: g });
     this.changed();
   }
@@ -1318,6 +1338,7 @@ export class App {
     if (r.z) setLayer3d(layer, columnTitle(col(r.z)));
     if (r.equal) layer.equalScale = true;
     if (r.shadows) layer.view3d!.shadows = true;
+    this.styleNewGraph(g);
     this.add({ kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, three ? 'Trajetória 3D' : 'Trajetória'), graph: g });
     this.changed();
   }
@@ -1546,14 +1567,7 @@ export class App {
   private seriesFromSelection(kind: SeriesKind, start: number, from = this.selection()): { series: Series[]; xCol: Column | null } | null {
     const s = from.sheet;
     if (!s) return null;
-    let cols = from.picked;
-    let ys = cols.filter((c) => c.role === 'Y');
-    if (ys.length === 0 && cols.length === 1 && cols[0].role !== 'X') ys = cols;
-    if (ys.length === 0) {
-      // nada selecionado: todas as Y da planilha
-      cols = s.columns;
-      ys = s.columns.filter((c) => c.role === 'Y' && c.values.length);
-    }
+    const ys = selectedY(s, from.picked);
     if (ys.length === 0) { void showError('Selecione uma ou mais colunas Y para fazer o gráfico.'); return null; }
     const series = ys.map((y, k) => {
       const x = xFor(s, y);
@@ -1591,6 +1605,7 @@ export class App {
     const firstY = s.columns.find((c) => c.id === r.series[0].ref!.y)!;
     layer.yAxis.title = columnTitle(firstY);
     layer.legend.show = r.series.length > 1;
+    this.styleNewGraph(g);
     const item: GraphItem = { kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, 'Gráfico'), graph: g };
     this.add(item);
     this.changed();
@@ -1743,6 +1758,8 @@ export class App {
         { label: 'Legenda…', action: () => void this.legendDialog(at3d) },
         { label: 'Página e fontes…', action: () => void this.graphDialog() },
         { separator: true, label: '' },
+        ...this.templateItems(),
+        { separator: true, label: '' },
         ...this.exportItems(),
       );
       contextMenu(x, y, items);
@@ -1761,9 +1778,19 @@ export class App {
       { label: 'Página e fontes…', action: () => void this.graphDialog() },
       { label: 'Painéis e rótulos…', action: () => void this.panelsDialog() },
       { separator: true, label: '' },
+      ...this.templateItems(),
+      { separator: true, label: '' },
       ...this.exportItems(),
     );
     contextMenu(x, y, items);
+  }
+
+  private templateItems(): MenuItem[] {
+    return [
+      { label: 'Salvar como modelo…', action: () => void saveTemplateCommand(this) },
+      { label: 'Aplicar modelo…', action: () => void applyTemplateCommand(this) },
+      { label: 'Modelos de gráfico…', action: () => void manageTemplatesCommand(this) },
+    ];
   }
 
   private exportItems(): MenuItem[] {
@@ -2513,6 +2540,7 @@ export class App {
       return s;
     });
     l.legend.show = yis.length > 1;
+    this.styleNewGraph(g);
     const item: GraphItem = { kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, name), graph: g };
     this.add(item);
     return item;

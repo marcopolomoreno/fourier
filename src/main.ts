@@ -1,7 +1,8 @@
 import './styles.css';
 import { App } from './app';
 import { commandById, installMenus } from './menu';
-import { isMac, onCloseRequested, onDropFiles, onOpenFiles } from './platform';
+import { isMac, onCloseRequested, onDropFiles, onOpenFiles, showError } from './platform';
+import { loadTemplates } from './ui/templatestore';
 
 const $ = (id: string) => document.getElementById(id)!;
 document.body.classList.toggle('mac', isMac);
@@ -14,6 +15,8 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>('#toolbar [data-c
 }
 
 void installMenus(app);
+// lidos logo: o modelo padrão vale já para o primeiro gráfico
+void loadTemplates().catch((e: Error) => showError(`Modelos de gráfico: ${e.message}`));
 void onCloseRequested(() => app.confirmDiscard(), () => app.dirty);
 void onOpenFiles((paths) => void app.openMany(paths));
 void onDropFiles((paths) => void app.openMany(paths));

@@ -268,6 +268,7 @@ function applyFit(app: App, s: Source, f: FitResult, o: ApplyOpts): void {
     l.series.push(data);
     l.xAxis.title = s.xTitle;
     l.yAxis.title = s.yTitle;
+    app.styleNewGraph(g);
     target = { kind: 'graph', id: uid(app.project, 'g'), name: uniqueGraphName(app), graph: g };
     app.project.items.push(target);
   }
@@ -326,6 +327,9 @@ function addResiduals(app: App, gi: GraphItem, layerIdx: number, s: Source, f: F
     rl.legend.show = false;
     rl.yAxis.title = 'Resíduo';
     rl.xAxis = structuredClone(main.xAxis); // no empilhamento, o X da camada de baixo vale para as duas
+    // os ticks e as fontes acompanham o painel dos dados
+    const { ticks, minor, tickFont, titleFont } = main.yAxis;
+    Object.assign(rl.yAxis, structuredClone({ ticks, minor, ...(tickFont ? { tickFont } : {}), ...(titleFont ? { titleFont } : {}) }));
     g.layers.push(rl);
     g.stack = { weights: [3, 1], gap: 8 };
     g.height = Math.round(g.height * 1.25);

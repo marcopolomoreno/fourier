@@ -226,7 +226,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .form-row.check { display: flex; gap: 8px; padding-left: 160px; }
 .form-label { text-align: right; color: #333; }
 .form-hint { grid-column: 2; font-size: 11px; color: var(--muted); margin-top: -2px; }
-.form input[type=text], .form select, .fit-params input[type=text] {
+.form input[type=text], .form select, .fit-params input[type=text], .tpl-row input {
   height: 26px; padding: 2px 7px; border: 1px solid #bdbdbd; border-radius: 5px; background: #fff; font: inherit;
   -webkit-user-select: text; user-select: text;
 }
@@ -249,6 +249,12 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .form > .form-note.mono { padding-left: 160px; }
 /* os textos de ajuda quebram na largura dos campos, em vez de alargar a janela */
 .dlg .form-note:not(.mono), .dlg .form-hint { width: 0; min-width: 100%; }
+/* lista de modelos de gráfico: nome (editável) e ações */
+.tpl { min-width: 430px; }
+.tpl-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.tpl-row input { flex: 1; min-width: 0; }
+.tpl-row button { padding: 3px 10px; border: 1px solid #b5b5b5; border-radius: 6px; background: #fff; white-space: nowrap; }
+.tpl-row button.on { border-color: var(--accent); color: var(--accent); }
 
 /* ---------------- menu de contexto ---------------- */
 .ctx-menu {

@@ -33,6 +33,31 @@ fn write_atomic(path: &str, contents: &[u8]) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| format!("{path}: {e}"))
 }
 
+/// Biblioteca de modelos de gráfico, na pasta de dados do app (vale para todos os projetos).
+fn templates_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_data_dir().map(|d| d.join("modelos.json")).map_err(|e| e.to_string())
+}
+
+/// O texto da biblioteca; `None` se ainda não há nenhuma.
+#[tauri::command]
+fn read_templates(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = templates_path(&app)?;
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+#[tauri::command]
+fn write_templates(app: tauri::AppHandle, contents: String) -> Result<(), String> {
+    let path = templates_path(&app)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    write_atomic(&path.to_string_lossy(), contents.as_bytes())
+}
+
 /// Devolve (e esvazia) a lista de arquivos abertos pelo sistema.
 #[tauri::command]
 fn take_opened_files(state: tauri::State<OpenedFiles>) -> Vec<String> {
@@ -44,7 +69,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(OpenedFiles::default())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file_bytes, write_text_file, write_file_bytes, take_opened_files])
+        .invoke_handler(tauri::generate_handler![read_file_bytes, write_text_file, write_file_bytes, take_opened_files, read_templates, write_templates])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Fourier")
         .run(|app, event| {

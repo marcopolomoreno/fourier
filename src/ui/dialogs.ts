@@ -40,6 +40,8 @@ export interface WindowOptions {
   sync?(): boolean;
   /** Item do projeto que a janela edita: fechar a janela dele fecha esta. */
   owner?: string;
+  /** O foco começa no botão principal, não no primeiro campo (listas, onde digitar renomearia). */
+  focusButtons?: boolean;
 }
 
 interface OpenWindow { box: HTMLElement; owner?: string; sync?(): boolean; cancel(): void }
@@ -153,7 +155,7 @@ export function dialogWindow(title: string, body: HTMLElement, buttons: WindowBu
     document.body.append(box);
     place(box);
     draggable(box, head);
-    const first = main.querySelector<HTMLElement>('input:not([type=checkbox]), select, textarea');
+    const first = opts.focusButtons ? null : main.querySelector<HTMLElement>('input:not([type=checkbox]), select, textarea');
     (first ?? bar.querySelector<HTMLElement>('button.primary') ?? box).focus({ preventScroll: true });
     if (first instanceof HTMLInputElement) first.select();
   });
@@ -276,6 +278,8 @@ export interface EditSpec {
   apply(v: Values, touched: Set<string>): void;
   /** A janela cria algo: o primeiro Aplicar (ou OK) vale mesmo sem nada mexido. */
   creating?: boolean;
+  /** A janela faz uma ação (aplicar um modelo): Aplicar vale sempre, mesmo repetido. */
+  repeatable?: boolean;
 }
 
 /**
@@ -318,9 +322,9 @@ export function editDialog(spec: EditSpec): Promise<void> {
   };
 
   /** Valida e grava; falso se há erro (a janela continua aberta, com a mensagem). */
-  const commit = (): boolean => {
+  const commit = (force: boolean): boolean => {
     const touched = touchedKeys(shownIn(form.inputs), base);
-    if (!pending && touched.size === 0) { err.textContent = ''; return true; }
+    if (!force && !pending && touched.size === 0) { err.textContent = ''; return true; }
     const v = form.values();
     const msg = problem(fields, v, spec.validate);
     err.textContent = msg ?? '';
@@ -340,7 +344,7 @@ export function editDialog(spec: EditSpec): Promise<void> {
     sync: () => busy || reload(true),
     onButton: (b) => {
       if (b === 'cancel') return true;
-      if (!commit()) return false;
+      if (!commit(b === 'apply' && !!spec.repeatable)) return false;
       if (b === 'ok') return true;
       return !reload(false); // aplicado: a janela fica, a não ser que o editado tenha sido removido
     },

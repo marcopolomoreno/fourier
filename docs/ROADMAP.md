@@ -104,6 +104,14 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
   página); textos livres escolhem a família (`ui/fontfields.ts`, `textFont` em `plot/model.ts`).
   Campos opcionais: a versão do `.fpj` continua 1. No PDF, sem fontes embutidas, Georgia e Palatino
   saem como Times, e Verdana e Arial como Helvetica; PNG e SVG mantêm o nome escolhido.
+- (2026-12-03) Modelos de gráfico (`plot/template.ts`): um gráfico sem os dados (página, fontes,
+  painéis, rótulos, inseridos, eixos, aparência das curvas, legenda, faixas, cores do mapa, vista
+  3D). “Salvar como modelo” (títulos, limites e textos livres são opcionais), “Novo gráfico a partir
+  de modelo” (as colunas preenchem os lugares; as que sobram copiam o estilo da última curva),
+  “Aplicar modelo” (aparência, sem criar nem apagar curvas ou painéis), modelo padrão (página,
+  fontes e ticks dos gráficos novos) e “Modelos de gráfico” (renomear, apagar, exportar e importar
+  `.fpt`). A biblioteca é do usuário, em `modelos.json` na pasta de dados do app. Curvas de ajuste e
+  painéis de resíduos não entram. Sem modelos prontos de fábrica (ficou para decidir depois).
 
 ## Fase 4: mapas
 

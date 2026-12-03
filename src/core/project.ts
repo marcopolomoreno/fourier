@@ -199,6 +199,17 @@ export function sameUnits(cols: Column[]): boolean {
   return !!u[0] && u.every((v) => v === u[0]);
 }
 
+/**
+ * Colunas Y de um gráfico feito com as colunas `picked` de uma planilha: as Y escolhidas, uma única
+ * coluna escolhida que não seja X ou, sem nada que sirva, todas as Y com dados.
+ */
+export function selectedY(sheet: Sheet, picked: Column[]): Column[] {
+  const ys = picked.filter((c) => c.role === 'Y');
+  if (ys.length) return ys;
+  if (picked.length === 1 && picked[0].role !== 'X') return picked;
+  return sheet.columns.filter((c) => c.role === 'Y' && c.values.length);
+}
+
 /** Coluna de erro associada a uma Y: a primeira yErr (ou xErr) logo depois, antes da próxima Y/X. */
 export function errFor(sheet: Sheet, col: Column, kind: 'yErr' | 'xErr'): Column | null {
   const i = sheet.columns.indexOf(col);
