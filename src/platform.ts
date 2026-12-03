@@ -10,7 +10,7 @@ export const APP_NAME = 'Fourier';
 
 // no macOS o diálogo junta as extensões de todos os filtros e apaga o resto ("*" não libera nada)
 const PROJECT_FILTER = [{ name: 'Projeto do Fourier', extensions: ['fpj'] }];
-const FOREIGN_FILTER = [{ name: 'Projeto de outro programa de análise de dados (.opj)', extensions: ['opj', 'opju'] }];
+const FOREIGN_FILTER = [{ name: 'Projeto de outro programa de análise de dados (.opj, .opju)', extensions: ['opj', 'opju'] }];
 const OPEN_FILTER = [...PROJECT_FILTER, ...FOREIGN_FILTER];
 const DATA_FILTER = [
   { name: 'Dados em colunas (.txt, .csv, .dat)', extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },

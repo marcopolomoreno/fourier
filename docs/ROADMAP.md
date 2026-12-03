@@ -163,9 +163,22 @@ do outro programa está fora. Na interface, “projeto de outro programa”, sem
    Fica de fora, por falta no motor de gráficos (pedir antes, D2): cor dos eixos, legenda sem
    moldura e transparente (a do Fourier é branca e cobre pontos), textos girados fora do Y,
    linhas, setas e figuras desenhadas, eixo escondido de um lado, ticks “nenhum”.
-3. `.opju`: investigação com prazo. Mesmas estruturas do `.opj` numa codificação compacta; os
-   números parecem guardados como diferença do anterior; cada gráfico tem uma miniatura PNG
-   200×153. Se não der, mostrar ao menos as miniaturas.
+3. `.opju`. **Feito** (`core/opju.ts`: `readForeign` escolhe o leitor pelo cabeçalho; `readOpju`
+   devolve o mesmo resultado do `readOpj`, e o resto do caminho é o mesmo). O formato não tem
+   descrição pública; o que se sabe: os registros são os blocos do `.opj` com fichas que encurtam
+   zeros e repetições; os números das colunas vêm comprimidos com FPC (Burtscher 2007) e os
+   valores repetidos só com os bytes altos; partes do arquivo (XML, às vezes um gráfico inteiro)
+   vêm em LZ4. A seção das colunas é lida em sequência; a das janelas é varrida registro a
+   registro, reconhecendo pastas, abas, colunas (papel, nome longo, unidade, comentário), gráficos,
+   camadas, curvas, eixos e anotações pelos mesmos offsets do `.opj`. Sparklines e gráficos e
+   tabelas de relatório de ajuste, guardados dentro das abas, ficam de fora. O relatório de
+   importação avisa que o formato é novo e pede para conferir com o original. Conferido nos 29
+   `.opju` do usuário (versão 4.3268) e nos 282 do acervo de testes do Altaxo (4.3380 e 4.3683,
+   só para conferência local, fora do repositório): 12 dos 14 pares `.opj`/`.opju` iguais; nos
+   outros 2 o erro é do leitor de `.opj` (colunas Single e inteiras). Testes com um `.opju`
+   sintético gerado no próprio teste (`tests/unit/opju.test.ts`).
+   Falta: matrizes do `.opju`; conferir gráficos de versões mais novas (o acervo só tem planilhas);
+   corrigir no leitor de `.opj` as colunas Single e inteiras.
 4. Matrizes (mapas), ligadas à Fase 4, etapa 2.
 
 ## Fase 5: distribuição

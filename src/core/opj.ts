@@ -138,7 +138,7 @@ export interface OpjFile {
 }
 
 /** Valor que o outro programa grava nas células vazias. */
-const MISSING = -1.23456789e-300;
+export const MISSING = -1.23456789e-300;
 
 const decoder = new TextDecoder('windows-1252');
 
@@ -191,10 +191,10 @@ class Reader {
   }
 }
 
-/** Leitura de campos dentro de um bloco (offsets fixos, little-endian). */
-class Block {
+/** Leitura de campos dentro de um bloco (offsets fixos, little-endian). Textos em windows-1252, salvo outro `dec`. */
+export class Block {
   readonly view: DataView;
-  constructor(readonly b: Uint8Array) { this.view = new DataView(b.buffer, b.byteOffset, b.byteLength); }
+  constructor(readonly b: Uint8Array, private readonly dec: TextDecoder = decoder) { this.view = new DataView(b.buffer, b.byteOffset, b.byteLength); }
   get length(): number { return this.b.length; }
   u8(o: number): number { return o < this.b.length ? this.b[o] : 0; }
   i16(o: number): number { return o + 2 <= this.b.length ? this.view.getInt16(o, true) : 0; }
@@ -207,13 +207,14 @@ class Block {
     let e = o;
     const lim = Math.min(this.b.length, o + max);
     while (e < lim && this.b[e] !== 0) e++;
-    return decoder.decode(this.b.subarray(o, e));
+    return this.dec.decode(this.b.subarray(o, e));
   }
 }
 
 // ---------------------------------------------------------------- estrutura intermediária
+// (usada também pelo leitor do formato novo, opju.ts)
 
-interface RawColumn {
+export interface RawColumn {
   /** Nome completo do conjunto de dados: Book1_A ou Book1_A@2. */
   dataset: string;
   name: string;
@@ -226,11 +227,11 @@ interface RawColumn {
 }
 
 /** `order`: ordem das colunas em cada aba, como a planilha as mostra (vem da janela). */
-interface RawBook { name: string; label: string; columns: RawColumn[]; sheetNames: string[]; order: RawColumn[][] }
+export interface RawBook { name: string; label: string; columns: RawColumn[]; sheetNames: string[]; order: RawColumn[][] }
 
-const ROLE_CODE: Record<number, OpjRole> = { 3: 'X', 0: 'Y', 5: 'Z', 6: 'xErr', 2: 'yErr', 4: 'L' };
+export const ROLE_CODE: Record<number, OpjRole> = { 3: 'X', 0: 'Y', 5: 'Z', 6: 'xErr', 2: 'yErr', 4: 'L' };
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 class Parser {
   private r: Reader;
@@ -293,25 +294,9 @@ class Parser {
     const dataset = h.str(this.fileVersion === 350 ? 0x57 : 0x58, 25);
     const firstRow = h.i32(0x1d);
     const lastRow = h.i32(0x21);
-    const us = dataset.lastIndexOf('_');
-    if (us < 0) {
-      // matriz (a função não tem dados para importar)
-      if (dataType !== 0x6081) {
-        const base = dataset.split('@')[0];
-        if (!this.matrices.some((m) => same(m.name, base))) this.matrices.push({ name: base, label: '' });
-      }
-      return null;
-    }
-    const bookName = dataset.slice(0, us);
-    let colName = dataset.slice(us + 1);
-    let sheet = 0;
-    const at = colName.lastIndexOf('@');
-    if (at >= 0) {
-      sheet = Math.max(0, parseInt(colName.slice(at + 1), 10) - 1 || 0);
-      colName = colName.slice(0, at);
-    }
-    let book = this.books.find((b) => same(b.name, bookName));
-    if (!book) { book = { name: bookName, label: '', columns: [], sheetNames: [], order: [] }; this.books.push(book); }
+    const place = placeDataset(this.books, this.matrices, dataset, dataType);
+    if (!place) return null;
+    const { book, colName, sheet } = place;
 
     const n = Math.floor(data.length / valueSize);
     const d = new Block(data);
@@ -447,52 +432,74 @@ class Parser {
 
   /** Curva de um gráfico: colunas (pela posição do conjunto de dados), tipo, linha, símbolo e cores. */
   private graphCurve(h: Block): OpjCurve {
-    const ds = (i: number) => this.datasets[i - 1]?.dataset ?? null;
-    const big = h.length > 0x143;
-    return {
-      type: h.u8(0x4c),
-      y: ds(h.u16(0x04)),
-      x: ds(h.u16(0x23)),
-      hidden: h.u8(0x26) === 33,
-      connect: h.u8(0x11),
-      lineStyle: h.u8(0x12),
-      lineWidth: h.u16(0x15) / 500,
-      symbol: h.u8(0x17),
-      interior: h.u8(0x18),
-      symbolSize: h.u16(0x19) / 500,
-      lineColor: big ? color(h, 0x16a) : null,
-      symbolColor: big ? color(h, 0x132) : null,
-    };
+    return graphCurve(h, (i) => this.datasets[i - 1]?.dataset ?? null);
   }
 
   /** Coluna da aba em leitura pelo nome (o arquivo guarda até 11 caracteres). */
   private findColumn(book: RawBook, name: string): RawColumn | undefined {
-    if (!name) return undefined;
-    return book.columns.find((c) => c.sheet === this.curLayer && c.name.slice(0, 11) === name.slice(0, 11))
-      ?? book.columns.find((c) => c.name.slice(0, 11) === name.slice(0, 11));
+    return findColumn(book, this.curLayer, name);
   }
 
   // ------------------------------------------------------------ resultado
 
   private sheets(): OpjSheet[] {
-    const out: OpjSheet[] = [];
-    for (const b of this.books) {
-      const nSheets = Math.max(1, ...b.columns.map((c) => c.sheet + 1));
-      for (let s = 0; s < nSheets; s++) {
-        const inSheet = b.columns.filter((c) => c.sheet === s);
-        if (!inSheet.length) continue;
-        const shown = (b.order[s] ?? []).filter((c, i, a) => c.sheet === s && a.indexOf(c) === i);
-        const cols = [...shown, ...inSheet.filter((c) => !shown.includes(c))];
-        out.push({
-          book: b.name,
-          bookLabel: b.label,
-          sheetName: b.sheetNames[s] ?? (nSheets > 1 ? `Sheet${s + 1}` : ''),
-          columns: cols.map((c) => ({ name: c.name, dataset: c.dataset, role: c.role, values: c.values, ...(c.text ? { text: c.text } : {}), ...splitComment(c.comment), ...(c.formula ? { formula: c.formula } : {}) })),
-        });
-      }
-    }
-    return out;
+    return assembleSheets(this.books);
   }
+}
+
+/**
+ * Pasta, nome da coluna e aba de um conjunto de dados (Book1_A, Book1_A@2). Sem `_` é uma matriz
+ * (anotada em `matrices`) ou uma função: devolve null.
+ */
+export function placeDataset(books: RawBook[], matrices: OpjWindow[], dataset: string, dataType: number): { book: RawBook; colName: string; sheet: number } | null {
+  const us = dataset.lastIndexOf('_');
+  if (us < 0) {
+    // matriz (a função não tem dados para importar)
+    if (dataType !== 0x6081) {
+      const base = dataset.split('@')[0];
+      if (base && !matrices.some((m) => same(m.name, base))) matrices.push({ name: base, label: '' });
+    }
+    return null;
+  }
+  const bookName = dataset.slice(0, us);
+  let colName = dataset.slice(us + 1);
+  let sheet = 0;
+  const at = colName.lastIndexOf('@');
+  if (at >= 0) {
+    sheet = Math.max(0, parseInt(colName.slice(at + 1), 10) - 1 || 0);
+    colName = colName.slice(0, at);
+  }
+  let book = books.find((b) => same(b.name, bookName));
+  if (!book) { book = { name: bookName, label: '', columns: [], sheetNames: [], order: [] }; books.push(book); }
+  return { book, colName, sheet };
+}
+
+/** Coluna de uma aba pelo nome (o arquivo antigo guarda até 11 caracteres). */
+export function findColumn(book: RawBook, sheet: number, name: string): RawColumn | undefined {
+  if (!name) return undefined;
+  return book.columns.find((c) => c.sheet === sheet && c.name.slice(0, 11) === name.slice(0, 11))
+    ?? book.columns.find((c) => c.name.slice(0, 11) === name.slice(0, 11));
+}
+
+/** Abas na ordem do arquivo, com as colunas na ordem em que a planilha as mostra. */
+export function assembleSheets(books: RawBook[]): OpjSheet[] {
+  const out: OpjSheet[] = [];
+  for (const b of books) {
+    const nSheets = Math.max(1, ...b.columns.map((c) => c.sheet + 1));
+    for (let s = 0; s < nSheets; s++) {
+      const inSheet = b.columns.filter((c) => c.sheet === s);
+      if (!inSheet.length) continue;
+      const shown = (b.order[s] ?? []).filter((c, i, a) => c.sheet === s && a.indexOf(c) === i);
+      const cols = [...shown, ...inSheet.filter((c) => !shown.includes(c))];
+      out.push({
+        book: b.name,
+        bookLabel: b.label,
+        sheetName: b.sheetNames[s] ?? (nSheets > 1 ? `Sheet${s + 1}` : ''),
+        columns: cols.map((c) => ({ name: c.name, dataset: c.dataset, role: c.role, values: c.values, ...(c.text ? { text: c.text } : {}), ...splitComment(c.comment), ...(c.formula ? { formula: c.formula } : {}) })),
+      });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- gráficos
@@ -524,7 +531,7 @@ function axisFrom(h: Block, o: number, minor: number, scale: number): OpjAxis {
 }
 
 /** Cabeçalho da camada de um gráfico: faixas dos eixos e retângulo na página. */
-function graphLayer(h: Block): OpjLayer {
+export function graphLayer(h: Block): OpjLayer {
   return {
     rect: rect(h, 0x71),
     x: axisFrom(h, 0x0f, 0x37, 0x38),
@@ -537,7 +544,7 @@ function graphLayer(h: Block): OpjLayer {
  * Parâmetros de um eixo, em seis blocos: grade secundária, grade principal, números de baixo
  * (ou da esquerda), linha de baixo, números de cima, linha de cima.
  */
-function axisParameter(a: OpjAxis, i: number, d: Block): void {
+export function axisParameter(a: OpjAxis, i: number, d: Block): void {
   const shown = d.u8(0x26) !== 0;
   if (i === 1) a.grid = shown;
   else if (i === 2 || i === 4) {
@@ -554,11 +561,30 @@ function axisParameter(a: OpjAxis, i: number, d: Block): void {
   }
 }
 
+/** Curva de um gráfico; `ds` dá o nome do conjunto de dados pela posição (1, 2, …) no arquivo. */
+export function graphCurve(h: Block, ds: (i: number) => string | null): OpjCurve {
+  const big = h.length > 0x143;
+  return {
+    type: h.u8(0x4c),
+    y: ds(h.u16(0x04)),
+    x: ds(h.u16(0x23)),
+    hidden: h.u8(0x26) === 33,
+    connect: h.u8(0x11),
+    lineStyle: h.u8(0x12),
+    lineWidth: h.u16(0x15) / 500,
+    symbol: h.u8(0x17),
+    interior: h.u8(0x18),
+    symbolSize: h.u16(0x19) / 500,
+    lineColor: big ? color(h, 0x16a) : null,
+    symbolColor: big ? color(h, 0x132) : null,
+  };
+}
+
 /** Nomes de anotações internas (fórmulas de eixos, informações guardadas, rótulos de caixa…). */
 const INTERNAL = /^(_|3D$|DelData$|[PSO][LRBT]$|[XY][12]T?$|VLine$|HLine$|vline$|hline$|ZCOLORS$|SPECTRUM|&0$|PIE)/;
 
 /** Anotação de uma camada de gráfico: título de eixo, legenda, texto livre ou figura. */
-function graphAnnotation(layer: OpjLayer, h: Block, d1: Block, d2: Block): void {
+export function graphAnnotation(layer: OpjLayer, h: Block, d1: Block, d2: Block): void {
   const name = h.str(0x46, 41);
   const kind = h.u8(0x02);
   if (name === 'X1' || name === 'X2') { layer.linkedX = true; return; }
@@ -579,16 +605,17 @@ function graphAnnotation(layer: OpjLayer, h: Block, d1: Block, d2: Block): void 
 }
 
 /** Tira os metadados internos (`@${…}<OriginStorage>…`) que vêm depois de nomes e comentários. */
-function stripStorage(s: string): string {
+export function stripStorage(s: string): string {
   const k = s.indexOf('@${');
-  return (k >= 0 ? s.slice(0, k) : s).trim();
+  // só espaços no começo: as quebras de linha separam nome longo, unidade e comentário
+  return (k >= 0 ? s.slice(0, k) : s).replace(/^[ \t]+/, '').trimEnd();
 }
 
 /** Primeira linha (o nome longo de uma janela traz, nas linhas seguintes, os arquivos importados). */
-const firstLine = (s: string) => s.split(/\r?\n/)[0].trim();
+export const firstLine = (s: string) => s.split(/\r?\n/)[0].trim();
 
 /** Tira as linhas vazias do fim (o arquivo guarda as colunas com o mesmo número de linhas). */
-function trimEnd(c: RawColumn): void {
+export function trimEnd(c: RawColumn): void {
   let n = c.values.length;
   while (n > 0 && Number.isNaN(c.values[n - 1]) && !c.text?.[n - 1]) n--;
   c.values.length = n;
@@ -596,9 +623,9 @@ function trimEnd(c: RawColumn): void {
 }
 
 /** Célula de texto com caracteres de controle não é texto (ex.: números complexos): fica vazia. */
-const printable = (t: string) => (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t) ? '' : t);
+export const printable = (t: string) => (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t) ? '' : t);
 
-function clean(v: number): number {
+export function clean(v: number): number {
   return v === MISSING || !Number.isFinite(v) ? NaN : v;
 }
 
@@ -713,6 +740,7 @@ export function opjToProject(f: OpjFile, fileName: string): Project {
   }
 
   const notes = [`Arquivo: ${fileName}.`];
+  if (f.versionLine.startsWith('CPYUA')) notes.push('Projeto no formato novo (.opju), que não tem descrição pública: a leitura foi feita por partes conhecidas do formato. Confira os gráficos com o original.');
   if (graphRows.length) notes.push('Os gráficos seguem o original (eixos, curvas, cores, legenda e textos); fontes, espessuras e detalhes de estilo podem diferir um pouco.');
   if (layouts.length) notes.push(`Páginas de montagem não importadas (${layouts.length}): ${layouts.join(', ')}.`);
   if (shapes) notes.push(`Linhas, setas, figuras e imagens desenhadas sobre os gráficos não foram importadas (${shapes}).`);

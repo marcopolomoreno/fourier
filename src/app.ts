@@ -5,7 +5,8 @@
 import { buildGrid, MAX_LEVELS, PALETTE_LABEL, type PaletteName } from './core/colormap';
 import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
-import { opjKind, opjToProject, readOpj } from './core/opj';
+import { opjKind, opjToProject } from './core/opj';
+import { readForeign } from './core/opju';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
   bookOf, bookTitle, columnTitle, errFor, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, sheetsInBook, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
@@ -734,7 +735,7 @@ export class App {
   /** Lê o .opj e o troca pelo projeto atual (já confirmado); abre a primeira planilha e o relatório. */
   private async openForeignPath(path: string): Promise<void> {
     try {
-      const p = opjToProject(readOpj(await readBytes(path)), baseName(path));
+      const p = opjToProject(readForeign(await readBytes(path)), baseName(path));
       this.project = p;
       this.path = null;
       this.importedFrom = path;

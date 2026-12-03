@@ -50,6 +50,7 @@ src/
              fit/linear.ts  fit/nonlinear.ts (LM)  fit/models.ts (funções prontas)
              project.ts (modelo)  fpj.ts (salvar/abrir)
              opj.ts (projetos .opj de outro programa: leitor de blocos, planilhas, gráficos, texto rico)
+             opju.ts (projetos .opju: fichas, FPC, LZ4; reaproveita o opj.ts)
   plot/      model.ts (modelo do gráfico)  scale.ts (ticks)  render.ts (desenha com um Painter)
              painter.ts + canvas.ts + svg.ts + pdf.ts (PDF vetorial, fontes padrão sem embutir)
              png.ts (imagem dos mapas de cor no SVG)  trajectory.ts (trajetórias)
