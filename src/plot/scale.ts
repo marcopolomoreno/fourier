@@ -39,7 +39,7 @@ export function ticksFor(ax: Axis, lo: number, hi: number, lengthPx: number): Ti
   const majors = (st: number) => {
     const out: number[] = [];
     const e = st * 1e-9;
-    for (let k = Math.ceil((lo - e) / st); k * st <= hi + e; k++) out.push(cleanZero(k * st));
+    for (let k = Math.ceil((lo - e) / st); k * st <= hi + e; k++) out.push(k === 0 ? 0 : k * st); // sem −0
     return out;
   };
   let major = majors(step);
@@ -68,8 +68,6 @@ function smallerNice(step: number): number {
   const i = NICE.findIndex((n) => Math.abs(step / p - n) < 1e-6);
   return i > 0 ? NICE[i - 1] * p : 0.5 * p;
 }
-
-const cleanZero = (v: number) => (Math.abs(v) < 1e-12 * Math.max(1, Math.abs(v)) ? 0 : v);
 
 function logTicks(lo: number, hi: number, lengthPx: number): Ticks {
   const a = Math.floor(Math.log10(lo) + 1e-9), b = Math.ceil(Math.log10(hi) - 1e-9);

@@ -11,6 +11,7 @@ export type GraphHit =
   | { kind: 'series'; layer: number; seriesId: string }
   | { kind: 'axis'; layer: number; axis: 'x' | 'y' | 'x2' | 'y2' }
   | { kind: 'legend'; layer: number }
+  | { kind: 'colorbar'; layer: number }
   | { kind: 'plot'; layer: number }
   | { kind: 'text'; id: string }
   | { kind: 'none' };
@@ -181,6 +182,7 @@ export class GraphView {
     for (let li = this.geoms.length - 1; li >= 0; li--) {
       const g = this.geoms[li];
       if (g.legendRect && inside(g.legendRect, x, y)) return { kind: 'legend', layer: li };
+      if (g.barRect && inside(g.barRect, x, y, 3)) return { kind: 'colorbar', layer: li };
       if (inside(g.box, x, y)) {
         let best: string | null = null, bestD = 7;
         for (const [id, pts] of g.seriesPx) {
@@ -289,13 +291,14 @@ export class GraphView {
       if (this.reader) this.host.status(g ? this.showReader(x, y) : (this.hideReader(), ''));
       else if (g) {
         const [dx, dy] = g.fromPx(x, y);
-        const extra = (g.x2 ? `   x₂ = ${fmt(g.x2.fromPx(x))}` : '') + (g.y2 ? `   y₂ = ${fmt(g.y2.fromPy(y))}` : '');
+        const z = g.zAt?.(x, y);
+        const extra = (z !== undefined && Number.isFinite(z) ? `   z = ${fmt(z)}` : '') + (g.x2 ? `   x₂ = ${fmt(g.x2.fromPx(x))}` : '') + (g.y2 ? `   y₂ = ${fmt(g.y2.fromPy(y))}` : '');
         this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}${extra}`);
       } else this.host.status('');
       const hit = this.hitTest(x, y);
       const handle = this.insetHandle(x, y);
       if (handle) { this.canvas.style.cursor = handle.kind === 'inset-move' ? 'move' : 'nwse-resize'; return; }
-      this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' ? 'pointer' : hit.kind === 'plot' ? 'crosshair' : 'default';
+      this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' || hit.kind === 'colorbar' ? 'pointer' : hit.kind === 'plot' ? 'crosshair' : 'default';
     }
   }
 

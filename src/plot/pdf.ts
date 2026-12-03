@@ -4,7 +4,7 @@
  * Symbol para letras gregas, o sinal de menos e alguns símbolos matemáticos. As larguras vêm de
  * `measureText` (as mesmas da tela), então o posicionamento é o mesmo do Canvas e do SVG.
  */
-import { measureText, type Font, type Painter, type Stroke } from './painter';
+import { measureText, type Font, type IndexedImage, type Painter, type Stroke } from './painter';
 
 const num = (v: number) => {
   const r = Math.round(v * 1000) / 1000;
@@ -104,6 +104,7 @@ export class PdfPainter implements Painter {
   private ops: string[] = [];
   private fonts = new Map<string, string>(); // nome da fonte → /F1, /F2…
   private alphas = new Map<string, number>(); // opacidade (texto) → número do /GSn
+  private images: IndexedImage[] = []; // /Im1, /Im2… na ordem
 
   constructor(readonly width: number, readonly height: number) {
     // sistema em px com y para baixo, como o Canvas
@@ -186,6 +187,12 @@ export class PdfPainter implements Painter {
     this.paint(fill, stroke);
   }
 
+  image(x: number, y: number, w: number, h: number, img: IndexedImage): void {
+    this.images.push(img);
+    // a imagem do PDF ocupa o quadrado unitário com a 1ª linha em cima; aqui o y cresce para baixo
+    this.ops.push(`q ${num(w)} 0 0 ${num(-h)} ${num(x)} ${num(y + h)} cm /Im${this.images.length} Do Q`);
+  }
+
   private fontRef(name: string): string {
     let ref = this.fonts.get(name);
     if (!ref) { ref = `F${this.fonts.size + 1}`; this.fonts.set(name, ref); }
@@ -224,24 +231,34 @@ export class PdfPainter implements Painter {
   /** O arquivo PDF. Comprime a página (FlateDecode) quando o ambiente tem `CompressionStream`. */
   async toBytes(compress = typeof CompressionStream !== 'undefined'): Promise<Uint8Array> {
     const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
-    let stream = latin1(this.content());
-    if (compress) {
-      const cs = new Blob([stream]).stream().pipeThrough(new CompressionStream('deflate'));
-      stream = new Uint8Array(await new Response(cs).arrayBuffer());
-    }
+    const deflate = async (data: Uint8Array): Promise<Uint8Array> => {
+      if (!compress) return data;
+      const cs = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'));
+      return new Uint8Array(await new Response(cs).arrayBuffer());
+    };
+    const stream = await deflate(latin1(this.content()));
+    const filter = compress ? ' /Filter /FlateDecode' : '';
+    const hex = (v: number) => v.toString(16).padStart(2, '0');
+    const images = await Promise.all(this.images.map(async (img) => {
+      const data = await deflate(img.pixels);
+      const table = img.palette.map((c) => c.map(hex).join('')).join('');
+      return [latin1(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace [/Indexed /DeviceRGB ${img.palette.length - 1} <${table}>] /BitsPerComponent 8 /Interpolate false /Length ${data.length}${filter} >>\nstream\n`), data, latin1('\nendstream')];
+    }));
     const W = num(this.width * 0.75), H = num(this.height * 0.75);
     const fontEntries = [...this.fonts.entries()];
     const firstFont = 6;
     const alphaEntries = [...this.alphas.entries()];
     const firstAlpha = firstFont + fontEntries.length;
+    const firstImage = firstAlpha + alphaEntries.length;
     const objs: (string | Uint8Array[])[] = [
       '<< /Type /Catalog /Pages 2 0 R >>',
       '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << ${fontEntries.map(([, ref], i) => `/${ref} ${firstFont + i} 0 R`).join(' ')} >>${alphaEntries.length ? ` /ExtGState << ${alphaEntries.map(([, n], i) => `/GS${n} ${firstAlpha + i} 0 R`).join(' ')} >>` : ''} >> /Contents 4 0 R >>`,
-      [latin1(`<< /Length ${stream.length}${compress ? ' /Filter /FlateDecode' : ''} >>\nstream\n`), stream, latin1('\nendstream')],
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << ${fontEntries.map(([, ref], i) => `/${ref} ${firstFont + i} 0 R`).join(' ')} >>${alphaEntries.length ? ` /ExtGState << ${alphaEntries.map(([, n], i) => `/GS${n} ${firstAlpha + i} 0 R`).join(' ')} >>` : ''}${images.length ? ` /XObject << ${images.map((_, i) => `/Im${i + 1} ${firstImage + i} 0 R`).join(' ')} >>` : ''} >> /Contents 4 0 R >>`,
+      [latin1(`<< /Length ${stream.length}${filter} >>\nstream\n`), stream, latin1('\nendstream')],
       '<< /Producer (Fourier) >>',
       ...fontEntries.map(([name]) => `<< /Type /Font /Subtype /Type1 /BaseFont /${name}${name === 'Symbol' ? '' : ' /Encoding /WinAnsiEncoding'} >>`),
       ...alphaEntries.map(([a]) => `<< /Type /ExtGState /ca ${a} >>`),
+      ...images,
     ];
     const chunks: Uint8Array[] = [];
     let size = 0;

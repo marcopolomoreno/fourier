@@ -93,9 +93,21 @@ estatística (descritiva, Pearson, correlação cruzada e autocorrelação), FFT
 
 ## Fase 4: mapas
 
-1. Matriz de dados (de três colunas X, Y, Z ou importada como grade).
-2. Mapa de cor com barra de cores (linear e log) e contorno.
-3. Cascata 3D de curvas (talvez).
+Plano aprovado em 2026-12-03, inclusive a operação de imagem no desenhador (D2): só a área colorida
+vira imagem; eixos, barra e textos continuam vetoriais.
+
+1. Mapa de cor de três colunas X, Y, Z. **Feito** (`core/colormap.ts`: grade, faixa, paletas e
+   amostragem; campo opcional `Layer.map`, a versão do `.fpj` continua 1; `Painter.image`, com
+   `plot/png.ts` para o SVG; menu Gráfico › Mapa de cor…; paletas fogo, cinza, viridis e
+   azul-branco-vermelho; linear ou log; contínuo ou em faixas; cores interpoladas ou por célula;
+   barra de cores vertical; duplo clique na barra abre as cores; o z aparece na barra de estado).
+2. Importar matriz (arquivo em grade).
+3. Barra de cores horizontal dentro do gráfico, arrastável.
+4. Linhas de contorno.
+5. Cortes: clicar no mapa extrai uma curva horizontal ou vertical e marca a linha.
+
+Para depois: figura composta (mapa com cortes ao lado; falta ligar o eixo Y entre painéis
+vizinhos). Cascata 3D ficou de fora.
 
 ## Fase 5: distribuição
 

@@ -3,6 +3,8 @@
  * camada tem um par de eixos e curvas. Medidas em pixels CSS (1 px = 0,75 pt na exportação).
  */
 
+import type { PaletteName } from '../core/colormap';
+
 export type ScaleType = 'linear' | 'log';
 export type TickDir = 'in' | 'out' | 'both';
 
@@ -114,6 +116,26 @@ export interface InsetInfo {
   fontScale: number;
 }
 
+/**
+ * Mapa de cor que preenche a camada: três colunas (X, Y, Z) de uma planilha, em grade (ver
+ * `core/colormap.ts`). Os eixos da camada são os do mapa; curvas na mesma camada vão por cima.
+ */
+export interface ColorMap {
+  ref: { sheet: string; x: string; y: string; z: string };
+  palette: PaletteName;
+  reverse?: boolean;
+  /** Faixa das cores; null = automática. */
+  min: number | null;
+  max: number | null;
+  scale: ScaleType;
+  /** Número de faixas de cor; 0 = contínuo. */
+  levels: number;
+  /** Interpola as cores entre os pontos; falso = uma célula de cor única por ponto. */
+  smooth: boolean;
+  /** Barra de cores à direita. */
+  bar: { show: boolean; title: string };
+}
+
 export interface Layer {
   id: string;
   /** Retângulo dos eixos em fração da página; null = margens automáticas. */
@@ -127,6 +149,8 @@ export interface Layer {
   series: Series[];
   /** Faixas sombreadas (desenhadas atrás das curvas). */
   bands?: Band[];
+  /** Mapa de cor no fundo da camada. */
+  map?: ColorMap;
   legend: Legend;
   /** Painel de resíduos de um ajuste (fica embaixo do painel dos dados). */
   role?: 'residuals';
@@ -336,6 +360,17 @@ export function newAxis(title = ''): Axis {
 
 export function newLayer(id: string): Layer {
   return { id, box: null, xAxis: newAxis(), yAxis: newAxis(), series: [], legend: { show: true, x: null, y: null } };
+}
+
+export function newColorMap(ref: ColorMap['ref']): ColorMap {
+  return { ref, palette: 'fire', min: null, max: null, scale: 'linear', levels: 0, smooth: true, bar: { show: true, title: '' } };
+}
+
+/** Transforma a camada num mapa: eixos com ticks para fora (os de dentro somem nas cores) e sem legenda. */
+export function setLayerMap(l: Layer, map: ColorMap): void {
+  l.map = map;
+  l.xAxis.ticks = l.yAxis.ticks = 'out';
+  l.legend.show = false;
 }
 
 export function newGraph(layerId: string): Graph {

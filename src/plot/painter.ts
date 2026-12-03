@@ -6,9 +6,19 @@
 export interface Font { family: string; size: number; bold?: boolean; italic?: boolean }
 export interface Stroke { color: string; width: number; dash?: number[]; cap?: 'butt' | 'round' | 'square' }
 
+/** Imagem de cores indexadas: um índice da paleta (até 256 cores) por pixel, linha a linha de cima para baixo. */
+export interface IndexedImage {
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+  palette: [number, number, number][];
+}
+
 export interface Painter {
   readonly width: number;
   readonly height: number;
+  /** Pixels de imagem por px do gráfico que valem a pena (a escala da tela ou do PNG). */
+  readonly resolution?: number;
   measure(text: string, font: Font): number;
   /** Linha poligonal; `pts` = [x0, y0, x1, y1, …]; NaN quebra a linha. */
   polyline(pts: ArrayLike<number>, stroke: Stroke): void;
@@ -16,6 +26,8 @@ export interface Painter {
   polygon(pts: ArrayLike<number>, fill: string | null, stroke: Stroke | null, opacity?: number): void;
   circle(cx: number, cy: number, r: number, fill: string | null, stroke: Stroke | null): void;
   rect(x: number, y: number, w: number, h: number, fill: string | null, stroke: Stroke | null): void;
+  /** Imagem esticada no retângulo, sem suavizar os pixels (mapas de cor). */
+  image(x: number, y: number, w: number, h: number, img: IndexedImage): void;
   /** Texto com a linha de base em y, alinhado à esquerda em x. */
   text(s: string, x: number, y: number, font: Font, color: string): void;
   /** Translada e gira (radianos) o sistema de coordenadas até `pop`. */

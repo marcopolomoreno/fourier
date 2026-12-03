@@ -2,8 +2,9 @@
  * Desenha um gráfico (modelo de `model.ts`) num Painter e devolve a geometria de cada camada,
  * usada pela tela para converter cliques em coordenadas e saber o que foi clicado.
  */
+import { buildGrid, colorRange, colorTable, gridExtent, sampleIndices, valueAt, type MapGrid, type RGB } from '../core/colormap';
 import { compile } from '../core/expr';
-import { cellOf, fontSizes, type Band, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type SymbolShape, type TextNote, type TopAxis } from './model';
+import { cellOf, fontSizes, type Band, type ColorMap, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type SymbolShape, type TextNote, type TopAxis } from './model';
 import { dashFor, type Font, type Painter, type Stroke } from './painter';
 import { parseRich, SCRIPT_SCALE, SCRIPT_SHIFT } from './richtext';
 import { autoRange, mapper, niceStep, tickLabel, ticksFor } from './scale';
@@ -15,7 +16,14 @@ export interface SeriesData {
   yErr?: ArrayLike<number> | null;
 }
 
-export type Resolver = (s: Series) => SeriesData | null;
+/** Colunas de um mapa de cor. */
+export interface MapData { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLike<number> }
+
+export interface Resolver {
+  (s: Series): SeriesData | null;
+  /** Dados dos mapas de cor. */
+  map?(m: ColorMap): MapData | null;
+}
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -36,6 +44,9 @@ export interface LayerGeom {
   y2?: { range: [number, number]; fromPy: (py: number) => number; rect: Rect };
   /** Eixo X do topo; `linked` = calculado a partir do X de baixo (zoom não o altera). */
   x2?: { range: [number, number]; linked: boolean; fromPx: (px: number) => number; rect: Rect };
+  /** Mapa de cor: valor no ponto (px da página; NaN fora dele) e a região clicável da barra de cores. */
+  zAt?: (px: number, py: number) => number;
+  barRect?: Rect;
 }
 
 const TICK = 8, MINOR = 4;
@@ -43,12 +54,108 @@ const BLACK = '#000';
 
 /** Resolvedor que já aplica o deslocamento vertical de cada curva (extensão dos eixos, faixas, tudo). */
 function withOffsets(resolve: Resolver): Resolver {
-  return (s) => {
+  const out: Resolver = (s) => {
     const d = resolve(s);
     const off = s.yOffset;
     if (!d || !off || !Number.isFinite(off)) return d;
     return { ...d, y: Array.from(d.y, (v) => v + off) };
   };
+  out.map = resolve.map;
+  return out;
+}
+
+// ---------------------------------------------------------------- mapa de cor
+
+/** Grades já montadas, por objeto de dados (montar de novo a cada medida de eixo custaria caro). */
+const grids = new WeakMap<MapData, MapGrid | null>();
+
+/** Grade do mapa da camada; null se não há mapa ou os dados não formam uma grade. */
+export function mapGrid(layer: Layer, resolve: Resolver): MapGrid | null {
+  const d = layer.map && resolve.map?.(layer.map);
+  if (!d) return null;
+  let g = grids.get(d);
+  if (g === undefined) {
+    try { g = buildGrid(d.x, d.y, d.z); } catch { g = null; }
+    grids.set(d, g);
+  }
+  return g;
+}
+
+/** Faixa e cores do mapa. */
+function mapColors(m: ColorMap, grid: MapGrid): { lo: number; hi: number; log: boolean; table: RGB[] } {
+  const log = m.scale === 'log';
+  const [lo, hi] = colorRange(grid.z, m.min, m.max, log);
+  return { lo, hi, log, table: colorTable(m.palette, m.levels, m.reverse) };
+}
+
+const MAX_IMAGE = 2400;
+
+/** Pinta o mapa dentro da moldura: uma cor por pixel de imagem, os eixos continuam vetoriais. */
+function drawMap(p: Painter, m: ColorMap, grid: MapGrid, box: Rect, fromPx: (px: number, py: number) => [number, number]): void {
+  const res = p.resolution ?? 3;
+  const size = (v: number) => Math.min(MAX_IMAGE, Math.max(1, Math.round(v * res)));
+  const w = size(box.w), h = size(box.h);
+  const px = Array.from({ length: w }, (_, i) => fromPx(box.x + ((i + 0.5) * box.w) / w, 0)[0]);
+  const py = Array.from({ length: h }, (_, j) => fromPx(0, box.y + ((j + 0.5) * box.h) / h)[1]);
+  const c = mapColors(m, grid);
+  const pixels = sampleIndices(grid, px, py, { lo: c.lo, hi: c.hi, log: c.log, n: c.table.length, smooth: m.smooth });
+  p.image(box.x, box.y, box.w, box.h, { width: w, height: h, pixels, palette: [...c.table, [255, 255, 255]] });
+}
+
+const barWidthPx = (g: Graph) => Math.max(10, fontSizes(g).ticks * 0.9);
+const BAR_TICK = 4;
+
+/** Ticks da barra de cores (para uma barra com `length` px). */
+function barTicks(g: Graph, lo: number, hi: number, log: boolean, length: number) {
+  const ax: Axis = { title: '', min: lo, max: hi, scale: log ? 'log' : 'linear', step: null, minor: 0, ticks: 'out', grid: false };
+  const t = ticksFor(ax, lo, hi, length * 1.6);
+  return { values: t.major, labels: labelsOf(g, t, log) };
+}
+
+/** Largura que a barra de cores (com números e título) ocupa à direita dos eixos. */
+function barSpace(g: Graph, p: Painter, layer: Layer, resolve: Resolver, height: number): number {
+  const m = layer.map, grid = m?.bar.show ? mapGrid(layer, resolve) : null;
+  if (!m || !grid) return 0;
+  const fs = fontSizes(g);
+  const c = mapColors(m, grid);
+  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const labelW = Math.max(0, ...barTicks(g, c.lo, c.hi, c.log, height).labels.map((s) => richWidth(p, s, font)));
+  const gap = fs.ticks * 0.45;
+  return gap * 2 + barWidthPx(g) + BAR_TICK + gap + labelW + (m.bar.title ? fs.title * 1.25 + gap : 0);
+}
+
+/** Barra de cores vertical, com o canto de cima à esquerda em (x, box.y) e a altura dos eixos. */
+function drawColorBar(p: Painter, g: Graph, m: ColorMap, grid: MapGrid, box: Rect, x: number): Rect {
+  const fs = fontSizes(g);
+  const font: Font = { family: g.fontFamily, size: fs.ticks };
+  const c = mapColors(m, grid);
+  const w = barWidthPx(g), n = c.table.length, gap = fs.ticks * 0.45;
+  const step = box.h / n;
+  // retângulos (e não imagem) para a barra sair vetorial; a sobra esconde frestas entre eles
+  c.table.forEach((col, k) => {
+    const y = box.y + box.h - (k + 1) * step;
+    p.rect(x, y, w, step + (k > 0 ? 0.6 : 0), `#${col.map((v) => v.toString(16).padStart(2, '0')).join('')}`, null);
+  });
+  p.rect(x, box.y, w, box.h, null, { color: BLACK, width: g.axisWidth, cap: 'square' });
+  const at = mapper(c.lo, c.hi, box.y + box.h, box.y, c.log);
+  const t = barTicks(g, c.lo, c.hi, c.log, box.h);
+  let labelW = 0;
+  const segs: number[] = [];
+  t.values.forEach((v, i) => {
+    const y = at.to(v);
+    if (y < box.y - 0.5 || y > box.y + box.h + 0.5) return;
+    segs.push(x + w, y, x + w + BAR_TICK, y, NaN, NaN);
+    labelW = Math.max(labelW, drawRich(p, t.labels[i], x + w + BAR_TICK + gap, y, font, BLACK, 'left', 'middle'));
+  });
+  p.polyline(segs, { color: BLACK, width: g.axisWidth });
+  let end = x + w + BAR_TICK + gap + labelW;
+  if (m.bar.title) {
+    const titleFont: Font = { family: g.fontFamily, size: fs.title };
+    const tx = end + gap + fs.title;
+    drawRich(p, m.bar.title, tx, box.y + box.h / 2, titleFont, BLACK, 'center', 'baseline', -Math.PI / 2);
+    end = tx + fs.title * 0.25;
+  }
+  return { x, y: box.y, w: end - x, h: box.h };
 }
 
 export function renderGraph(g: Graph, painter: Painter, rawResolve: Resolver): LayerGeom[] {
@@ -237,8 +344,15 @@ export function axisRange(layer: Layer, resolve: Resolver, which: AxisWhich): [n
   const mine = layer.series.filter((s) => (which === 'x' ? !usesX2(layer, s) : which === 'y' ? !usesY2(layer, s) : which === 'x2' ? usesX2(layer, s) : usesY2(layer, s)));
   const log = ax.scale === 'log';
   let range: [number, number];
+  const grid = which === 'x' || which === 'y' ? mapGrid(layer, resolve) : null;
   if (ax.min !== null && ax.max !== null && ax.max !== ax.min && (!log || (ax.min > 0 && ax.max > 0))) {
     range = [ax.min, ax.max];
+  } else if (grid) {
+    // mapa: os eixos vão exatamente de ponta a ponta dele
+    range = gridExtent(dim === 'x' ? grid.x : grid.y, layer.map!.smooth, log);
+    if (ax.min !== null && (!log || ax.min > 0)) range[0] = ax.min;
+    if (ax.max !== null && (!log || ax.max > 0)) range[1] = ax.max;
+    if (range[0] >= range[1]) range = autoRange(range[0], range[0], log);
   } else {
     let ext = dataExtent(mine, resolve, dim, log);
     if (dim === 'y') {
@@ -319,7 +433,7 @@ const secTicks = (sec: Sec, w: number, h: number) => ({
 
 /** Margens em volta dos eixos para caber números e títulos (`showX`: números e título do X). */
 function autoMargins(g: Graph, p: Painter, xAxis: Axis, yAxis: Axis, xt: Ticks, yt: Ticks, showX: boolean,
-  sec: Sec = {}, st: ReturnType<typeof secTicks> = { y2: undefined, x2: undefined }): Margins {
+  sec: Sec = {}, st: ReturnType<typeof secTicks> = { y2: undefined, x2: undefined }, bar = 0): Margins {
   const fs = fontSizes(g);
   const font: Font = { family: g.fontFamily, size: fs.ticks };
   const gap = fs.ticks * 0.45, pad = fs.base * 0.5;
@@ -332,6 +446,7 @@ function autoMargins(g: Graph, p: Painter, xAxis: Axis, yAxis: Axis, xt: Ticks, 
     const w2 = Math.max(0, ...labelsOf(g, st.y2, sec.y2.ax.scale === 'log').map((s) => richWidth(p, s, font)));
     right = Math.max(right, pad + (sec.y2.ax.title ? fs.title * 1.25 + gap : 0) + w2 + gap + (sec.y2.ax.ticks !== 'in' ? TICK : 0));
   }
+  if (bar) right = Math.max(right, (sec.y2 ? right : 0) + bar + pad);
   if (sec.x2) top = Math.max(top, pad + (sec.x2.ax.title ? fs.title * 1.25 + gap : 0) + fs.ticks * 1.05 + gap + (sec.x2.ax.ticks !== 'in' ? TICK : 0));
   return {
     left: pad + (yAxis.title ? fs.title * 1.25 + gap : 0) + yLabelW + gap + outY,
@@ -361,6 +476,11 @@ function renderGrid(g: Graph, p: Painter, resolve: Resolver, spec: PanelSpec): L
   const xrs: [number, number][] = g.layers.map((_l, li) => {
     if (!spec.shareX) return axisRange(eff[li], resolve, 'x');
     const members = eff.filter((_, k) => colOf(k) === colOf(li));
+    const maps = members.filter((m) => m.map);
+    if (maps.length) {
+      const each = maps.map((m) => axisRange({ ...eff[owner(li)], map: m.map, x2: null, series: [] }, resolve, 'x'));
+      return [Math.min(...each.map((r) => r[0])), Math.max(...each.map((r) => r[1]))];
+    }
     return axisRange({ ...eff[owner(li)], x2: null, series: members.flatMap((m) => m.series.filter((s) => !usesX2(m, s))) }, resolve, 'x');
   });
   const yrs = eff.map((l) => axisRange(l, resolve, 'y'));
@@ -372,7 +492,7 @@ function renderGrid(g: Graph, p: Painter, resolve: Resolver, spec: PanelSpec): L
     const h = (g.height * 0.75 * spec.rowWeights[rowOf(li)]) / sum(spec.rowWeights);
     const xt = ticksFor(xAxisOf[li], xrs[li][0], xrs[li][1], w);
     const yt = ticksFor(l.yAxis, yrs[li][0], yrs[li][1], h);
-    return autoMargins(g, p, xAxisOf[li], l.yAxis, xt, yt, showX(li), secs[li], secTicks(secs[li], w, h));
+    return autoMargins(g, p, xAxisOf[li], l.yAxis, xt, yt, showX(li), secs[li], secTicks(secs[li], w, h), barSpace(g, p, l, resolve, h));
   });
   const inCol = (c: number) => margins.filter((_, li) => colOf(li) === c);
   const inRow = (r: number) => margins.filter((_, li) => rowOf(li) === r);
@@ -445,7 +565,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   } else {
     // ticks com um comprimento provisório, para medir os números e calcular as margens
     const w0 = g.width * 0.75, h0 = g.height * 0.75;
-    const m = autoMargins(g, p, xAxis, yAxis, ticksFor(xAxis, xr[0], xr[1], w0), ticksFor(yAxis, yr[0], yr[1], h0), true, sec, secTicks(sec, w0, h0));
+    const m = autoMargins(g, p, xAxis, yAxis, ticksFor(xAxis, xr[0], xr[1], w0), ticksFor(yAxis, yr[0], yr[1], h0), true, sec, secTicks(sec, w0, h0), barSpace(g, p, layer, resolve, h0));
     box = { x: m.left, y: m.top, w: Math.max(40, g.width - m.left - m.right), h: Math.max(40, g.height - m.top - m.bottom) };
   }
   const xt = ticksFor(xAxis, xr[0], xr[1], box.w);
@@ -500,6 +620,11 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
       if (dense.major.length > x2t.major.length) x2t = dense;
     }
   }
+
+  // mapa de cor (no fundo; grade, faixas e curvas vão por cima)
+  const map = mapGrid(layer, resolve);
+  if (map) drawMap(p, layer.map!, map, box, fromPx);
+  else if (layer.map) drawRich(p, 'os dados do mapa não formam uma grade', box.x + box.w / 2, box.y + box.h / 2, font, '#808080', 'center', 'middle');
 
   // grade
   const gridStroke: Stroke = { color: '#d0d0d0', width: 0.8 };
@@ -600,12 +725,18 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   const rightAx: Axis = sec.y2?.ax ?? yAxis, rightT = st2.y2 ?? yt, rightPos = sec.y2 ? my2.to : my.to;
   side(xt.major, mx.to, TICK, xAxis.ticks, 'bottom', tickStroke);
   side(xt.minor, mx.to, MINOR, xAxis.ticks, 'bottom', minorStroke);
-  side(topT.major, topPos, TICK, topAx.ticks, 'top', tickStroke);
-  side(topT.minor, topPos, MINOR, topAx.ticks, 'top', minorStroke);
+  // num mapa, sem eixo extra, o topo e a direita ficam sem ticks (para fora, iriam contra a barra)
+  const mirrorTop = !map || !!sec.x2, mirrorRight = !map || !!sec.y2;
+  if (mirrorTop) {
+    side(topT.major, topPos, TICK, topAx.ticks, 'top', tickStroke);
+    side(topT.minor, topPos, MINOR, topAx.ticks, 'top', minorStroke);
+  }
   side(yt.major, my.to, TICK, yAxis.ticks, 'left', tickStroke);
   side(yt.minor, my.to, MINOR, yAxis.ticks, 'left', minorStroke);
-  side(rightT.major, rightPos, TICK, rightAx.ticks, 'right', tickStroke);
-  side(rightT.minor, rightPos, MINOR, rightAx.ticks, 'right', minorStroke);
+  if (mirrorRight) {
+    side(rightT.major, rightPos, TICK, rightAx.ticks, 'right', tickStroke);
+    side(rightT.minor, rightPos, MINOR, rightAx.ticks, 'right', minorStroke);
+  }
 
   // números dos eixos
   const xl = labelsOf(g, xt, xlog);
@@ -658,6 +789,8 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     };
   }
 
+  const barRect = map && layer.map!.bar.show ? drawColorBar(p, g, layer.map!, map, box, (y2geo ? y2geo.rect.x + y2geo.rect.w : box.x + box.w) + gap * 2) : undefined;
+
   const legendRect = layer.legend.show ? drawLegend(p, g, layer, box, resolve) : null;
   if (o.label && g.panelLabels) drawPanelLabel(p, g, box, o.label, g.panelLabels);
 
@@ -665,7 +798,8 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     layerId: layer.id, box, xRange: xr, yRange: yr, toPx, fromPx,
     xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? fs.title : fs.ticks) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
     yAxisRect: { x: yTitleX - fs.title, y: box.y, w: box.x + TICK - (yTitleX - fs.title), h: box.h },
-    legendRect, seriesPx, x2: x2geo, y2: y2geo,
+    legendRect, seriesPx, x2: x2geo, y2: y2geo, barRect,
+    ...(map ? { zAt: (px: number, py: number) => valueAt(map, ...fromPx(px, py), layer.map!.smooth) } : {}),
   };
 }
 

@@ -205,9 +205,10 @@ export function findColumn(p: Project, sheetId: string, colId: string): Column |
   return findItem(p, sheetId, 'sheet')?.columns.find((c) => c.id === colId);
 }
 
-/** Planilha de onde vêm os dados do gráfico: a da primeira curva ligada a uma planilha que existe. */
+/** Planilha de onde vêm os dados do gráfico: a do primeiro mapa ou curva ligado a uma planilha que existe. */
 export function graphSource(p: Project, g: GraphItem): string | null {
   for (const l of [...g.graph.layers, ...(g.graph.insets ?? [])]) {
+    if (l.map && findItem(p, l.map.ref.sheet, 'sheet')) return l.map.ref.sheet;
     for (const s of l.series) {
       if (s.ref && findItem(p, s.ref.sheet, 'sheet')) return s.ref.sheet;
     }

@@ -1,5 +1,6 @@
 /** Painter que gera SVG (exportação vetorial). */
-import { measureText, type Font, type Painter, type Stroke } from './painter';
+import { measureText, type Font, type IndexedImage, type Painter, type Stroke } from './painter';
+import { base64, encodePng } from './png';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const num = (v: number) => (Math.round(v * 100) / 100).toString();
@@ -52,6 +53,10 @@ export class SvgPainter implements Painter {
     this.out.push(`<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="${fill ?? 'none'}"${this.strokeAttrs(stroke)}/>`);
   }
 
+  image(x: number, y: number, w: number, h: number, img: IndexedImage): void {
+    this.out.push(`<image x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="none" image-rendering="optimizeSpeed" style="image-rendering:pixelated" xlink:href="data:image/png;base64,${base64(encodePng(img))}"/>`);
+  }
+
   text(s: string, x: number, y: number, font: Font, color: string): void {
     const style = `${font.italic ? ' font-style="italic"' : ''}${font.bold ? ' font-weight="bold"' : ''}`;
     this.out.push(`<text x="${num(x)}" y="${num(y)}" font-family="${esc(font.family)}, Helvetica, Arial, sans-serif" font-size="${num(font.size)}" fill="${color}"${style} xml:space="preserve">${esc(s)}</text>`);
@@ -74,6 +79,6 @@ export class SvgPainter implements Painter {
   unclip(): void { this.out.push(this.open.pop() ?? ''); }
 
   toString(): string {
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${num(this.width * 0.75)}pt" height="${num(this.height * 0.75)}pt" viewBox="0 0 ${num(this.width)} ${num(this.height)}">\n${this.out.join('\n')}\n</svg>\n`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${num(this.width * 0.75)}pt" height="${num(this.height * 0.75)}pt" viewBox="0 0 ${num(this.width)} ${num(this.height)}">\n${this.out.join('\n')}\n</svg>\n`;
   }
 }

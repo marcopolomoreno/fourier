@@ -1,8 +1,11 @@
 /** Painter sobre um Canvas 2D (tela e PNG). */
-import { cssFont, measureText, type Font, type Painter, type Stroke } from './painter';
+import { cssFont, measureText, type Font, type IndexedImage, type Painter, type Stroke } from './painter';
 
 export class CanvasPainter implements Painter {
+  readonly resolution: number;
+
   constructor(private ctx: CanvasRenderingContext2D, readonly width: number, readonly height: number, scale = 1) {
+    this.resolution = scale;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.lineJoin = 'round';
   }
@@ -61,6 +64,24 @@ export class CanvasPainter implements Painter {
     c.rect(x, y, w, h);
     if (fill) { c.fillStyle = fill; c.fill(); }
     if (stroke) this.stroke(stroke);
+  }
+
+  image(x: number, y: number, w: number, h: number, img: IndexedImage): void {
+    // putImageData ignora a transformação: a imagem vai para um canvas à parte e dele é esticada
+    const off = document.createElement('canvas');
+    off.width = img.width;
+    off.height = img.height;
+    const o = off.getContext('2d')!;
+    const data = o.createImageData(img.width, img.height);
+    for (let i = 0; i < img.pixels.length; i++) {
+      const c = img.palette[img.pixels[i]];
+      data.data.set([c[0], c[1], c[2], 255], 4 * i);
+    }
+    o.putImageData(data, 0, 0);
+    const c = this.ctx, smoothing = c.imageSmoothingEnabled;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(off, x, y, w, h);
+    c.imageSmoothingEnabled = smoothing;
   }
 
   text(s: string, x: number, y: number, font: Font, color: string): void {

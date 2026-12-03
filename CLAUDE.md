@@ -46,10 +46,12 @@ src/
   main.ts  app.ts (projeto, explorador, vistas)  menu.ts  platform.ts (ponte Tauri)  styles.css
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
+             colormap.ts (mapas de cor: grade, paletas, amostragem)
              fit/linear.ts  fit/nonlinear.ts (LM)  fit/models.ts (funções prontas)
              project.ts (modelo)  fpj.ts (salvar/abrir)
   plot/      model.ts (modelo do gráfico)  scale.ts (ticks)  render.ts (desenha com um Painter)
              painter.ts + canvas.ts + svg.ts + pdf.ts (PDF vetorial, fontes padrão sem embutir)
+             png.ts (imagem dos mapas de cor no SVG)
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts  dialogs.ts  e os diálogos
 src-tauri/   Rust fino: ler/gravar arquivos, arquivos abertos pelo Finder
 tests/unit/  Vitest

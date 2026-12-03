@@ -2,6 +2,7 @@
  * O app: projeto aberto, explorador (planilhas, gráficos, relatórios), vista do item escolhido,
  * arquivos, desfazer/refazer e os comandos de planilha e gráfico.
  */
+import { buildGrid, MAX_LEVELS, PALETTE_LABEL, type PaletteName } from './core/colormap';
 import { compile } from './core/expr';
 import { parseProject, serialize } from './core/fpj';
 import { decodeText, importText, splitUnits } from './core/importer';
@@ -11,10 +12,10 @@ import {
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
 import {
-  addPanel, allLayers, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, SYMBOL_LABEL, usesX2, usesY2, xOwner,
-  type Axis, type Band, type BandKind, type Graph, type Layer, type PanelLabelPos, type PanelLabelStyle, type Series, type SeriesKind, type TextNote,
+  addPanel, allLayers, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, newColorMap, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, setLayerMap, SYMBOL_LABEL, usesX2, usesY2, xOwner,
+  type Axis, type Band, type BandKind, type ColorMap, type Graph, type Layer, type PanelLabelPos, type PanelLabelStyle, type Series, type SeriesKind, type TextNote,
 } from './plot/model';
-import { renderGraph, type Resolver, type SeriesData } from './plot/render';
+import { renderGraph, type MapData, type Resolver } from './plot/render';
 import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
 import {
@@ -654,8 +655,8 @@ export class App {
   async deleteItem(id: string): Promise<void> {
     const it = findItem(this.project, id);
     if (!it) return;
-    const used = it.kind === 'sheet' && this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.series.some((s) => s.ref?.sheet === id)));
-    if (used && !(await askYesNo(`“${it.name}” é usada em gráficos; as curvas dela vão sumir. Apagar mesmo assim?`))) return;
+    const used = it.kind === 'sheet' && this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.map?.ref.sheet === id || l.series.some((s) => s.ref?.sheet === id)));
+    if (used && !(await askYesNo(`“${it.name}” é usada em gráficos; as curvas e os mapas dela vão sumir. Apagar mesmo assim?`))) return;
     this.beginChange();
     // aba aberta com outras na pasta: a janela passa a mostrar a vizinha em vez de fechar
     if (it.kind === 'sheet' && this.workspace.has(id)) {
@@ -664,7 +665,7 @@ export class App {
       if (sib && sib !== it) { this.swapWindow(id, sib.id); if (this.current === id) this.current = sib.id; }
     }
     this.project.items.splice(this.project.items.indexOf(it), 1);
-    if (it.kind === 'sheet') for (const g of this.project.items) if (g.kind === 'graph') for (const l of allLayers(g.graph)) { l.series = l.series.filter((s) => s.ref?.sheet !== id); pruneBands(l); }
+    if (it.kind === 'sheet') for (const g of this.project.items) if (g.kind === 'graph') for (const l of allLayers(g.graph)) { l.series = l.series.filter((s) => s.ref?.sheet !== id); pruneBands(l); if (l.map?.ref.sheet === id) delete l.map; }
     if (this.current === id) this.current = null; // a janela da frente que sobrar vira a ativa
     this.changed();
   }
@@ -851,8 +852,9 @@ export class App {
     const cols = this.grid.selectedColumns();
     if (!s || cols.length === 0) return;
     const ids = new Set(cols.map((c) => c.id));
-    const used = this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.series.some((x) => x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c)))));
-    if (used && !(await askYesNo('Há gráficos usando essas colunas; as curvas vão sumir. Apagar mesmo assim?'))) return;
+    const mapUses = (l: Layer) => l.map?.ref.sheet === s.id && [l.map.ref.x, l.map.ref.y, l.map.ref.z].some((c) => ids.has(c));
+    const used = this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => mapUses(l) || l.series.some((x) => x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c)))));
+    if (used && !(await askYesNo('Há gráficos usando essas colunas; as curvas e os mapas delas vão sumir. Apagar mesmo assim?'))) return;
     this.beginChange();
     s.columns = s.columns.filter((c) => !ids.has(c.id));
     for (const g of this.project.items) {
@@ -860,6 +862,7 @@ export class App {
       for (const l of allLayers(g.graph)) {
         l.series = l.series.filter((x) => !(x.ref?.sheet === s.id && [x.ref.x, x.ref.y].some((c) => c && ids.has(c))));
         pruneBands(l);
+        if (mapUses(l)) delete l.map;
         for (const x of l.series) if (x.ref?.sheet === s.id) { if (x.ref.yErr && ids.has(x.ref.yErr)) x.ref.yErr = null; if (x.ref.xErr && ids.has(x.ref.xErr)) x.ref.xErr = null; }
       }
     }
@@ -960,6 +963,7 @@ export class App {
       { label: 'Gráfico de dispersão', action: () => this.plot('scatter') },
       { label: 'Gráfico de linha', action: () => this.plot('line') },
       { label: 'Linha + símbolo', action: () => this.plot('linesymbol') },
+      { label: 'Mapa de cor (X, Y, Z)…', action: () => void this.plotMap() },
     ];
     contextMenu(x, y, items);
   }
@@ -986,7 +990,7 @@ export class App {
 
   /** Dados de uma curva (colunas da planilha ou dados próprios). */
   resolver(): Resolver {
-    return (s: Series): SeriesData | null => {
+    const series: Resolver = (s) => {
       if (s.data) return s.data;
       const r = s.ref;
       if (!r) return null;
@@ -997,6 +1001,114 @@ export class App {
       const xc = col(r.x);
       const x = xc ? xc.values : y.values.map((_, i) => i + 1);
       return { x, y: y.values, yErr: col(r.yErr)?.values ?? null, xErr: col(r.xErr)?.values ?? null };
+    };
+    // o mesmo objeto para o mesmo mapa: o desenho monta a grade uma vez só
+    const maps = new Map<string, MapData | null>();
+    series.map = ({ ref }) => {
+      const key = [ref.sheet, ref.x, ref.y, ref.z].join(' ');
+      let d = maps.get(key);
+      if (d === undefined) {
+        const sheet = findItem(this.project, ref.sheet, 'sheet');
+        const [x, y, z] = [ref.x, ref.y, ref.z].map((id) => sheet?.columns.find((c) => c.id === id)?.values);
+        d = x && y && z ? { x, y, z } : null;
+        maps.set(key, d);
+      }
+      return d;
+    };
+    return series;
+  }
+
+  // ============================================================ mapas de cor
+
+  /** Com um gráfico de mapa em foco, abre as cores dele; numa planilha, cria um mapa. */
+  async plotMap(): Promise<void> {
+    const gi = this.graphItem;
+    if (gi) {
+      const li = allLayers(gi.graph).findIndex((l) => l.map);
+      if (li >= 0) return this.mapDialog(li);
+      void showError('Este gráfico não é um mapa. Escolha uma planilha com colunas X, Y e Z.');
+      return;
+    }
+    const s = this.sheet;
+    if (!s || s.columns.length < 3) { void showError('O mapa precisa de uma planilha com três colunas: X, Y e Z.'); return; }
+    // três ou mais colunas selecionadas: as três primeiras; senão, as três primeiras com dados
+    const picked = this.grid.selectedColumns();
+    const filled = s.columns.filter((c) => c.values.some(Number.isFinite));
+    const cols = picked.length >= 3 ? picked : filled.length >= 3 ? filled : s.columns;
+    const start = newColorMap({ sheet: s.id, x: cols[0].id, y: cols[1].id, z: cols[2].id });
+    const map = await this.askMap('Mapa de cor', s, start, true);
+    if (!map) return;
+    const col = (id: string) => s.columns.find((c) => c.id === id)!;
+    this.beginChange();
+    const g = newGraph(uid(this.project, 'l'));
+    Object.assign(g, { width: 600, height: 480 });
+    const layer = g.layers[0];
+    if (!map.bar.title) map.bar.title = columnTitle(col(map.ref.z));
+    setLayerMap(layer, map);
+    layer.xAxis.title = columnTitle(col(map.ref.x));
+    layer.yAxis.title = columnTitle(col(map.ref.y));
+    this.add({ kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, 'Mapa'), graph: g });
+    this.changed();
+  }
+
+  async mapDialog(li: number): Promise<void> {
+    const l = this.layerOf(li);
+    const old = l?.map;
+    if (!l || !old) return;
+    const s = findItem(this.project, old.ref.sheet, 'sheet');
+    if (!s) { void showError('A planilha dos dados deste mapa não existe mais.'); return; }
+    const map = await this.askMap('Cores do mapa', s, old, false);
+    if (!map) return;
+    this.beginChange();
+    // colunas trocadas: os títulos que ainda eram os das colunas antigas acompanham
+    const title = (id: string) => { const c = s.columns.find((q) => q.id === id); return c ? columnTitle(c) : ''; };
+    if (l.xAxis.title === title(old.ref.x)) l.xAxis.title = title(map.ref.x);
+    if (l.yAxis.title === title(old.ref.y)) l.yAxis.title = title(map.ref.y);
+    if (map.bar.title === title(old.ref.z)) map.bar.title = title(map.ref.z);
+    l.map = map;
+    this.changed();
+  }
+
+  private async askMap(heading: string, s: Sheet, m: ColorMap, creating: boolean): Promise<ColorMap | null> {
+    const columns = s.columns.map((c): [string, string] => [c.id, c.longName ? `${c.name} (${c.longName})` : c.name]);
+    const values = (id: string) => s.columns.find((c) => c.id === id)?.values ?? [];
+    const v = await formDialog(heading, [
+      { kind: 'select', key: 'x', label: 'X', value: m.ref.x, options: columns },
+      { kind: 'select', key: 'y', label: 'Y', value: m.ref.y, options: columns },
+      { kind: 'select', key: 'z', label: 'Z (cor)', value: m.ref.z, options: columns },
+      { kind: 'heading', label: 'Cores' },
+      { kind: 'select', key: 'palette', label: 'Paleta', value: m.palette, options: Object.entries(PALETTE_LABEL) },
+      { kind: 'check', key: 'reverse', label: 'Inverter a paleta', value: !!m.reverse },
+      { kind: 'select', key: 'scale', label: 'Escala', value: m.scale, options: [['linear', 'Linear'], ['log', 'Logarítmica']] },
+      { kind: 'number', key: 'min', label: 'Z de', value: m.min },
+      { kind: 'number', key: 'max', label: 'Z até', value: m.max },
+      { kind: 'number', key: 'levels', label: 'Faixas de cor', value: m.levels || null, placeholder: 'contínuo' },
+      { kind: 'select', key: 'smooth', label: 'Entre os pontos', value: m.smooth ? 'smooth' : 'cells', options: [['smooth', 'Cores interpoladas'], ['cells', 'Uma célula por ponto']] },
+      { kind: 'heading', label: 'Barra de cores' },
+      { kind: 'check', key: 'bar', label: 'Mostrar a barra de cores', value: m.bar.show },
+      { kind: 'text', key: 'barTitle', label: 'Título da barra', value: m.bar.title, hint: creating ? 'vazio = o nome da coluna Z' : 'vazio = sem título' },
+    ], {
+      ...(creating ? { remember: { id: 'map', keys: ['palette', 'reverse', 'scale', 'levels', 'smooth', 'bar'] } } : {}),
+      validate: (vv) => {
+        if (new Set([vv.x, vv.y, vv.z]).size < 3) return 'Escolha três colunas diferentes.';
+        const min = vv.min as number | null, max = vv.max as number | null, n = vv.levels as number | null;
+        if (min !== null && max !== null && !(max > min)) return '“Z até” deve ser maior que “Z de”.';
+        if (vv.scale === 'log' && ((min !== null && min <= 0) || (max !== null && max <= 0))) return 'Na escala logarítmica os limites devem ser positivos.';
+        if (n !== null && n !== 0 && !(Number.isInteger(n) && n >= 2 && n <= MAX_LEVELS)) return `Faixas de cor: de 2 a ${MAX_LEVELS}, ou vazio para contínuo.`;
+        try { buildGrid(values(String(vv.x)), values(String(vv.y)), values(String(vv.z))); } catch (e) { return `Não dá para montar o mapa: ${(e as Error).message}.`; }
+        return null;
+      },
+    });
+    if (!v) return null;
+    return {
+      ref: { sheet: s.id, x: String(v.x), y: String(v.y), z: String(v.z) },
+      palette: v.palette as PaletteName,
+      ...(v.reverse ? { reverse: true } : {}),
+      min: v.min as number | null, max: v.max as number | null,
+      scale: v.scale as ColorMap['scale'],
+      levels: (v.levels as number | null) ?? 0,
+      smooth: v.smooth === 'smooth',
+      bar: { show: !!v.bar, title: String(v.barTitle).trim() },
     };
   }
 
@@ -1137,6 +1249,7 @@ export class App {
     else if (hit.kind === 'axis') void this.axisDialog(hit.layer, hit.axis);
     else if (hit.kind === 'series') void this.seriesDialog(hit.layer, hit.seriesId);
     else if (hit.kind === 'legend') void this.legendDialog(hit.layer);
+    else if (hit.kind === 'colorbar') void this.mapDialog(hit.layer);
     else if (hit.kind === 'plot') this.rescale();
     else void this.graphDialog();
   }
@@ -1157,6 +1270,10 @@ export class App {
       items.push({ label: 'Propriedades da curva…', action: () => void this.seriesDialog(hit.layer, hit.seriesId) });
       items.push({ label: 'Remover curva', action: () => this.removeSeries(hit.layer, hit.seriesId) });
       items.push({ separator: true, label: '' });
+    }
+    if ('layer' in hit && this.layerOf(hit.layer)?.map) {
+      const li = hit.layer;
+      items.push({ label: 'Cores do mapa…', action: () => void this.mapDialog(li) }, { separator: true, label: '' });
     }
     if (hit.kind === 'axis') items.push({ label: `Eixo ${AXIS_NAME[hit.axis]}…`, action: () => void this.axisDialog(hit.layer, hit.axis) }, { separator: true, label: '' });
     if ('layer' in hit && this.graphItem && isInset(this.graphItem.graph, hit.layer)) {
