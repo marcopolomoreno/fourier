@@ -61,8 +61,9 @@ npm install
 npx tauri build --bundles app
 ```
 
-No Mac, o app fica em `src-tauri/target/release/bundle/macos/Fourier.app`. A versão para Windows
-ainda não foi conferida numa máquina real.
+No Mac, que precisa ser o macOS 12.3 ou mais novo, o app fica em
+`src-tauri/target/release/bundle/macos/Fourier.app`. A versão para Windows ainda não foi conferida
+numa máquina real.
 
 ## Primeiros passos
 
@@ -90,6 +91,9 @@ npx vite          # só a interface, no navegador (http://localhost:1420)
 npm test          # testes
 npm run check     # tipos
 ```
+
+O `.dmg` universal para distribuição (assinado com Developer ID e notarizado pela Apple) é gerado
+por [scripts/release-mac.sh](scripts/release-mac.sh), que explica no começo o que é preciso ter.
 
 A interface e a numérica são em TypeScript, com motor de gráficos próprio; o
 [Tauri](https://tauri.app) cuida da janela e dos arquivos. O plano do projeto está no

@@ -15,8 +15,8 @@ export default defineConfig({
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
   build: {
-    // macOS 11 usa o WebKit do Safari 14; no Windows o WebView2 é Chromium.
-    target: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari14',
+    // O mínimo no Mac é o macOS 12.3 (WebKit do Safari 15.4); no Windows o WebView2 é Chromium.
+    target: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari15.4',
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
   },

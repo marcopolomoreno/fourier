@@ -219,9 +219,12 @@ ordem; matrizes e o resto da Fase 4 ficam para depois do lançamento.
    “Abrir com” para `.opj`/`.opju`, como leitor secundário (`src-tauri/tauri.macos.conf.json`, que
    substitui a lista de tipos de `tauri.conf.json`; no Windows não há associação, para o instalador
    não tomar a extensão de quem já a abre).
-3. Mac: `.dmg` universal assinado e notarizado (como o `release-mac.sh` do Vieta). Conferir o
-   `structuredClone` num macOS 11 sem o Safari atualizado, ou subir a versão mínima. Definir a
-   política de segurança de conteúdo (hoje `csp: null`).
+3. Mac: `.dmg` universal assinado e notarizado. **Feito** em 2026-12-04
+   (`scripts/release-mac.sh tudo`, adaptado do Vieta; a versão 0.1.0 foi aceita pela notarização).
+   O macOS mínimo subiu para o 12.3 (`structuredClone` pede o Safari 15.4) e o app ganhou política
+   de segurança de conteúdo (`app.security.csp` em `tauri.conf.json`). Falta conferir num Mac Intel
+   e num macOS 12.3, e publicar o `.dmg` (só quando o usuário pedir; depois, atualizar o “Como
+   instalar” do `README.md`).
 4. Web (como a do Vieta): caminhos relativos, rascunho automático, atalhos que o navegador toma,
    testes no Safari e no Firefox. Anunciar só para computador.
 5. Windows: instalador (GitHub Actions ou um PC), abrir `.fpj` com duplo clique (os argumentos de

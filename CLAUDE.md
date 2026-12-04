@@ -83,6 +83,7 @@ tests/unit/  Vitest
 npm install
 npx tauri dev                       # desenvolvimento
 npx tauri build --bundles app,dmg   # .app/.dmg sem assinatura
+scripts/release-mac.sh tudo         # .dmg universal assinado e notarizado (envia o app à Apple)
 npm test                            # testes
 npm run check                       # tipos
 ```
