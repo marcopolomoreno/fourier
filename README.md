@@ -88,12 +88,16 @@ Nos textos dos gráficos, `x^{2}` faz sobrescrito, `I_{0}` faz subscrito e `\Del
 ```bash
 npx tauri dev     # o app, em desenvolvimento
 npx vite          # só a interface, no navegador (http://localhost:1420)
+npm run build:web # o site, em dist-web/ (ver docs/versao-web.md)
 npm test          # testes
 npm run check     # tipos
 ```
 
 O `.dmg` universal para distribuição (assinado com Developer ID e notarizado pela Apple) é gerado
 por [scripts/release-mac.sh](scripts/release-mac.sh), que explica no começo o que é preciso ter.
+
+O Fourier também roda no navegador, como site estático: ainda não está publicado, e
+[docs/versao-web.md](docs/versao-web.md) conta como gerar e o que muda em relação ao app.
 
 A interface e a numérica são em TypeScript, com motor de gráficos próprio; o
 [Tauri](https://tauri.app) cuida da janela e dos arquivos. O plano do projeto está no

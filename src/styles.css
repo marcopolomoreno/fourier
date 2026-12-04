@@ -36,7 +36,11 @@ button { font: inherit; color: inherit; }
 .bar-key { color: var(--muted); }
 .bar-item.on { background: var(--accent); color: #fff; }
 .bar-item.on .bar-key { color: #fff; }
-.form-note.about { white-space: pre-line; }
+.form-note.about { white-space: pre-line; -webkit-user-select: text; user-select: text; }
+
+/* aviso da versão no navegador, em tela de toque */
+#touch-warning { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #fff4cc; border-bottom: 1px solid #e0cd7a; }
+#touch-warning span { flex: 1; }
 
 /* ---------------- barra de ferramentas ---------------- */
 #toolbar {

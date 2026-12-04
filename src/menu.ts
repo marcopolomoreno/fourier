@@ -3,9 +3,10 @@
  * atalhos de teclado.
  */
 import type { App } from './app';
-import { inTauri, isMac, shortcut } from './platform';
+import { inTauri, isMac, shortcut, WHERE } from './platform';
 import { dialogWindow } from './ui/dialogs';
 import { menuBar, type BarMenu } from './ui/menubar';
+import { matchesShortcut } from './ui/shortcuts';
 import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
 import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
 
@@ -110,12 +111,14 @@ export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
 ];
 
-const ABOUT_CREDITS = [
-  'Análise de dados e gráficos científicos, sem internet.',
+const aboutCredits = (web: boolean) => [
+  web
+    ? 'Análise de dados e gráficos científicos, no navegador.\nOs seus arquivos não saem do computador.'
+    : 'Análise de dados e gráficos científicos, sem internet.',
   'Desenvolvido por Marco Polo Moreno de Souza\ncom o Claude, da Anthropic.',
   '© 2026 Marco Polo Moreno de Souza.\nSoftware livre, sem garantia,\nsob a licença GPL 3 ou posterior.',
   'Código-fonte e licença:\nhttps://github.com/marcopolomoreno/fourier',
-  'Feito com Tauri.',
+  ...(web ? [] : ['Feito com Tauri.']),
 ].join('\n\n');
 
 const SYSTEM_ITEMS = {
@@ -146,7 +149,7 @@ function installPageMenu(app: App): void {
 async function aboutDialog(): Promise<void> {
   const body = document.createElement('p');
   body.className = 'form-note about';
-  body.textContent = `Fourier ${__APP_VERSION__}\n\n${ABOUT_CREDITS}`;
+  body.textContent = `Fourier ${__APP_VERSION__}\n\n${aboutCredits(!inTauri)}`;
   await dialogWindow('Sobre o Fourier', body, [{ label: 'OK', value: 'ok', primary: true }]);
 }
 
@@ -165,7 +168,7 @@ async function installNativeMenu(app: App): Promise<void> {
   const { getVersion } = await import('@tauri-apps/api/app');
   const about = await PredefinedMenuItem.new({
     text: 'Sobre o Fourier',
-    item: { About: { name: 'Fourier', version: await getVersion(), shortVersion: '', credits: ABOUT_CREDITS } },
+    item: { About: { name: 'Fourier', version: await getVersion(), shortVersion: '', credits: aboutCredits(false) } },
   });
   const menu = await Menu.new({
     items: [
@@ -188,26 +191,24 @@ function runGuarded(app: App, c: Command): void {
   c.run(app);
 }
 
-function matches(e: KeyboardEvent, accel: string): boolean {
-  const parts = accel.split('+');
-  const key = parts.pop()!;
-  const wantMod = parts.includes('CmdOrCtrl');
-  if ((isMac ? e.metaKey : e.ctrlKey) !== wantMod || e.shiftKey !== parts.includes('Shift') || e.altKey) return false;
-  return e.key.toUpperCase() === key.toUpperCase();
-}
-
 /**
  * Atalhos tratados pela página: no navegador e no Windows todos; no Mac com menu nativo, só os
  * que o WebKit não repassa ao menu quando o foco está num campo de texto (desfazer fica nativo).
  */
 function installKeyboard(app: App): void {
+  if (inTauri && isMac) return; // o menu nativo recebe os atalhos
+  const find = (e: KeyboardEvent) => ALL.find((c) => c.accel && matchesShortcut(e, c.accel, WHERE));
+  const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+  /** Num campo, desfazer é do campo, e Alt+Shift+letra escreve um caractere. */
+  const ofTheField = (e: KeyboardEvent, c: Command) => typing(e) && (e.altKey || c.id === 'undo' || c.id === 'redo');
+  // na descida, antes de qualquer campo reter a tecla: o navegador não pode recarregar (⌘R) nem
+  // salvar a própria página (⌘S) no meio da edição de uma célula
   window.addEventListener('keydown', (e) => {
-    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
-    const cmd = ALL.find((c) => c.accel && matches(e, c.accel));
-    if (!cmd) return;
-    if (typing && (cmd.id === 'undo' || cmd.id === 'redo')) return; // desfazer do próprio campo
-    if (inTauri && isMac) return; // o menu nativo recebe o atalho
-    e.preventDefault();
-    runGuarded(app, cmd);
+    const cmd = find(e);
+    if (cmd && !ofTheField(e, cmd)) e.preventDefault();
+  }, { capture: true });
+  window.addEventListener('keydown', (e) => {
+    const cmd = find(e);
+    if (cmd && !ofTheField(e, cmd)) runGuarded(app, cmd);
   });
 }

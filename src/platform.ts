@@ -4,6 +4,7 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { shortcutText, type Where } from './ui/shortcuts';
+import { addFile, canWriteTo, chooseFile, downloadPath, pickOpenWeb, pickSaveWeb, readWeb, writeWeb } from './webfiles';
 
 export const inTauri = isTauri();
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -22,68 +23,29 @@ const DATA_FILTER = [
   { name: 'Todos os arquivos', extensions: ['*'] },
 ];
 
-// ---------------------------------------------------------------- navegador
-
-const webFiles = new Map<string, Uint8Array>();
-
-function pickWeb(accept: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = accept;
-    input.onchange = async () => {
-      const f = input.files?.[0];
-      if (!f) return resolve(null);
-      const key = `web:${f.name}`;
-      webFiles.set(key, new Uint8Array(await f.arrayBuffer()));
-      resolve(key);
-    };
-    input.click();
-  });
-}
-
-function download(name: string, data: Uint8Array | string, type: string) {
-  const blob = new Blob([data as BlobPart], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name.replace(/^web:/, '').split('/').pop()!;
-  document.body.append(a);
-  a.click();
-  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
-}
-
-/** Registra um arquivo solto na janela do navegador. */
-export async function registerWebFile(f: File): Promise<string> {
-  const key = `web:${f.name}`;
-  webFiles.set(key, new Uint8Array(await f.arrayBuffer()));
-  return key;
-}
-
 // ---------------------------------------------------------------- arquivos
 
 export async function readBytes(path: string): Promise<Uint8Array> {
-  if (!inTauri || path.startsWith('web:')) {
-    const b = webFiles.get(path);
-    if (!b) throw new Error(`arquivo não encontrado: ${path}`);
-    return b;
-  }
+  if (!inTauri || path.startsWith('web:')) return readWeb(path);
   return new Uint8Array(await invoke<ArrayBuffer>('read_file_bytes', { path }));
 }
 
 export async function writeText(path: string, contents: string): Promise<void> {
-  if (!inTauri) return download(path, contents, 'application/json');
+  if (!inTauri) return writeWeb(path, contents);
   await invoke('write_text_file', { path, contents });
 }
 
 export async function writeBytes(path: string, contents: Uint8Array): Promise<void> {
-  if (!inTauri) return download(path, contents, 'application/octet-stream');
+  if (!inTauri) return writeWeb(path, contents);
   await invoke('write_file_bytes', { path, contents: Array.from(contents) });
 }
 
+/** Salvar grava no mesmo arquivo? No navegador, só onde ele deixa; senão, é "Salvar como". */
+export const canSaveTo = (path: string): boolean => inTauri || canWriteTo(path);
+
 /** Projeto do Fourier (.fpj) ou de outro programa (.opj). */
 export async function pickOpenProject(): Promise<string | null> {
-  if (!inTauri) return pickWeb('.fpj,.opj,.opju');
+  if (!inTauri) return pickOpenWeb('Projeto', ['fpj', 'opj', 'opju']);
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: false, directory: false, filters: OPEN_FILTER });
   return typeof r === 'string' ? r : null;
@@ -91,24 +53,21 @@ export async function pickOpenProject(): Promise<string | null> {
 
 /** Projeto de outro programa de análise de dados (.opj). */
 export async function pickOpenForeign(): Promise<string | null> {
-  if (!inTauri) return pickWeb('.opj,.opju');
+  if (!inTauri) return chooseFile('.opj,.opju');
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: false, directory: false, filters: FOREIGN_FILTER });
   return typeof r === 'string' ? r : null;
 }
 
 export async function pickImport(): Promise<string[]> {
-  if (!inTauri) { const r = await pickWeb('.txt,.csv,.dat,.tsv,.prn,.asc,.opj,.opju,text/plain'); return r ? [r] : []; }
+  if (!inTauri) { const r = await chooseFile('.txt,.csv,.dat,.tsv,.prn,.asc,.opj,.opju,text/plain'); return r ? [r] : []; }
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: true, directory: false, filters: DATA_FILTER });
   return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
 }
 
 export async function pickSaveProject(defaultPath: string): Promise<string | null> {
-  if (!inTauri) {
-    const name = window.prompt('Nome do arquivo:', defaultPath.split('/').pop());
-    return name ? `web:${name.endsWith('.fpj') ? name : name + '.fpj'}` : null;
-  }
+  if (!inTauri) return pickSaveWeb(defaultPath, PROJECT_FILTER[0].name, 'fpj');
   const { save } = await import('@tauri-apps/plugin-dialog');
   const r = await save({ defaultPath, filters: PROJECT_FILTER });
   if (!r) return null;
@@ -117,7 +76,7 @@ export async function pickSaveProject(defaultPath: string): Promise<string | nul
 
 /** Onde exportar uma figura (PNG, SVG ou PDF). */
 export async function pickExport(defaultPath: string, ext: 'png' | 'svg' | 'pdf'): Promise<string | null> {
-  if (!inTauri) return `web:${defaultPath.split('/').pop()}`;
+  if (!inTauri) return downloadPath(defaultPath);
   const { save } = await import('@tauri-apps/plugin-dialog');
   const name = ext === 'png' ? 'Imagem PNG' : ext === 'svg' ? 'Imagem vetorial SVG' : 'Documento PDF (vetorial)';
   const r = await save({ defaultPath, filters: [{ name, extensions: [ext] }] });
@@ -142,14 +101,14 @@ export async function writeTemplateStore(contents: string): Promise<void> {
 }
 
 export async function pickOpenTemplate(): Promise<string | null> {
-  if (!inTauri) return pickWeb('.fpt');
+  if (!inTauri) return chooseFile('.fpt');
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: false, directory: false, filters: TEMPLATE_FILTER });
   return typeof r === 'string' ? r : null;
 }
 
 export async function pickSaveTemplate(defaultPath: string): Promise<string | null> {
-  if (!inTauri) return `web:${defaultPath}`;
+  if (!inTauri) return downloadPath(defaultPath);
   const { save } = await import('@tauri-apps/plugin-dialog');
   const r = await save({ defaultPath, filters: TEMPLATE_FILTER });
   if (!r) return null;
@@ -227,7 +186,7 @@ export async function onDropFiles(cb: (paths: string[]) => void): Promise<void> 
   window.addEventListener('drop', async (e) => {
     e.preventDefault();
     const files = Array.from(e.dataTransfer?.files ?? []);
-    if (files.length) cb(await Promise.all(files.map(registerWebFile)));
+    if (files.length) cb(await Promise.all(files.map(addFile)));
   });
 }
 

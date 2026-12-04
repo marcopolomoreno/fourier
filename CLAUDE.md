@@ -47,6 +47,7 @@ Mudar D2, D3 ou D5 é decisão grande: **perguntar antes**.
 ```
 src/
   main.ts  app.ts (projeto, explorador, vistas)  menu.ts (comandos e menus)  platform.ts (ponte Tauri)  styles.css
+  web.ts (só no navegador, ao abrir)  webfiles.ts (arquivos virtuais)  webdraft.ts (rascunho automático)
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
              colormap.ts (mapas de cor: grade, paletas, amostragem)
@@ -84,6 +85,7 @@ npm install
 npx tauri dev                       # desenvolvimento
 npx tauri build --bundles app,dmg   # .app/.dmg sem assinatura
 scripts/release-mac.sh tudo         # .dmg universal assinado e notarizado (envia o app à Apple)
+npm run build:web                   # o site, em dist-web/ (docs/versao-web.md)
 npm test                            # testes
 npm run check                       # tipos
 ```

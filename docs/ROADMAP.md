@@ -215,7 +215,7 @@ ordem; matrizes e o resto da Fase 4 ficam para depois do lançamento.
 2. Preparar a publicação. **Feito** em 2026-12-04: exemplos com dados inventados
    (`exemplos/massa-mola.fpj` e `ressonancia.fpj`; os projetos `.opj`/`.opju` que havia na pasta
    saíram também do histórico do git); `README.md`; licença e endereço do código em Sobre o Fourier
-   (`ABOUT_CREDITS` em `menu.ts`) e cópia do `LICENSE` dentro do app; no Mac, o Fourier aparece em
+   (`aboutCredits` em `menu.ts`) e cópia do `LICENSE` dentro do app; no Mac, o Fourier aparece em
    “Abrir com” para `.opj`/`.opju`, como leitor secundário (`src-tauri/tauri.macos.conf.json`, que
    substitui a lista de tipos de `tauri.conf.json`; no Windows não há associação, para o instalador
    não tomar a extensão de quem já a abre).
@@ -225,8 +225,11 @@ ordem; matrizes e o resto da Fase 4 ficam para depois do lançamento.
    de segurança de conteúdo (`app.security.csp` em `tauri.conf.json`). Falta conferir num Mac Intel
    e num macOS 12.3, e publicar o `.dmg` (só quando o usuário pedir; depois, atualizar o “Como
    instalar” do `README.md`).
-4. Web (como a do Vieta): caminhos relativos, rascunho automático, atalhos que o navegador toma,
-   testes no Safari e no Firefox. Anunciar só para computador.
+4. Web (como a do Vieta). **Feito** em 2026-12-04, conferido só no navegador interno (família do
+   Chrome): `npm run build:web` (caminhos relativos e política de conteúdo), gravação no próprio
+   arquivo no Chrome e no Edge, rascunho automático, atalhos substitutos (`⌥⇧N`, `⌥⇧P`, `⌥⇧W`),
+   aviso em tela de toque; detalhes em `docs/versao-web.md`. Falta o roteiro de teste de lá no
+   Safari, no Chrome e no Firefox de verdade, e publicar (só quando o usuário pedir).
 5. Windows: instalador (GitHub Actions ou um PC), abrir `.fpj` com duplo clique (os argumentos de
    linha de comando ainda não são lidos), impedir que F5 recarregue a página e perca o projeto,
    conferir numa máquina real.

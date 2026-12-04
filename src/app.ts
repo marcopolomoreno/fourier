@@ -23,7 +23,7 @@ import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
 import { applyDefaults, defaultTemplate } from './plot/template';
 import {
-  APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenForeign, pickOpenProject, shortcut,
+  APP_NAME, askUnsaved, askYesNo, baseName, canSaveTo, closeWindow, pickExport, pickImport, pickOpenForeign, pickOpenProject, shortcut,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
@@ -52,7 +52,11 @@ export class App {
   path: string | null = null;
   /** Arquivo de outro programa de onde veio o projeto (ainda não salvo como .fpj). */
   private importedFrom: string | null = null;
+  /** Nome do rascunho recuperado no navegador, ainda sem arquivo. */
+  private draftName: string | null = null;
   dirty = false;
+  /** Avisado quando o projeto muda, é salvo ou trocado (o rascunho do navegador escuta). */
+  onState: (() => void) | null = null;
   /** Item da janela ativa (a da frente). */
   current: string | null = null;
   private undoStack: { project: Project; current: string | null }[] = [];
@@ -177,8 +181,9 @@ export class App {
         : `<p>Projeto vazio.</p><p>Importe um arquivo de dados (${shortcut('CmdOrCtrl+I')}) ou crie uma planilha.</p>`;
     }
     document.body.dataset.view = it?.kind ?? 'none';
-    const name = this.path ? baseName(this.path) : this.importedFrom ? `${baseName(this.importedFrom)} (importado)` : 'Sem título';
+    const name = this.path ? baseName(this.path) : this.importedFrom ? `${baseName(this.importedFrom)} (importado)` : this.draftName ? `${this.draftName} (rascunho)` : 'Sem título';
     void setTitle(`${name}${this.dirty ? ' — editado' : ''} — ${APP_NAME}`);
+    this.onState?.();
   }
 
   /** Abre (ou traz à frente) a janela do item e a ativa. */
@@ -749,6 +754,7 @@ export class App {
     this.project = newProject();
     this.path = null;
     this.importedFrom = null;
+    this.draftName = null;
     this.undoStack = [];
     this.redoStack = [];
     this.add(newSheet(this.project, 'Planilha'));
@@ -759,7 +765,7 @@ export class App {
 
   async confirmDiscard(): Promise<boolean> {
     if (!this.dirty) return true;
-    const r = await askUnsaved(`Salvar as alterações em “${this.path ? baseName(this.path) : 'Sem título'}”?`);
+    const r = await askUnsaved(`Salvar as alterações em “${this.fileName || 'Sem título'}”?`);
     if (r === 'cancel') return false;
     if (r === 'save') return this.save();
     return true;
@@ -806,6 +812,7 @@ export class App {
       this.project = p;
       this.path = null;
       this.importedFrom = path;
+      this.draftName = null;
       this.dirty = false;
       this.undoStack = [];
       this.redoStack = [];
@@ -828,6 +835,7 @@ export class App {
       this.project = p;
       this.path = path;
       this.importedFrom = null;
+      this.draftName = null;
       this.dirty = false;
       this.undoStack = [];
       this.redoStack = [];
@@ -837,22 +845,51 @@ export class App {
     }
   }
 
+  /** Nome do arquivo de onde o projeto veio ou onde foi salvo; vazio num projeto novo. */
+  private get fileName(): string {
+    const path = this.path ?? this.importedFrom;
+    return path ? baseName(path) : this.draftName ?? '';
+  }
+
+  /** O projeto como vai para o arquivo .fpj, com as janelas abertas. */
+  private projectText(): string {
+    return serialize({ ...this.project, layout: this.workspace.layout() });
+  }
+
+  draftSnapshot(): { name: string; text: string } {
+    return { name: this.fileName, text: this.projectText() };
+  }
+
+  /** Volta um rascunho guardado pelo navegador: projeto sem arquivo, com alterações a salvar. */
+  restoreDraft(name: string, text: string): void {
+    const p = parseProject(text);
+    this.project = p;
+    this.path = null;
+    this.importedFrom = null;
+    this.draftName = name || null;
+    this.dirty = true;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.restoreLayout();
+  }
+
   async save(): Promise<boolean> {
-    if (!this.path || !inTauri) return this.saveAs();
+    if (!this.path || !canSaveTo(this.path)) return this.saveAs();
     return this.writeTo(this.path);
   }
 
   async saveAs(): Promise<boolean> {
-    const path = await pickSaveProject(this.path ?? (this.importedFrom ? baseName(this.importedFrom).replace(/\.[^.]+$/, '.fpj') : 'Projeto.fpj'));
+    const path = await pickSaveProject(this.path ?? (this.fileName ? this.fileName.replace(/\.[^.]+$/, '.fpj') : 'Projeto.fpj'));
     if (!path) return false;
     return this.writeTo(path);
   }
 
   private async writeTo(path: string): Promise<boolean> {
     try {
-      await writeText(path, serialize({ ...this.project, layout: this.workspace.layout() }));
+      await writeText(path, this.projectText());
       this.path = path;
       this.importedFrom = null;
+      this.draftName = null;
       this.dirty = false;
       this.refresh();
       this.status(`Salvo em ${baseName(path)}`);
@@ -2495,8 +2532,8 @@ export class App {
     const gi = this.graphItem;
     if (!gi) return;
     try {
-      const blob = await this.renderPng(gi.graph, 3);
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      // a imagem vai como promessa: o Safari só aceita se o item for criado no próprio clique
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': this.renderPng(gi.graph, 3) })]);
       this.status('Imagem copiada');
     } catch (e) {
       await showError(`Não foi possível copiar a imagem:\n${(e as Error).message}`);
