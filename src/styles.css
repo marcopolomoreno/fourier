@@ -23,6 +23,21 @@ body {
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; }
 
+/* ---------------- barra de menus (Windows e navegador) ---------------- */
+#menubar { display: flex; flex-wrap: wrap; gap: 1px; padding: 2px 6px; background: var(--chrome); border-bottom: 1px solid var(--chrome-line); }
+.bar-title { padding: 2px 10px; border: 0; border-radius: 5px; background: transparent; cursor: default; }
+.bar-title:hover { background: #dcdcdc; }
+.bar-title.on { background: var(--accent); color: #fff; }
+.bar-menu {
+  position: fixed; z-index: 60; min-width: 220px; overflow-y: auto; padding: 4px; background: #fbfbfb;
+  border: 1px solid #c3c3c3; border-radius: 7px; box-shadow: 0 6px 24px rgba(0, 0, 0, .22);
+}
+.bar-item { display: flex; justify-content: space-between; gap: 28px; width: 100%; padding: 3px 12px; border: 0; border-radius: 4px; background: transparent; text-align: left; white-space: nowrap; cursor: default; }
+.bar-key { color: var(--muted); }
+.bar-item.on { background: var(--accent); color: #fff; }
+.bar-item.on .bar-key { color: #fff; }
+.form-note.about { white-space: pre-line; }
+
 /* ---------------- barra de ferramentas ---------------- */
 #toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 8px;

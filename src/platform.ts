@@ -3,10 +3,14 @@
  * mexer na interface) os arquivos são escolhidos pelo navegador e salvos como download.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { shortcutText, type Where } from './ui/shortcuts';
 
 export const inTauri = isTauri();
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const APP_NAME = 'Fourier';
+export const WHERE: Where = { mac: isMac, browser: !inTauri };
+/** Um atalho como aparece escrito neste sistema. */
+export const shortcut = (accel: string) => shortcutText(accel, WHERE);
 
 // no macOS o diálogo junta as extensões de todos os filtros e apaga o resto ("*" não libera nada)
 const PROJECT_FILTER = [{ name: 'Projeto do Fourier', extensions: ['fpj'] }];

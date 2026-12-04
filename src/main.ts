@@ -1,7 +1,8 @@
 import './styles.css';
 import { App } from './app';
 import { commandById, installMenus } from './menu';
-import { isMac, onCloseRequested, onDropFiles, onOpenFiles, showError } from './platform';
+import { isMac, onCloseRequested, onDropFiles, onOpenFiles, showError, WHERE } from './platform';
+import { withShortcut } from './ui/shortcuts';
 import { loadTemplates } from './ui/templatestore';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -10,6 +11,8 @@ document.body.classList.toggle('mac', isMac);
 const app = new App($('explorer'), $('content'), $('empty-view'), $('status'));
 
 for (const btn of document.querySelectorAll<HTMLButtonElement>('#toolbar [data-cmd]')) {
+  const accel = commandById(btn.dataset.cmd!)?.accel;
+  if (accel) btn.title = withShortcut(btn.title, accel, WHERE);
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // não rouba o foco da planilha
   btn.addEventListener('click', () => commandById(btn.dataset.cmd!)?.run(app));
 }

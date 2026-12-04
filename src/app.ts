@@ -23,7 +23,7 @@ import { PdfPainter } from './plot/pdf';
 import { SvgPainter } from './plot/svg';
 import { applyDefaults, defaultTemplate } from './plot/template';
 import {
-  APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenForeign, pickOpenProject,
+  APP_NAME, askUnsaved, askYesNo, baseName, closeWindow, inTauri, pickExport, pickImport, pickOpenForeign, pickOpenProject, shortcut,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
@@ -174,7 +174,7 @@ export class App {
     if (none) {
       this.emptyEl.innerHTML = this.project.items.length
         ? '<p>Nenhuma janela aberta.</p><p>Clique num item do projeto, à esquerda, para abri-lo.</p>'
-        : '<p>Projeto vazio.</p><p>Importe um arquivo de dados (⌘I) ou crie uma planilha.</p>';
+        : `<p>Projeto vazio.</p><p>Importe um arquivo de dados (${shortcut('CmdOrCtrl+I')}) ou crie uma planilha.</p>`;
     }
     document.body.dataset.view = it?.kind ?? 'none';
     const name = this.path ? baseName(this.path) : this.importedFrom ? `${baseName(this.importedFrom)} (importado)` : 'Sem título';
@@ -1145,7 +1145,7 @@ export class App {
       const t = await navigator.clipboard.readText();
       if (t) this.grid.pasteText(t);
     } catch {
-      this.status('Use ⌘V para colar');
+      this.status(`Use ${shortcut('CmdOrCtrl+V')} para colar`);
     }
   }
 

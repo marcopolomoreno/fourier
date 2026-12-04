@@ -1,10 +1,12 @@
 import { defineConfig } from 'vitest/config';
+import pkg from './package.json' with { type: 'json' };
 
 const host = process.env.TAURI_DEV_HOST;
 
 // Configuração recomendada pelo Tauri: porta fixa e sem limpar o terminal.
 export default defineConfig({
   clearScreen: false,
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: {
     port: 1420,
     strictPort: true,

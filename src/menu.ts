@@ -1,8 +1,11 @@
 /**
- * Comandos, menu nativo do macOS (no Tauri) e atalhos de teclado no navegador.
+ * Comandos, menus (o nativo do macOS no Tauri; a barra na página no Windows e no navegador) e
+ * atalhos de teclado.
  */
 import type { App } from './app';
-import { inTauri, isMac } from './platform';
+import { inTauri, isMac, shortcut } from './platform';
+import { dialogWindow } from './ui/dialogs';
+import { menuBar, type BarMenu } from './ui/menubar';
 import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
 import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
 
@@ -95,6 +98,18 @@ export const COMMANDS: Record<string, Command[]> = {
 const ALL = Object.values(COMMANDS).flat();
 export const commandById = (id: string) => ALL.find((c) => c.id === id);
 
+/**
+ * A ordem dos menus, a mesma no menu nativo do macOS e na barra da página; `-` é um separador.
+ */
+export const MENUS: { title: string; ids: string[] }[] = [
+  { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', '-', 'reset-prefs'] },
+  { title: 'Editar', ids: ['undo', 'redo'] },
+  { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props'] },
+  { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
+  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft'] },
+  { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
+];
+
 const ABOUT_CREDITS = [
   'Análise de dados e gráficos científicos, sem internet.',
   'Desenvolvido por Marco Polo Moreno de Souza\ncom o Claude, da Anthropic.',
@@ -109,15 +124,42 @@ const SYSTEM_ITEMS = {
 
 export async function installMenus(app: App): Promise<void> {
   if (inTauri && isMac) await installNativeMenu(app);
+  else installPageMenu(app);
   installKeyboard(app);
+}
+
+/** No Windows e no navegador, os menus ficam numa barra no alto da página. */
+function installPageMenu(app: App): void {
+  const entry = (id: string) => {
+    if (id === '-') return null;
+    const c = commandById(id)!;
+    return { label: c.text, shortcut: c.accel && shortcut(c.accel), action: () => runGuarded(app, c) };
+  };
+  const menus: BarMenu[] = MENUS.map((m) => ({ title: m.title, entries: m.ids.map(entry) }));
+  if (inTauri) menus[0].entries.push(null, { label: 'Sair', action: () => void app.quit() });
+  menus.push({ title: 'Ajuda', entries: [{ label: 'Sobre o Fourier', action: () => void aboutDialog() }] });
+  document.body.prepend(menuBar(menus));
+}
+
+async function aboutDialog(): Promise<void> {
+  const body = document.createElement('p');
+  body.className = 'form-note about';
+  body.textContent = `Fourier ${__APP_VERSION__}\n\n${ABOUT_CREDITS}`;
+  await dialogWindow('Sobre o Fourier', body, [{ label: 'OK', value: 'ok', primary: true }]);
 }
 
 async function installNativeMenu(app: App): Promise<void> {
   const { Menu, MenuItem, PredefinedMenuItem, Submenu } = await import('@tauri-apps/api/menu');
   const item = (c: Command) => MenuItem.new({ id: c.id, text: c.text, accelerator: c.accel, action: () => runGuarded(app, c) });
-  const items = (ids: string[]) => Promise.all(ids.map((id) => (id === '-' ? PredefinedMenuItem.new({ item: 'Separator' }) : item(commandById(id)!))));
-  const pre = (it: keyof typeof SYSTEM_ITEMS) => PredefinedMenuItem.new({ item: it, text: SYSTEM_ITEMS[it] });
   const sep = () => PredefinedMenuItem.new({ item: 'Separator' });
+  const pre = (it: keyof typeof SYSTEM_ITEMS) => PredefinedMenuItem.new({ item: it, text: SYSTEM_ITEMS[it] });
+  /** Itens que o sistema acrescenta ao fim de um menu. */
+  const extra: Record<string, (keyof typeof SYSTEM_ITEMS)[]> = { Editar: ['Cut', 'Copy', 'Paste', 'SelectAll'], Janela: ['Minimize', 'Fullscreen'] };
+  const submenu = async (m: (typeof MENUS)[number]) => {
+    const items = await Promise.all(m.ids.map((id) => (id === '-' ? sep() : item(commandById(id)!))));
+    const system = extra[m.title] ? [await sep(), ...(await Promise.all(extra[m.title].map(pre)))] : [];
+    return Submenu.new({ text: m.title, items: [...items, ...system] });
+  };
   const { getVersion } = await import('@tauri-apps/api/app');
   const about = await PredefinedMenuItem.new({
     text: 'Sobre o Fourier',
@@ -130,18 +172,7 @@ async function installNativeMenu(app: App): Promise<void> {
         items: [about, await sep(), await pre('Hide'), await pre('HideOthers'), await pre('ShowAll'), await sep(),
           await MenuItem.new({ id: 'quit', text: 'Encerrar Fourier', accelerator: 'CmdOrCtrl+Q', action: () => void app.quit() })],
       }),
-      await Submenu.new({ text: 'Arquivo', items: await items(['new', 'open', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', '-', 'reset-prefs']) }),
-      await Submenu.new({
-        text: 'Editar',
-        items: [...(await items(['undo', 'redo'])), await sep(), await pre('Cut'), await pre('Copy'), await pre('Paste'), await pre('SelectAll')],
-      }),
-      await Submenu.new({ text: 'Planilha', items: await items(['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props']) }),
-      await Submenu.new({ text: 'Gráfico', items: await items(['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image']) }),
-      await Submenu.new({ text: 'Análise', items: await items(['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft']) }),
-      await Submenu.new({
-        text: 'Janela',
-        items: [...(await items(['win-tile', 'win-cascade', 'win-max', '-', 'win-close', 'win-close-all'])), await sep(), await pre('Minimize'), await pre('Fullscreen')],
-      }),
+      ...(await Promise.all(MENUS.map(submenu))),
     ],
   });
   await menu.setAsAppMenu();

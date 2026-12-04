@@ -46,7 +46,7 @@ Mudar D2, D3 ou D5 é decisão grande: **perguntar antes**.
 
 ```
 src/
-  main.ts  app.ts (projeto, explorador, vistas)  menu.ts  platform.ts (ponte Tauri)  styles.css
+  main.ts  app.ts (projeto, explorador, vistas)  menu.ts (comandos e menus)  platform.ts (ponte Tauri)  styles.css
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
              colormap.ts (mapas de cor: grade, paletas, amostragem)
@@ -62,6 +62,7 @@ src/
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts
              dialogs.ts (janelas de opções móveis, com Aplicar)  formstate.ts e fontfields.ts (sem DOM)
              templates.ts (janelas dos modelos)  templatestore.ts (biblioteca do usuário)
+             menubar.ts (barra de menus no Windows e na web)  shortcuts.ts (atalhos escritos; sem DOM)
 src-tauri/   Rust fino: ler/gravar arquivos, arquivos abertos pelo Finder
 tests/unit/  Vitest
 ```
@@ -86,5 +87,6 @@ npm test                            # testes
 npm run check                       # tipos
 ```
 
-`npx vite` sozinho abre a interface no navegador (sem menu nativo), útil para mexer no visual;
+`npx vite` sozinho abre a interface no navegador (com a barra de menus da página, como no
+Windows), útil para mexer no visual;
 configuração em `.claude/launch.json`.

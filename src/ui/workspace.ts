@@ -4,6 +4,8 @@
  * em coordenadas da área (px). O conteúdo de cada janela é de quem a abriu (o App).
  */
 import type { Layout, WindowState } from '../core/project';
+import { WHERE } from '../platform';
+import { withShortcut } from './shortcuts';
 
 export interface WorkspaceHost {
   /** A janela foi clicada (ou trazida à frente) e deve virar a ativa. */
@@ -100,7 +102,7 @@ export class Workspace {
     name.className = 'win-name';
     name.textContent = title;
     const bMax = this.button('win-max', 'Maximizar / restaurar', () => this.toggleMax());
-    const bClose = this.button('win-close', 'Fechar janela (⌘W)', () => this.host.close(id));
+    const bClose = this.button('win-close', withShortcut('Fechar janela', 'CmdOrCtrl+W', WHERE), () => this.host.close(id));
     bar.append(icon, name, bMax, bClose);
     const body = document.createElement('div');
     body.className = 'win-body';

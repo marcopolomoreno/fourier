@@ -220,6 +220,8 @@ export interface RawColumn {
   name: string;
   sheet: number;
   values: number[];
+  /** Parte imaginária, nas colunas complexas (`values` é a parte real). */
+  imag?: number[];
   text?: string[];
   role: OpjRole;
   comment: string;
@@ -232,6 +234,33 @@ export interface RawBook { name: string; label: string; columns: RawColumn[]; sh
 export const ROLE_CODE: Record<number, OpjRole> = { 3: 'X', 0: 'Y', 5: 'Z', 6: 'xErr', 2: 'yErr', 4: 'L' };
 
 export const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export type ValueKind = 'double' | 'single' | 'int' | 'complex' | 'textNumber' | 'text' | 'unknown';
+
+/**
+ * Como os valores de um conjunto de dados são gravados, pelo tipo (0x16) e pela largura (0x3d).
+ * Bits do tipo: 0x800 inteiro; 0x002 simples (float32) ou, nos inteiros, curto; 0x020 texto ou,
+ * nos inteiros, byte; 0x100 texto e número; 0x200 complexo.
+ */
+export function valueKind(dataType: number, width: number): ValueKind {
+  if (dataType & 0x800) return width === 1 || width === 2 || width === 4 ? 'int' : 'unknown';
+  if ((dataType & 0x120) === 0x20) return 'text';
+  if (width === 8) return 'double';
+  if (width === 4 && dataType & 0x002) return 'single';
+  if (width < 8) return 'unknown';
+  if (dataType & 0x100) return 'textNumber';
+  return width === 16 && dataType & 0x200 ? 'complex' : 'text';
+}
+
+/** Inteiros sem sinal: bit 8 do byte 0x3f (os outros bits dele têm outros usos). */
+export const isUnsigned = (flags: number) => (flags & 0x08) !== 0;
+
+/** Valor inteiro de `width` bytes (1, 2 ou 4) a partir de `o`. */
+function integer(v: DataView, o: number, width: number, unsigned: boolean): number {
+  if (width === 1) return unsigned ? v.getUint8(o) : v.getInt8(o);
+  if (width === 2) return unsigned ? v.getUint16(o, true) : v.getInt16(o, true);
+  return unsigned ? v.getUint32(o, true) : v.getInt32(o, true);
+}
 
 class Parser {
   private r: Reader;
@@ -302,9 +331,22 @@ class Parser {
     const d = new Block(data);
     const values: number[] = new Array(n);
     let text: string[] | undefined;
-    if (valueSize <= 8) {
+    let imag: number[] | undefined;
+    const kind = valueKind(dataType, valueSize);
+    if (kind === 'double') {
       for (let i = 0; i < n; i++) values[i] = clean(d.f64(i * valueSize));
-    } else if ((dataType & 0x100) === 0x100) {
+    } else if (kind === 'single') {
+      for (let i = 0; i < n; i++) values[i] = clean(d.view.getFloat32(i * valueSize, true));
+    } else if (kind === 'int') {
+      const unsigned = isUnsigned(h.u8(0x3f));
+      for (let i = 0; i < n; i++) values[i] = integer(d.view, i * valueSize, valueSize, unsigned);
+    } else if (kind === 'complex') {
+      imag = new Array(n);
+      for (let i = 0; i < n; i++) {
+        values[i] = clean(d.f64(i * valueSize));
+        imag[i] = Number.isNaN(values[i]) ? NaN : clean(d.f64(i * valueSize + 8));
+      }
+    } else if (kind === 'textNumber') {
       // texto e número: 1º byte diz se a célula é texto (1) ou número
       text = new Array(n).fill('');
       for (let i = 0; i < n; i++) {
@@ -312,17 +354,20 @@ class Parser {
         if (d.u8(o) !== 1) values[i] = clean(d.f64(o + 2));
         else { values[i] = NaN; text[i] = printable(d.str(o + 2, valueSize - 2)); }
       }
-    } else {
+    } else if (kind === 'text') {
       text = new Array(n);
       for (let i = 0; i < n; i++) { values[i] = NaN; text[i] = printable(d.str(i * valueSize, valueSize)); }
+    } else {
+      // melhor uma coluna vazia e avisada do que números errados
+      values.fill(NaN);
+      this.warnings.push(`a coluna ${colName} de ${book.name} tem um tipo de dados desconhecido e veio vazia`);
     }
     // só as linhas usadas (o resto do bloco é espaço reservado)
     const lo = Math.max(0, Math.min(firstRow, n));
     const hi = lastRow > lo && lastRow <= n ? lastRow : n;
-    const col: RawColumn = {
-      dataset, name: colName, sheet, role: 'Y', comment: '',
-      values: lo > 0 ? new Array(lo).fill(NaN).concat(values.slice(lo, hi)) : values.slice(0, hi),
-    };
+    const used = (v: number[]) => (lo > 0 ? new Array(lo).fill(NaN).concat(v.slice(lo, hi)) : v.slice(0, hi));
+    const col: RawColumn = { dataset, name: colName, sheet, role: 'Y', comment: '', values: used(values) };
+    if (imag) col.imag = used(imag);
     if (text) col.text = lo > 0 ? new Array(lo).fill('').concat(text.slice(lo, hi)) : text.slice(0, hi);
     if (col.text && col.text.every((t) => t === '')) delete col.text;
     trimEnd(col);
@@ -495,11 +540,22 @@ export function assembleSheets(books: RawBook[]): OpjSheet[] {
         book: b.name,
         bookLabel: b.label,
         sheetName: b.sheetNames[s] ?? (nSheets > 1 ? `Sheet${s + 1}` : ''),
-        columns: cols.map((c) => ({ name: c.name, dataset: c.dataset, role: c.role, values: c.values, ...(c.text ? { text: c.text } : {}), ...splitComment(c.comment), ...(c.formula ? { formula: c.formula } : {}) })),
+        columns: cols.flatMap((c) => {
+          const col: OpjColumn = { name: c.name, dataset: c.dataset, role: c.role, values: c.values, ...(c.text ? { text: c.text } : {}), ...splitComment(c.comment), ...(c.formula ? { formula: c.formula } : {}) };
+          return c.imag ? [col, imaginaryColumn(col, c.imag)] : [col];
+        }),
       });
     }
   }
   return out;
+}
+
+/** A parte imaginária de uma coluna complexa vira uma coluna ao lado da parte real. */
+function imaginaryColumn(real: OpjColumn, values: number[]): OpjColumn {
+  return {
+    name: `${real.name}im`, dataset: `${real.dataset} (imag.)`, role: real.role === 'X' ? 'Y' : real.role,
+    values, longName: `${real.longName || real.name} (imag.)`, units: real.units, comment: '',
+  };
 }
 
 // ---------------------------------------------------------------- gráficos
@@ -619,6 +675,7 @@ export function trimEnd(c: RawColumn): void {
   let n = c.values.length;
   while (n > 0 && Number.isNaN(c.values[n - 1]) && !c.text?.[n - 1]) n--;
   c.values.length = n;
+  if (c.imag) c.imag.length = n;
   if (c.text) c.text.length = n;
 }
 

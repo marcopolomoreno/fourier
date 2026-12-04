@@ -59,6 +59,22 @@ function mixedColumn(dataset: string, cells: (number | string)[]): number[] {
   return [...block(h), ...block(d), ...END];
 }
 
+/** Coluna de um tipo qualquer: tipo (0x16), largura, byte de sinal (0x3f) e como gravar cada célula. */
+function typedColumn(dataset: string, type: number, width: number, flags: number, rows: number, put: (v: DataView, o: number, row: number) => void): number[] {
+  const h = header(0x80, (v, b) => {
+    v.setUint16(0x16, type, true);
+    v.setInt32(0x19, rows, true);
+    v.setInt32(0x21, rows, true);
+    b[0x3d] = width;
+    b[0x3f] = flags;
+    putStr(b, 0x58, dataset);
+  });
+  const d = new Uint8Array(rows * width);
+  const dv = new DataView(d.buffer);
+  for (let i = 0; i < rows; i++) put(dv, i * width, i);
+  return [...block(h), ...block(d), ...END];
+}
+
 /** Coluna na janela da planilha: papel (código do arquivo), nome e "nome longo\r\nunidade\r\ncomentário". */
 function curve(name: string, roleCode: number, comment: string): number[] {
   const h = header(0x50, (_v, b) => { b[0x11] = roleCode; putStr(b, 0x12, name); });
@@ -188,6 +204,42 @@ describe('leitor de .opj', () => {
     expect(c.values).toEqual([NaN, 2.5, NaN]);
     expect(c.text).toEqual(['amostra', '', 'fim']);
     expect(f.graphs.map((g) => [g.name, g.label, g.layout])).toEqual([['Graph1', '', false]]);
+  });
+
+  test('lê colunas float32 e inteiras de 1, 2 e 4 bytes, com e sem sinal', () => {
+    const cases: [string, number, number, number, number[], (v: DataView, o: number, x: number) => void][] = [
+      ['A', 0x6003, 4, 0, [1.5, -10000], (v, o, x) => v.setFloat32(o, x, true)],
+      ['B', 0x6801, 4, 0, [-1, 2147483647], (v, o, x) => v.setInt32(o, x, true)],
+      ['C', 0x6801, 4, 8, [1, 4294967295], (v, o, x) => v.setUint32(o, x, true)],
+      ['D', 0x6803, 2, 0, [-32768, 32767], (v, o, x) => v.setInt16(o, x, true)],
+      ['E', 0x6803, 2, 8, [1, 65535], (v, o, x) => v.setUint16(o, x, true)],
+      ['F', 0x6821, 1, 0, [-1, 127], (v, o, x) => v.setInt8(o, x)],
+      ['G', 0x6821, 1, 8, [1, 255], (v, o, x) => v.setUint8(o, x)],
+      // os outros bits do byte de sinal não tornam o inteiro sem sinal
+      ['H', 0x6803, 2, 0x30, [-2, 3], (v, o, x) => v.setInt16(o, x, true)],
+    ];
+    const f = readOpj(opj(cases.map(([n, type, width, flags, xs, put]) => typedColumn(`Book1_${n}`, type, width, flags, xs.length, (v, o, i) => put(v, o, xs[i]))), []));
+    expect(f.sheets[0].columns.map((c) => [c.name, c.values])).toEqual(cases.map((c) => [c[0], c[4]]));
+    expect(f.warnings).toEqual([]);
+  });
+
+  test('coluna complexa vira parte real e parte imaginária, lado a lado', () => {
+    const re = [1.5, MISSING, -1.5], im = [0.5, 0, 3.5];
+    const f = readOpj(opj(
+      [typedColumn('Book1_A', 0x6201, 16, 0, 3, (v, o, i) => { v.setFloat64(o, re[i], true); v.setFloat64(o + 8, im[i], true); }), numericColumn('Book1_B', [7, 8, 9])],
+      [],
+    ));
+    expect(f.sheets[0].columns.map((c) => [c.name, c.longName, c.values])).toEqual([
+      ['A', '', [1.5, NaN, -1.5]], ['Aim', 'A (imag.)', [0.5, NaN, 3.5]], ['B', '', [7, 8, 9]],
+    ]);
+    const sheet = opjToProject(f, 'x.opj').items.find((i): i is Sheet => i.kind === 'sheet')!;
+    expect(sheet.columns.map((c) => c.name)).toEqual(['A', 'Aim', 'B']);
+  });
+
+  test('tipo de dados desconhecido não vira número errado: coluna vazia e aviso', () => {
+    const f = readOpj(opj([typedColumn('Book1_A', 0x6001, 4, 0, 2, (v, o) => v.setUint32(o, 12345, true))], []));
+    expect(f.sheets[0].columns[0].values).toEqual([]);
+    expect(f.warnings[0]).toMatch(/coluna A de Book1/);
   });
 
   test('arquivo cortado no meio das janelas mantém os dados', () => {

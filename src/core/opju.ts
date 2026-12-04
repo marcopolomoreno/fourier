@@ -29,7 +29,7 @@
  */
 import {
   assembleSheets, axisParameter, Block, clean, firstLine, graphAnnotation, graphCurve, graphLayer,
-  opjKind, OpjError, placeDataset, readOpj, ROLE_CODE, same, stripStorage, trimEnd,
+  isUnsigned, opjKind, OpjError, placeDataset, readOpj, ROLE_CODE, same, stripStorage, trimEnd,
   type OpjFile, type OpjGraph, type OpjWindow, type RawBook, type RawColumn,
 } from './opj';
 
@@ -540,7 +540,8 @@ class OpjuParser {
     const text: string[] = [];
     const base = h.u8(0x16);
     const width = h.u8(0x3d) || 8;
-    const unsigned = h.u8(0x3f) !== 0;
+    const unsigned = isUnsigned(h.u8(0x3f));
+    let imag: number[] | undefined;
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     // colunas de texto também podem vir no formato de texto e número (trechos `ff ff`)
     if (width === 10 || (width > 16 && b[c.p] === 0xff && b[c.p + 1] === 0xff)) textNumeric(c, count, values, text);
@@ -554,7 +555,7 @@ class OpjuParser {
         c.p += n;
       }
     } else if (width === 16) {
-      // complexo: só a parte real
+      // complexo: partes real e imaginária intercaladas
       const both: number[] = [];
       for (let rows = 0; rows < count;) {
         const [n] = runControl(c, count - rows);
@@ -564,7 +565,11 @@ class OpjuParser {
         else { const re = compactDouble(c, marker), im = compactDouble(c, c.u8()); for (let i = 0; i < n; i++) both.push(re, im); }
         rows += n;
       }
-      for (let i = 0; i < both.length; i += 2) values.push(clean(both[i]));
+      imag = [];
+      for (let i = 0; i < both.length; i += 2) {
+        values.push(clean(both[i]));
+        imag.push(Number.isNaN(clean(both[i])) ? NaN : clean(both[i + 1]));
+      }
     } else if (width === 4 && base === 3) {
       fixedRows(c, count, () => { c.need(4); const v = dv.getFloat32(c.p, true); c.p += 4; return v; }, values);
     } else if (width === 4) {
@@ -581,11 +586,11 @@ class OpjuParser {
       const [n, q] = leb(b, p);
       if (n > 0 && q - p <= 3 && q + n < b.length && (b[q + n] === 0x0a || b[q + n] === 0)) p = q + n + 1;
     } catch { /* sem sequência */ }
-    this.datasets.push(this.column(h, values, text));
+    this.datasets.push(this.column(h, values, text, imag));
     return p;
   }
 
-  private column(h: Block, values: number[], text: string[]): RawColumn | null {
+  private column(h: Block, values: number[], text: string[], imag?: number[]): RawColumn | null {
     const dataset = h.str(0x58, 25);
     const place = placeDataset(this.books, this.matrices, dataset, h.u16(0x16));
     if (!place) return null;
@@ -594,10 +599,9 @@ class OpjuParser {
     const n = values.length;
     const lo = Math.max(0, Math.min(firstRow, n));
     const hi = lastRow > lo && lastRow <= n ? lastRow : n;
-    const col: RawColumn = {
-      dataset, name: colName, sheet, role: 'Y', comment: '',
-      values: lo > 0 ? new Array(lo).fill(NaN).concat(values.slice(lo, hi)) : values.slice(0, hi),
-    };
+    const used = (v: number[]) => (lo > 0 ? new Array(lo).fill(NaN).concat(v.slice(lo, hi)) : v.slice(0, hi));
+    const col: RawColumn = { dataset, name: colName, sheet, role: 'Y', comment: '', values: used(values) };
+    if (imag) col.imag = used(imag);
     if (text.some((t) => t !== '')) col.text = lo > 0 ? new Array(lo).fill('').concat(text.slice(lo, hi)) : text.slice(0, hi);
     trimEnd(col);
     book.columns.push(col);

@@ -195,15 +195,30 @@ do outro programa está fora. Na interface, “projeto de outro programa”, sem
    tabelas de relatório de ajuste, guardados dentro das abas, ficam de fora. O relatório de
    importação avisa que o formato é novo e pede para conferir com o original. Conferido nos 29
    `.opju` do usuário (versão 4.3268) e nos 282 do acervo de testes do Altaxo (4.3380 e 4.3683,
-   só para conferência local, fora do repositório): 12 dos 14 pares `.opj`/`.opju` iguais; nos
-   outros 2 o erro é do leitor de `.opj` (colunas Single e inteiras). Testes com um `.opju`
+   só para conferência local, fora do repositório): os 14 pares `.opj`/`.opju` dão
+   as mesmas planilhas (conferido em 2026-12-04, depois de corrigir no leitor de `.opj` as colunas
+   Single, inteiras e complexas; `valueKind` em `core/opj.ts`). Uma coluna complexa vira duas, a
+   parte real e a “(imag.)”; um tipo desconhecido vem como coluna vazia, com aviso. Testes com um `.opju`
    sintético gerado no próprio teste (`tests/unit/opju.test.ts`).
-   Falta: matrizes do `.opju`; conferir gráficos de versões mais novas (o acervo só tem planilhas);
-   corrigir no leitor de `.opj` as colunas Single e inteiras.
+   Falta: matrizes do `.opju`; conferir gráficos de versões mais novas (o acervo só tem planilhas).
 4. Matrizes (mapas), ligadas à Fase 4, etapa 2.
 
 ## Fase 5: distribuição
 
-1. `.app` assinado e `.dmg` notarizado (como o `release-mac.sh` do Vieta).
-2. Build para Windows para os alunos.
-3. Versão web (talvez, como a do Vieta).
+Em 2026-12-04 o usuário disse que quer publicar em breve, na web e como app para baixar. Plano, na
+ordem; matrizes e o resto da Fase 4 ficam para depois do lançamento.
+
+1. Leitor de `.opj` (colunas Single, inteiras e complexas) e menu na própria página para a web e o
+   Windows. **Feito** em 2026-12-04 (`MENUS` em `menu.ts`, a mesma ordem no menu nativo do Mac e na
+   barra; `ui/menubar.ts`, `ui/shortcuts.ts`; Ajuda › Sobre o Fourier; atalhos escritos como em
+   cada sistema; F10 abre a barra pelo teclado).
+2. Preparar a publicação: exemplos sintéticos (decidir o que fazer com os atuais de `exemplos/`),
+   README, aviso da licença com o endereço do código no Sobre, associar `.opj`/`.opju`.
+3. Mac: `.dmg` universal assinado e notarizado (como o `release-mac.sh` do Vieta). Conferir o
+   `structuredClone` num macOS 11 sem o Safari atualizado, ou subir a versão mínima. Definir a
+   política de segurança de conteúdo (hoje `csp: null`).
+4. Web (como a do Vieta): caminhos relativos, rascunho automático, atalhos que o navegador toma,
+   testes no Safari e no Firefox. Anunciar só para computador.
+5. Windows: instalador (GitHub Actions ou um PC), abrir `.fpj` com duplo clique (os argumentos de
+   linha de comando ainda não são lidos), impedir que F5 recarregue a página e perca o projeto,
+   conferir numa máquina real.
