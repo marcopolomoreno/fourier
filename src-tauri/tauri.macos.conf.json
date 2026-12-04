@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "fileAssociations": [
+      { "ext": ["fpj"], "name": "Projeto do Fourier", "role": "Editor", "mimeType": "application/x-fourier-project" },
+      { "ext": ["opj", "opju"], "name": "Projeto de outro programa de análise de dados", "role": "Viewer", "rank": "Alternate" }
+    ]
+  }
+}

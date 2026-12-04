@@ -212,10 +212,13 @@ ordem; matrizes e o resto da Fase 4 ficam para depois do lançamento.
    Windows. **Feito** em 2026-12-04 (`MENUS` em `menu.ts`, a mesma ordem no menu nativo do Mac e na
    barra; `ui/menubar.ts`, `ui/shortcuts.ts`; Ajuda › Sobre o Fourier; atalhos escritos como em
    cada sistema; F10 abre a barra pelo teclado).
-2. Preparar a publicação. Exemplos: **feito** em 2026-12-04 (`exemplos/massa-mola.fpj` e
-   `ressonancia.fpj`, com dados inventados; os projetos `.opj`/`.opju` que havia na pasta saíram
-   também do histórico do git). Falta: README, aviso da licença com o endereço do código no Sobre,
-   associar `.opj`/`.opju`.
+2. Preparar a publicação. **Feito** em 2026-12-04: exemplos com dados inventados
+   (`exemplos/massa-mola.fpj` e `ressonancia.fpj`; os projetos `.opj`/`.opju` que havia na pasta
+   saíram também do histórico do git); `README.md`; licença e endereço do código em Sobre o Fourier
+   (`ABOUT_CREDITS` em `menu.ts`) e cópia do `LICENSE` dentro do app; no Mac, o Fourier aparece em
+   “Abrir com” para `.opj`/`.opju`, como leitor secundário (`src-tauri/tauri.macos.conf.json`, que
+   substitui a lista de tipos de `tauri.conf.json`; no Windows não há associação, para o instalador
+   não tomar a extensão de quem já a abre).
 3. Mac: `.dmg` universal assinado e notarizado (como o `release-mac.sh` do Vieta). Conferir o
    `structuredClone` num macOS 11 sem o Safari atualizado, ou subir a versão mínima. Definir a
    política de segurança de conteúdo (hoje `csp: null`).

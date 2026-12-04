@@ -113,6 +113,8 @@ export const MENUS: { title: string; ids: string[] }[] = [
 const ABOUT_CREDITS = [
   'Análise de dados e gráficos científicos, sem internet.',
   'Desenvolvido por Marco Polo Moreno de Souza\ncom o Claude, da Anthropic.',
+  '© 2026 Marco Polo Moreno de Souza.\nSoftware livre, sem garantia,\nsob a licença GPL 3 ou posterior.',
+  'Código-fonte e licença:\nhttps://github.com/marcopolomoreno/fourier',
   'Feito com Tauri.',
 ].join('\n\n');
 
