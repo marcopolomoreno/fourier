@@ -9,7 +9,7 @@ import { opjKind, opjToProject } from './core/opj';
 import { readForeign } from './core/opju';
 import { decodeText, importText, splitUnits } from './core/importer';
 import {
-  bookOf, bookTitle, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
+  bookOf, bookTitle, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
@@ -221,6 +221,7 @@ export class App {
       changed: () => this.changed(),
       columnMenu: (x: number, y: number) => this.columnMenu(x, y),
       cellMenu: (x: number, y: number) => this.cellMenu(x, y),
+      plotColumns: () => this.plot('line'),
       error: (m: string) => void showError(m),
       status: (m: string) => this.status(m),
     };
@@ -1050,6 +1051,17 @@ export class App {
     this.changed();
   }
 
+  /** Liga ou desliga a linha de minigráficos no cabeçalho da planilha (salvo no projeto). */
+  toggleSparklines(): void {
+    const s = this.sheet;
+    if (!s) return this.status('Escolha uma planilha para mostrar os minigráficos');
+    this.beginChange();
+    if (showsSparklines(s)) s.sparklines = false;
+    else delete s.sparklines;
+    this.changed();
+    this.status(showsSparklines(s) ? 'Minigráficos ligados: duplo clique num deles faz o gráfico' : 'Minigráficos removidos desta planilha');
+  }
+
   /** A coluna selecionada, achada de novo a cada chamada. */
   private pickedColumn(): { sid: string; find(): { s: Sheet; col: Column } | null } | null {
     const sid = this.sheet?.id, cid = this.grid.selectedColumns()[0]?.id;
@@ -1152,6 +1164,7 @@ export class App {
       { separator: true, label: '' },
       { label: 'Valores por fórmula…', action: () => void this.columnFormula() },
       { label: 'Propriedades da coluna…', action: () => void this.columnProperties() },
+      { label: this.sheet && showsSparklines(this.sheet) ? 'Remover minigráficos' : 'Mostrar minigráficos', action: () => this.toggleSparklines() },
       { separator: true, label: '' },
       { label: 'Inserir coluna antes', action: () => this.insertColumn() },
       { label: 'Adicionar coluna no fim', action: () => this.addColumn() },

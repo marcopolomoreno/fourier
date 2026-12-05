@@ -1,10 +1,11 @@
 /**
- * Planilha: colunas com cabeçalhos (nome curto e papel, nome longo, unidade, fórmula), linhas
- * virtualizadas (só as visíveis existem no DOM), seleção, edição, copiar e colar (TSV, como o
- * Excel; aceita vírgula decimal).
+ * Planilha: colunas com cabeçalhos (nome curto e papel, nome longo, unidade, fórmula e, se não
+ * desligados, minigráficos), linhas virtualizadas (só as visíveis existem no DOM), seleção, edição, copiar e
+ * colar (TSV, como o Excel; aceita vírgula decimal).
  */
 import { parseNumber } from '../core/importer';
-import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, type Column, type Project, type Sheet } from '../core/project';
+import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, showsSparklines, xFor, type Column, type Project, type Sheet } from '../core/project';
+import { sparkline, type Sparkline } from '../plot/sparkline';
 
 export interface GridHost {
   project(): Project;
@@ -14,6 +15,8 @@ export interface GridHost {
   changed(): void;
   columnMenu(x: number, y: number): void;
   cellMenu(x: number, y: number): void;
+  /** Gráfico das colunas selecionadas (duplo clique no minigráfico). */
+  plotColumns(): void;
   error(msg: string): void;
   status(msg: string): void;
 }
@@ -25,13 +28,17 @@ const HEAD_ROWS: { key: 'name' | HeadField; label: string }[] = [
   { key: 'units', label: 'Unidade' },
   { key: 'formula', label: 'F(x) =' },
 ];
-const HEAD_H = ROW_H * HEAD_ROWS.length;
+/** Altura da linha dos minigráficos, a última do cabeçalho (some nas planilhas que a desligam). */
+const SPARK_H = 48;
 /** Linhas do cabeçalho editáveis como células (de cima para baixo). */
 type HeadField = 'longName' | 'units' | 'formula';
 const EDIT_HEADS: HeadField[] = ['longName', 'units', 'formula'];
 const ROW_HEAD_W = 80;
 const COL_W = 116;
 const EXTRA_ROWS = 40;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+interface Spark { shape: Sparkline; against: string }
 
 /** Seleção: retângulo de células; `cols`/`rows` = colunas ou linhas inteiras. */
 /** `none`: nada selecionado (depois de clicar fora); r/c guardam só onde o teclado retoma. */
@@ -60,6 +67,8 @@ export class Grid {
   private anchor = { r: 0, c: 0 };
   /** Célula do cabeçalho escolhida (nome longo, unidade ou fórmula), em vez de uma célula de dados. */
   private headCell: { key: HeadField; c: number } | null = null;
+  /** Minigráficos já calculados; esquecidos quando o app avisa que o projeto mudou (`setSheet`). */
+  private sparks = new Map<Column, Spark | null>();
   private life = new AbortController();
   private resize = new ResizeObserver(() => this.renderBody());
 
@@ -115,6 +124,7 @@ export class Grid {
       this.scroller.scrollTop = 0;
       this.scroller.scrollLeft = 0;
     }
+    this.sparks.clear();
     this.render();
   }
 
@@ -123,6 +133,7 @@ export class Grid {
   // ------------------------------------------------------------ desenho
 
   private get nrows(): number { return this.sheet ? rowCount(this.sheet) : 0; }
+  private get headH(): number { return ROW_H * HEAD_ROWS.length + (this.sheet && showsSparklines(this.sheet) ? SPARK_H : 0); }
 
   render(): void {
     this.closeEditor(false);
@@ -131,7 +142,7 @@ export class Grid {
     const width = ROW_HEAD_W + s.columns.length * COL_W;
     const rows = this.nrows + EXTRA_ROWS;
     this.inner.style.width = `${width}px`;
-    this.inner.style.height = `${HEAD_H + rows * ROW_H}px`;
+    this.inner.style.height = `${this.headH + rows * ROW_H}px`;
     // cabeçalho
     const frag = document.createDocumentFragment();
     HEAD_ROWS.forEach((h, i) => {
@@ -154,9 +165,50 @@ export class Grid {
         frag.append(d);
       });
     });
+    if (showsSparklines(s)) this.renderSparks(s, frag);
     this.head.replaceChildren(frag);
     this.head.style.width = `${width}px`;
+    this.head.style.height = `${this.headH}px`;
     this.renderBody();
+  }
+
+  /** A linha dos minigráficos: cada coluna contra o X dela; as colunas X, contra o número da linha. */
+  private renderSparks(s: Sheet, frag: DocumentFragment): void {
+    const y = ROW_H * HEAD_ROWS.length;
+    frag.append(this.div('gh-label gh-spark-label', 'Minigráfico', 0, y, ROW_HEAD_W, SPARK_H));
+    s.columns.forEach((c, j) => {
+      const d = this.div(`gh-cell gh-spark${this.colSelected(j) ? ' sel' : ''}`, '', ROW_HEAD_W + j * COL_W, y, COL_W, SPARK_H);
+      d.dataset.col = String(j);
+      d.dataset.head = 'spark';
+      const k = this.spark(s, c);
+      if (k) {
+        const { count, yMin, yMax, line, dots } = k.shape;
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('width', String(COL_W - 1));
+        svg.setAttribute('height', String(SPARK_H - 1));
+        for (const [cls, path] of [['spark-line', line], ['spark-dots', dots]]) {
+          if (!path) continue;
+          const el = document.createElementNS(SVG_NS, 'path');
+          el.setAttribute('class', cls);
+          el.setAttribute('d', path);
+          svg.append(el);
+        }
+        d.append(svg);
+        d.title = `${c.name} × ${k.against}\n${count} ponto(s), de ${formatValue(yMin)} a ${formatValue(yMax)}${c.role === 'X' ? '' : '\nDuplo clique: fazer o gráfico'}`;
+      }
+      frag.append(d);
+    });
+  }
+
+  private spark(s: Sheet, c: Column): Spark | null {
+    let k = this.sparks.get(c);
+    if (k === undefined) {
+      const xc = c.role === 'X' ? null : xFor(s, c);
+      const shape = sparkline(xc ? xc.values : null, c.values, COL_W - 1, SPARK_H - 1);
+      k = shape ? { shape, against: xc ? xc.name : 'número da linha' } : null;
+      this.sparks.set(c, k);
+    }
+    return k;
   }
 
   private renderBody(): void {
@@ -169,7 +221,7 @@ export class Grid {
     const frag = document.createDocumentFragment();
     const rowHeads = document.createDocumentFragment();
     for (let r = first; r < last; r++) {
-      const y = HEAD_H + r * ROW_H;
+      const y = this.headH + r * ROW_H;
       const rh = this.div(`gr-head${this.rowSelected(r) ? ' sel' : ''}`, String(r + 1), 0, r * ROW_H, ROW_HEAD_W, ROW_H);
       rh.dataset.row = String(r);
       rowHeads.append(rh);
@@ -303,8 +355,8 @@ export class Grid {
 
   private scrollTo(r: number, c: number): void {
     const sc = this.scroller;
-    const y = HEAD_H + r * ROW_H;
-    if (y - HEAD_H < sc.scrollTop) sc.scrollTop = y - HEAD_H;
+    const y = this.headH + r * ROW_H;
+    if (y - this.headH < sc.scrollTop) sc.scrollTop = y - this.headH;
     else if (y + ROW_H > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + ROW_H - sc.clientHeight;
     const x = ROW_HEAD_W + c * COL_W;
     if (x - ROW_HEAD_W < sc.scrollLeft) sc.scrollLeft = x - ROW_HEAD_W;
@@ -320,12 +372,12 @@ export class Grid {
     const rect = this.scroller.getBoundingClientRect();
     const vx = e.clientX - rect.left, vy = e.clientY - rect.top;
     if (!s || vx < 0 || vy < 0 || vx >= this.scroller.clientWidth || vy >= this.scroller.clientHeight) return {};
-    const inRowHead = vx < ROW_HEAD_W, inHead = vy < HEAD_H;
+    const inRowHead = vx < ROW_HEAD_W, inHead = vy < this.headH;
     if (inRowHead && inHead) return vy < ROW_H ? { corner: true } : {};
     const cx = Math.floor((vx + this.scroller.scrollLeft - ROW_HEAD_W) / COL_W);
     const c = inRowHead || cx >= s.columns.length ? undefined : cx;
-    if (inHead) return c === undefined ? {} : { c, head: HEAD_ROWS[Math.floor(vy / ROW_H)].key };
-    const r = Math.floor((vy + this.scroller.scrollTop - HEAD_H) / ROW_H);
+    if (inHead) return c === undefined ? {} : { c, head: HEAD_ROWS[Math.floor(vy / ROW_H)]?.key ?? 'spark' };
+    const r = Math.floor((vy + this.scroller.scrollTop - this.headH) / ROW_H);
     if (!inRowHead && c === undefined) return {};
     return { r, c };
   }
@@ -355,7 +407,7 @@ export class Grid {
     e.preventDefault();
     this.focus();
     if (h.head && h.c !== undefined) {
-      if (h.head !== 'name') {
+      if (h.head !== 'name' && h.head !== 'spark') {
         // nome longo, unidade e fórmula: um clique já abre o editor
         if (e.button === 0) this.editHead(h.head as HeadField, h.c);
         else this.selectHead(h.head as HeadField, h.c);
@@ -383,7 +435,7 @@ export class Grid {
     if (!this.dragging || !this.sheet) return;
     const rect = this.scroller.getBoundingClientRect();
     const x = e.clientX - rect.left + this.scroller.scrollLeft - ROW_HEAD_W;
-    const y = e.clientY - rect.top + this.scroller.scrollTop - HEAD_H;
+    const y = e.clientY - rect.top + this.scroller.scrollTop - this.headH;
     const c = Math.max(0, Math.min(this.sheet.columns.length - 1, Math.floor(x / COL_W)));
     const r = Math.max(0, Math.floor(y / ROW_H));
     if (this.dragging === 'cols') { if (this.sel.c1 !== c) { this.sel = { ...this.sel, c1: c }; this.render(); this.reportSelection(); } }
@@ -395,6 +447,13 @@ export class Grid {
     if (h.c === undefined) return;
     if (h.head) {
       if (h.head === 'name') { this.host.columnMenu(e.clientX, e.clientY); return; }
+      if (h.head === 'spark') {
+        const s = this.sheet, col = s?.columns[h.c];
+        if (!s || !col) return;
+        this.selectColumns(h.c);
+        if (col.role !== 'X' && this.spark(s, col)) this.host.plotColumns();
+        return;
+      }
       this.openEditor(-1, h.c, null, h.head as HeadField);
     } else if (h.r !== undefined) this.openEditor(h.r, h.c, null);
   }
@@ -490,7 +549,7 @@ export class Grid {
       input.classList.add('head');
       if (head === 'formula') input.placeholder = 'ex.: 2*A + sin(B)';
     } else {
-      y = HEAD_H + r * ROW_H;
+      y = this.headH + r * ROW_H;
       const v = cell(col, r);
       input.value = initial ?? (col.text?.[r] && Number.isNaN(v) ? col.text[r] : formatValue(v).replace('∞', 'Infinity').replace('−', '-'));
     }

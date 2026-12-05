@@ -112,6 +112,12 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
   fontes e ticks dos gráficos novos) e “Modelos de gráfico” (renomear, apagar, exportar e importar
   `.fpt`). A biblioteca é do usuário, em `modelos.json` na pasta de dados do app. Curvas de ajuste e
   painéis de resíduos não entram. Sem modelos prontos de fábrica (ficou para decidir depois).
+- (2026-12-05) Minigráficos (sparklines): linha no fim do cabeçalho da planilha, ligada por padrão
+  (pedido do usuário). Remover vale para todas as colunas da planilha e tira a linha inteira
+  (pedido do usuário; campo opcional `Sheet.sparklines: false`, a versão do `.fpj` continua 1).
+  Cada coluna é desenhada contra o X dela, e as colunas X contra o número da linha; duplo clique faz
+  o gráfico de linha. O traço é calculado em `plot/sparkline.ts` e posto em SVG por `ui/grid.ts`.
+  Os sparklines de projetos `.opj`/`.opju` continuam de fora da importação.
 
 ## Fase 4: mapas
 

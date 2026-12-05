@@ -30,7 +30,10 @@ export interface Column {
  * `book`: pasta de planilhas (as abas de uma janela); sem ela, a planilha é uma pasta de uma aba só.
  * `bookName`: nome da pasta (guardado em todas as planilhas dela; vale o primeiro que existir).
  */
-export interface Sheet { kind: 'sheet'; id: string; name: string; columns: Column[]; source?: string; book?: string; bookName?: string }
+export interface Sheet { kind: 'sheet'; id: string; name: string; columns: Column[]; source?: string; book?: string; bookName?: string; sparklines?: boolean }
+
+/** Minigráficos no cabeçalho: ligados, a não ser que o usuário os tenha desligado nesta planilha. */
+export const showsSparklines = (s: Sheet): boolean => s.sparklines !== false;
 
 export interface GraphItem { kind: 'graph'; id: string; name: string; graph: Graph }
 

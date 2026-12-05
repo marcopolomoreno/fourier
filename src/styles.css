@@ -170,7 +170,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .sheet-tabs .tab-edit { flex: none; min-width: 60px; max-width: 220px; box-sizing: content-box; font: inherit; font-size: 12px; padding: 2px 6px; margin: 0 0 1px; border: 1px solid var(--accent); border-radius: 0 0 5px 5px; outline: none; background: #fff; color: #000; }
 .grid-scroll { flex: 1; overflow: auto; position: relative; }
 .grid-inner { position: relative; }
-.grid-head { position: sticky; top: 0; height: 88px; z-index: 3; background: var(--head); }
+.grid-head { position: sticky; top: 0; z-index: 3; background: var(--head); }
 .grid-body { position: absolute; inset: 0; }
 .grid-rows { position: sticky; left: 0; width: 0; height: 0; z-index: 2; }
 .grid-head > div, .grid-body > div, .grid-rows > div {
@@ -185,6 +185,13 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .gh-longName, .gh-units { font-size: 12px; }
 .gh-formula { font: 11px Menlo, monospace; color: #6a4ab0; }
 .gh-cell.sel { background: var(--sel-strong); }
+/* minigráficos: a última linha do cabeçalho */
+.grid-head > .gh-spark { padding: 0; background: #fff; border-bottom-color: #cfcfcf; }
+.grid-head > .gh-spark.sel { background: var(--sel); }
+.grid-head > .gh-spark-label { line-height: 47px; border-bottom-color: #cfcfcf; }
+.gh-spark svg { display: block; fill: none; stroke: var(--accent); stroke-linecap: round; stroke-linejoin: round; }
+.gh-spark .spark-line { stroke-width: 1.1; }
+.gh-spark .spark-dots { stroke-width: 2.5; }
 .gr-head { background: var(--head); color: var(--muted); text-align: right; font-size: 11px; border-right-color: #cfcfcf !important; }
 .gr-head.sel { background: var(--sel-strong); color: #000; }
 .g-cell { text-align: right; font-variant-numeric: tabular-nums; background: #fff; }
