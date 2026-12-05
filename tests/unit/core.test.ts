@@ -5,6 +5,7 @@ import { fft, spectrum } from '../../src/core/fft';
 import { linearFit, polyFit } from '../../src/core/fit/linear';
 import { modelById, userModel } from '../../src/core/fit/models';
 import { nonlinearFit } from '../../src/core/fit/nonlinear';
+import { searchStart } from '../../src/core/fit/start';
 import { importText, splitUnits } from '../../src/core/importer';
 import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, bookTitle, refreshFormulas, sheetsInBook, type GraphItem, type ReportItem } from '../../src/core/project';
 import { defaultSeries, newGraph, newInset } from '../../src/plot/model';
@@ -206,6 +207,81 @@ describe('ajuste não linear', () => {
     expect(g.params[0]).toMatchObject({ value: 2, error: 0, fixed: true });
     expect(g.dof).toBe(4);
     expect(() => userModel('a + b')).toThrow(/variável x/);
+  });
+});
+
+describe('função do usuário: expressão', () => {
+  test('a letra da coluna X vale como variável quando não há x', () => {
+    const m = userModel('exp(-a*A)*sin(b*A)', ['A', 'tempo']);
+    expect(m.variable).toBe('A');
+    expect(m.names).toEqual(['a', 'b']);
+    expect(userModel('a*tempo + b', ['A', 'tempo']).variable).toBe('tempo');
+    expect(userModel('a*X + b', ['A']).variable).toBe('X');
+  });
+  test('com x na expressão, a letra da coluna é um parâmetro', () => {
+    const m = userModel('A*exp(-k*x)*sin(w*x)', ['A']);
+    expect(m.variable).toBe('x');
+    expect(m.names).toEqual(['A', 'k', 'w']);
+  });
+  test('“y =” na frente é ignorado e sen é seno', () => {
+    for (const e of ['y = a*sen(b*x)', 'f(x) = a*sen(b*x)', 'B=a*sin(b*x)']) {
+      const m = userModel(e);
+      expect(m.names, e).toEqual(['a', 'b']);
+      expect(m.f(Math.PI / 2, [2, 1]), e).toBeCloseTo(2, 12);
+    }
+  });
+  test('mensagens para os enganos comuns', () => {
+    expect(() => userModel('exp(-a*A)*sin(b*A)')).toThrow(/variável x/);
+    expect(() => userModel('exp(-a*t)', ['A'])).toThrow(/x \(ou A, da coluna X\)/);
+    expect(() => userModel('exp(-0.2*x)*sin(3*x)')).toThrow(/troque por letras/);
+    expect(() => userModel('exp(-0.2*A)*sin(3*A)', ['A'])).toThrow(/exp\(-a\*A\)/);
+    expect(() => userModel('a*e^(-k*x)')).toThrow(/escreva exp/);
+    expect(() => userModel('a*sin x')).toThrow(/parênteses/);
+    expect(() => userModel('a*exp(-0,2*x)')).toThrow(/separador decimal é o ponto/);
+  });
+});
+
+describe('função do usuário: valores iniciais automáticos', () => {
+  const range = (a: number, b: number, n: number) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
+  const damped = (k: number, w: number) => (x: number) => Math.exp(-k * x) * Math.sin(w * x);
+  const solve = (expr: string, x: number[], y: number[], init?: (number | null)[]) => {
+    const m = userModel(expr, ['A']);
+    return nonlinearFit(m, x, y, searchStart(m, x, y, init ?? m.names.map(() => null)));
+  };
+  const check = (f: ReturnType<typeof solve>, truth: number[]) => f.params.forEach((p, j) => expect(p.value, p.name).toBeCloseTo(truth[j], 6));
+
+  test('seno amortecido em vários intervalos e frequências', () => {
+    for (const [a, b, n, k, w] of [[0, 10, 101, 0.2, 3], [-5, 5, 101, 0.2, 3], [1, 100, 100, 0.2, 3], [0, 10, 201, 0.2, 10], [0, 10, 25, 0.2, 3]]) {
+      const x = range(a, b, n);
+      check(solve('exp(-a*A)*sin(b*A)', x, x.map(damped(k, w))), [k, w]);
+    }
+  });
+  test('com amplitude, linha de base e fase, na forma mais simples', () => {
+    const x = range(-5, 5, 101);
+    check(solve('A*exp(-k*x)*sin(w*x)', x, x.map(damped(0.2, 3))), [1, 0.2, 3]);
+    check(solve('y0 + A*exp(-x/t)*sin(w*x+p)', x, x.map(damped(0.2, 3))), [0, 1, 5, 3, 0]);
+  });
+  test('escala de microssegundos', () => {
+    const x = range(0, 1e-5, 501);
+    const f = solve('A*exp(-k*x)*sin(w*x)', x, x.map(damped(2e5, 3e6)));
+    expect(f.params[1].value / 2e5).toBeCloseTo(1, 6);
+    expect(f.params[2].value / 3e6).toBeCloseTo(1, 6);
+  });
+  test('com ruído', () => {
+    const rnd = noise(11);
+    const x = range(0, 10, 101);
+    const y = x.map((v) => damped(0.2, 3)(v) + 0.05 * rnd());
+    const f = solve('A*exp(-k*x)*sin(w*x)', x, y);
+    f.params.forEach((p, j) => expect(Math.abs(p.value - [1, 0.2, 3][j]), p.name).toBeLessThan(4 * p.error));
+  });
+  test('o que foi informado é respeitado', () => {
+    const x = range(0, 10, 101), y = x.map(damped(0.2, 3));
+    const m = userModel('A*exp(-k*x)*sin(w*x)');
+    expect(searchStart(m, x, y, [2, 0.5, 2.9])).toEqual([2, 0.5, 2.9]);
+    const p = searchStart(m, x, y, [1, null, null], { fixed: [true, false, false] });
+    expect(p[0]).toBe(1);
+    expect(p[2]).toBeCloseTo(3, 6);
+    expect(() => searchStart(m, x, y, [null, 1, 1], { fixed: [true, false, false] })).toThrow(/valor de A/);
   });
 });
 

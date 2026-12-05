@@ -34,7 +34,8 @@ FFT. Em português, leve e sem internet. É um app para macOS, feito também par
 
 - Ajuste linear e polinomial, com pesos pelos erros.
 - Ajuste não linear: gaussiana, lorentziana, Voigt, exponencial, seno (puro ou amortecido), lei de
-  potência ou uma função sua, como `y0 + A*exp(-x/t)`; parâmetros com erro e painel de resíduos.
+  potência ou uma função sua, como `y0 + A*exp(-x/t)` ou `exp(-a*x)*sin(b*x)`, com os valores
+  iniciais procurados automaticamente; parâmetros com erro e painel de resíduos.
 - Estatística descritiva, histograma, correlação de Pearson, correlação cruzada, autocorrelação e
   FFT.
 

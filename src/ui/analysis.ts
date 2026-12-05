@@ -5,11 +5,12 @@
 import type { App } from '../app';
 import { spectrum, uniformStep, type WindowName } from '../core/fft';
 import { polyFit } from '../core/fit/linear';
-import { MODELS, modelById, userModel, type Model } from '../core/fit/models';
+import { MODELS, modelById, userModel, type Model, type UserModel } from '../core/fit/models';
 import { nonlinearFit } from '../core/fit/nonlinear';
+import { searchStart } from '../core/fit/start';
 import type { FitResult } from '../core/fit/result';
 import { cleanData } from '../core/fit/result';
-import { columnTitle, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
+import { columnTitle, findColumn, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
 import { crossCorrelation, descriptive, descriptiveTables, histogram, pearson, type CorrNormalization } from '../core/stats';
 import { defaultSeries, isStacked, newGraph, newLayer } from '../plot/model';
 import { showError } from '../platform';
@@ -25,6 +26,8 @@ interface Source {
   yErr: ArrayLike<number> | null;
   xTitle: string;
   yTitle: string;
+  /** Letra e nome longo da coluna X, que a função do usuário aceita no lugar de x. */
+  xColumn?: Column;
   /** Curva de um gráfico (o ajuste é desenhado nela) ou coluna de planilha. */
   graph?: { item: GraphItem; layer: number; color: string; xlog: boolean };
   sheet?: { sheet: Sheet; x: Column | null; y: Column; yErr: Column | null };
@@ -44,6 +47,7 @@ function sources(app: App): Source[] {
         const d = () => app.resolver()(s)!;
         out.push({
           label: s.name || 'curva', xTitle: l.xAxis.title, yTitle: l.yAxis.title,
+          xColumn: s.ref?.x ? findColumn(app.project, s.ref.sheet, s.ref.x) : undefined,
           get x() { return d().x; }, get y() { return d().y; }, get yErr() { return d().yErr ?? null; },
           graph: { item: gi, layer: li, color: s.color, xlog: l.xAxis.scale === 'log' },
         });
@@ -69,7 +73,7 @@ function sources(app: App): Source[] {
     out.push({
       label: y.longName || y.name,
       get x() { return cut(x ? x.values : y.values.map((_, i) => i + 1)); }, get y() { return cut(y.values); }, get yErr() { return e ? cut(e.values) : null; },
-      xTitle: x ? columnTitle(x) : 'Linha', yTitle: columnTitle(y), sheet: { sheet: sh, x, y, yErr: e },
+      xTitle: x ? columnTitle(x) : 'Linha', yTitle: columnTitle(y), sheet: { sheet: sh, x, y, yErr: e }, xColumn: x ?? undefined,
     });
   }
   return out;
@@ -86,6 +90,12 @@ function needSources(app: App, what: string): Source[] | null {
 
 // ================================================================ ajuste
 
+/** Nomes da coluna X que podem ser escritos numa expressão. */
+function columnNames(c: Column | undefined): string[] {
+  if (!c) return [];
+  return [c.name, c.longName].filter((n, i, all) => /^[A-Za-z_]\w*$/.test(n) && all.indexOf(n) === i);
+}
+
 type ModelChoice = 'line' | 'poly' | 'user' | string;
 
 /** Escolhas do ajuste que valem de uma vez para outra (o modelo vem do comando; limites e ordem são dos dados). */
@@ -99,7 +109,7 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
   fields.push(
     { kind: 'select', key: 'model', label: 'Modelo', value: preset, options: [['line', 'Reta (y = a + b·x)'], ['poly', 'Polinômio'], ...MODELS.map((m): [string, string] => [m.id, m.model]), ['user', 'Função do usuário…']] },
     { kind: 'number', key: 'order', label: 'Ordem', value: 2 },
-    { kind: 'text', key: 'expr', label: 'y =', value: 'y0 + A*exp(-x/t)', mono: true, hint: 'parâmetros: os nomes além de x' },
+    { kind: 'text', key: 'expr', label: 'y =', value: 'y0 + A*exp(-x/t)', mono: true, hint: 'x é a variável; as outras letras são os parâmetros' },
     { kind: 'check', key: 'origin', label: 'Passar pela origem (a = 0)', value: false },
     { kind: 'number', key: 'xmin', label: 'Ajustar de x =', value: null, placeholder: 'início' },
     { kind: 'number', key: 'xmax', label: 'até x =', value: null, placeholder: 'fim' },
@@ -131,13 +141,23 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
   };
   let model: Model | null = null;
   const paramInputs: { value: HTMLInputElement; fixed: HTMLInputElement }[] = [];
+  /** Função do usuário: o que foi digitado em cada parâmetro continua enquanto a expressão muda. */
+  const typed = new Map<string, { value: string; fixed: boolean }>();
+  const initial = (): (number | null)[] => paramInputs.map((pi) => readNumber(pi.value.value));
+  const fixedParams = () => paramInputs.map((pi) => pi.fixed.checked);
+  const show = (p: number[]) => p.forEach((v, i) => { if (paramInputs[i]) paramInputs[i].value.value = localNumber(String(Number(v.toPrecision(6)))); });
+  /** Botão: estima os valores iniciais; na função do usuário, procura os que não estão fixos. */
   const guess = () => {
     if (!model) return;
     const sd = sliced();
     const d = cleanData(sd.x, sd.y);
     if (d.x.length < 2) return;
-    const g = model.guess(d.x, d.y);
-    g.forEach((v, i) => { if (paramInputs[i]) paramInputs[i].value.value = localNumber(String(Number(v.toPrecision(6)))); });
+    if (model.id !== 'user') { show(model.guess(d.x, d.y)); return; }
+    err.textContent = '';
+    try {
+      const fixed = fixedParams();
+      show(searchStart(model, sd.x, sd.y, initial().map((v, i) => (fixed[i] && !Number.isNaN(v) ? v : null)), { yErr: sd.e, fixed }));
+    } catch (e) { err.textContent = (e as Error).message; }
   };
   const rebuild = () => {
     const v = values();
@@ -149,12 +169,21 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     err.textContent = '';
     model = null;
     try {
-      model = m === 'user' ? userModel(String(v.expr)) : m === 'line' || m === 'poly' ? null : modelById(m)!;
+      model = m === 'user' ? userModel(String(v.expr), columnNames(src().xColumn)) : m === 'line' || m === 'poly' ? null : modelById(m)!;
     } catch (e) { err.textContent = (e as Error).message; }
     formula.textContent = m === 'line' ? 'y = a + b·x' : m === 'poly' ? 'y = b0 + b1·x + b2·x² + …' : model ? model.formula : '';
     paramInputs.length = 0;
     params.replaceChildren();
     if (!model) return;
+    const user = model.id === 'user';
+    if (user) {
+      const { variable } = model as UserModel;
+      const column = src().xColumn;
+      const note = document.createElement('p');
+      note.className = 'form-note';
+      note.textContent = `Variável: ${variable}${column ? ` (coluna ${column.name})` : ''}. Deixe os valores iniciais em branco para o Fourier procurá-los.`;
+      params.append(note);
+    }
     const t = document.createElement('table');
     t.innerHTML = '<thead><tr><th>Parâmetro</th><th>Valor inicial</th><th>Fixo</th></tr></thead>';
     const tb = document.createElement('tbody');
@@ -165,21 +194,31 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
       const c = document.createElement('td'); const fx = document.createElement('input'); fx.type = 'checkbox'; c.append(fx);
       tr.append(a, b, c); tb.append(tr);
       paramInputs.push({ value: vi, fixed: fx });
+      if (user) {
+        vi.placeholder = 'automático';
+        const kept = typed.get(name);
+        if (kept) { vi.value = kept.value; fx.checked = kept.fixed; }
+        const keep = () => typed.set(name, { value: vi.value, fixed: fx.checked });
+        vi.addEventListener('input', keep);
+        fx.addEventListener('change', keep);
+      }
     }
     t.append(tb);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = 'Estimar valores iniciais';
+    btn.textContent = user ? 'Procurar valores iniciais' : 'Estimar valores iniciais';
     btn.addEventListener('click', guess);
     params.append(t, btn);
-    guess();
+    if (!user) guess();
   };
   inputs.get('model')!.addEventListener('change', rebuild);
-  inputs.get('expr')!.addEventListener('change', rebuild);
+  // a cada tecla: com Enter, o ajuste roda antes de o campo avisar que mudou
+  inputs.get('expr')!.addEventListener('input', rebuild);
   inputs.get('src')?.addEventListener('change', rebuild);
   rebuild();
 
   let result: FitResult | null = null;
+  let searched = false;
   const run = (): string | null => {
     const v = values();
     const m = v.model as string;
@@ -193,10 +232,14 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
         result = polyFit(d.x, d.y, order, opts);
       } else {
         if (!model) return err.textContent || 'Modelo inválido.';
-        const p0 = paramInputs.map((pi) => readNumber(pi.value.value));
-        const bad = p0.findIndex((p) => p === null || Number.isNaN(p));
+        const p0 = initial();
+        const user = model.id === 'user';
+        const bad = p0.findIndex((p) => (p === null && !user) || Number.isNaN(p));
         if (bad >= 0) return `Valor inicial de ${model.names[bad]} inválido.`;
-        result = nonlinearFit(model, d.x, d.y, p0 as number[], { ...opts, fixed: paramInputs.map((pi) => pi.fixed.checked) });
+        const fixed = fixedParams();
+        searched = p0.includes(null);
+        const start = searchStart(model, d.x, d.y, p0, { yErr: d.e, fixed });
+        result = nonlinearFit(model, d.x, d.y, start, { ...opts, fixed });
       }
       return null;
     } catch (e) {
@@ -217,7 +260,11 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
   const sd = sliced();
   const w = cleanData(sd.x, sd.y, sd.e).w;
   const errs = w ? Array.from(w, (v) => 1 / Math.sqrt(v)) : null;
-  applyFit(app, src(), result, { toSheet: !!values().sheet, residuals: !!values().resid, errs });
+  const notes: string[] = [];
+  const variable = (model as UserModel | null)?.variable;
+  if (values().model === 'user' && variable && variable !== 'x') notes.push(`Variável independente: ${variable} (coluna X).`);
+  if (searched) notes.push('Valores iniciais procurados automaticamente.');
+  applyFit(app, src(), result, { toSheet: !!values().sheet, residuals: !!values().resid, errs, notes });
 }
 
 function fitTables(f: FitResult): ReportTable[] {

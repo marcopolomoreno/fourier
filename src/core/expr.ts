@@ -17,7 +17,7 @@ type Node =
   | { k: 'call'; name: string; args: Node[] };
 
 const FUNCS: Record<string, { n: number | [number, number]; f: (...a: number[]) => number }> = {
-  sin: { n: 1, f: Math.sin }, cos: { n: 1, f: Math.cos }, tan: { n: 1, f: Math.tan },
+  sin: { n: 1, f: Math.sin }, sen: { n: 1, f: Math.sin }, senh: { n: 1, f: Math.sinh }, cos: { n: 1, f: Math.cos }, tan: { n: 1, f: Math.tan },
   asin: { n: 1, f: Math.asin }, acos: { n: 1, f: Math.acos }, atan: { n: 1, f: Math.atan },
   atan2: { n: 2, f: Math.atan2 },
   sinh: { n: 1, f: Math.sinh }, cosh: { n: 1, f: Math.cosh }, tanh: { n: 1, f: Math.tanh },
@@ -125,7 +125,10 @@ class Parser {
         const fn = FUNCS[name];
         if (!fn) throw new ExprError(`função desconhecida: ${t.v}`);
         const [lo, hi] = typeof fn.n === 'number' ? [fn.n, fn.n] : fn.n;
-        if (args.length < lo || args.length > hi) throw new ExprError(`${name} pede ${lo === hi ? lo : `de ${lo} a ${hi}`} argumento(s)`);
+        if (args.length < lo || args.length > hi) {
+          const comma = hi === 1 && args.length > 1 ? ' (nas fórmulas, o separador decimal é o ponto: 0.5)' : '';
+          throw new ExprError(`${name} pede ${lo === hi ? lo : `de ${lo} a ${hi}`} argumento(s)${comma}`);
+        }
         return { k: 'call', name, args };
       }
       return { k: 'var', name: t.v };

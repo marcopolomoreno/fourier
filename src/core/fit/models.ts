@@ -183,23 +183,43 @@ export function modelById(id: string): Model | undefined {
   return MODELS.find((m) => m.id === id);
 }
 
+export interface UserModel extends Model {
+  /** Nome usado na expressão para a variável independente. */
+  variable: string;
+}
+
 /**
- * Modelo a partir de uma expressão do usuário em `x` (ou outro nome de variável independente).
- * Os parâmetros são os demais nomes, na ordem em que aparecem.
+ * Modelo a partir de uma expressão do usuário em `x`. Os parâmetros são os demais nomes, na ordem
+ * em que aparecem. `aliases`: outros nomes da variável independente (a letra e o nome da coluna X),
+ * que valem só quando a expressão não usa `x`; com `x`, um `A` é um parâmetro como outro qualquer.
+ * Um `y =` na frente é ignorado.
  */
-export function userModel(expr: string, xName = 'x'): Model {
+export function userModel(source: string, aliases: string[] = []): UserModel {
+  const expr = source.replace(/^\s*[A-Za-z_]\w*(\s*\(\s*\w+\s*\))?\s*=/, '').trim();
   const c = compile(expr);
-  if (!c.vars.includes(xName)) throw new Error(`a expressão não usa a variável ${xName}`);
-  const names = c.vars.filter((v) => v !== xName && !FUNCTION_NAMES.has(v));
-  if (names.length === 0) throw new Error('a expressão não tem parâmetros para ajustar');
-  const fn = c.bind([xName, ...names]);
+  const variable = ['x', ...aliases, 'X'].find((v) => c.vars.includes(v));
+  if (variable === undefined) {
+    if (c.vars.length === 0) throw new Error('escreva a função usando x e letras para os parâmetros, como exp(-a*x)*sin(b*x)');
+    const column = aliases.length ? ` (ou ${aliases.join(' ou ')}, da coluna X)` : '';
+    throw new Error(`a expressão não usa a variável x: escreva x${column} no lugar da variável independente`);
+  }
+  const names = c.vars.filter((v) => v !== variable);
+  const bare = names.find((v) => FUNCTION_NAMES.has(v.toLowerCase()));
+  if (bare) throw new Error(`escreva ${bare}(…), com parênteses: ${bare} é o nome de uma função`);
+  if (names.includes('e') && /(^|[^\w.])e\s*\^/.test(expr)) throw new Error('para a exponencial escreva exp(…): a letra e seria um parâmetro');
+  if (names.length === 0) {
+    throw new Error(`a expressão não tem parâmetros para ajustar: troque por letras os números que quer descobrir, como exp(-a*${variable})*sin(b*${variable})`);
+  }
+  const fn = c.bind([variable, ...names]);
   const buf = new Float64Array(names.length + 1);
   return {
     id: 'user',
     model: 'Função do usuário',
     formula: `y = ${expr}`,
+    variable,
     names,
     f: (x, p) => { buf[0] = x; for (let i = 0; i < names.length; i++) buf[i + 1] = p[i]; return fn(buf); },
+    // sem saber o que cada parâmetro significa: ver searchStart (start.ts)
     guess: () => names.map(() => 1),
   };
 }

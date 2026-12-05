@@ -240,7 +240,8 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
   /** Mostra ou esconde os campos que dependem de outro; chamar quando os valores mudam por código. */
   const refresh = () => {
     const v = values();
-    for (const [f, row] of rows) row.hidden = isHidden(f, v);
+    // só os que têm `hideWhen`: os outros são escondidos por quem montou o formulário
+    for (const [f, row] of rows) if (f.kind === 'number' && f.hideWhen) row.hidden = isHidden(f, v);
   };
   root.addEventListener('change', refresh);
   refresh();

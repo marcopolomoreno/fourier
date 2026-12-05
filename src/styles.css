@@ -285,6 +285,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .fit-params td:first-child { font-family: "Times New Roman", serif; font-style: italic; font-size: 15px; }
 .fit-params input[type=text] { width: 130px; }
 .fit-params button { margin-left: 160px; }
+.fit-params .form-note { box-sizing: border-box; padding-left: 160px; }
 .fit-summary .rep-section { margin-top: 10px; }
 .form > .form-note.mono { padding-left: 160px; }
 /* os textos de ajuda quebram na largura dos campos, em vez de alargar a janela */
