@@ -14,7 +14,7 @@ import {
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
 import {
-  addPanel, allLayers, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, DEFAULT_VIEW, newColorMap, setLayer3d, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, setLayerMap, SYMBOL_LABEL, usesX2, usesY2, xOwner,
+  addPanel, allLayers, recolorSeries, resizeFonts, MIN_FONT, MAX_FONT, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, DEFAULT_VIEW, newColorMap, setLayer3d, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, setLayerMap, SYMBOL_LABEL, usesX2, usesY2, xOwner,
   textFont, type Axis, type Band, type BandKind, type ColorMap, type Graph, type Layer, type PanelLabelPos, type PanelLabelStyle, type Series, type SeriesKind, type TextNote, type TimeColor, type Trajectory,
 } from './plot/model';
 import { FRONT_VIEW, normalizeView, SIDE_VIEW, TOP_VIEW } from './plot/projection';
@@ -30,6 +30,7 @@ import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncD
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
 import { Grid } from './ui/grid';
+import { GraphBar } from './ui/graphbar';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
 import { applyTemplateCommand, importTemplates, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand } from './ui/templates';
@@ -181,6 +182,7 @@ export class App {
         : `<p>Projeto vazio.</p><p>Importe um arquivo de dados (${shortcut('CmdOrCtrl+I')}) ou crie uma planilha.</p>`;
     }
     document.body.dataset.view = it?.kind ?? 'none';
+    this.graphBar?.sync();
     const name = this.path ? baseName(this.path) : this.importedFrom ? `${baseName(this.importedFrom)} (importado)` : this.draftName ? `${this.draftName} (rascunho)` : 'Sem título';
     void setTitle(`${name}${this.dirty ? ' — editado' : ''} — ${APP_NAME}`);
     this.onState?.();
@@ -261,6 +263,7 @@ export class App {
           moveText: (id, fx, fy) => this.moveText(id, fx, fy),
           rotate: (li, az, el) => this.rotateView(li, az, el),
           edit: (hit) => this.editHit(hit),
+          pick: (sid) => this.pickCurve(sid),
           menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
           status: (m) => this.status(m),
         }),
@@ -393,6 +396,64 @@ export class App {
       this.current = wins[wins.length - 1].id;
     } else this.current = this.project.items[0]?.id ?? null;
     this.refresh();
+  }
+
+  // ============================================================ barra do gráfico
+
+  /** Curva escolhida na barra, por gráfico (só da tela; não vai para o arquivo). */
+  private pickedCurve = new Map<string, string>();
+  /** Passo de desfazer da escolha de cor em andamento no seletor do sistema. */
+  private colorStep: object | undefined;
+  private graphBar: GraphBar | null = null;
+
+  /** Liga os controles de cor e fonte da barra de ferramentas ao gráfico ativo. */
+  attachGraphBar(root: HTMLElement): void {
+    this.graphBar = new GraphBar(root, {
+      graph: () => this.graphItem?.graph ?? null,
+      curve: () => this.currentCurve()?.id ?? null,
+      pick: (id) => this.pickCurve(id),
+      color: (color, merge) => this.setCurveColor(color, merge),
+      fontSize: (size) => this.setFontSize(size),
+      status: (m) => this.status(m),
+    });
+    this.graphBar.sync();
+  }
+
+  /** A curva a que os controles da barra se aplicam: a escolhida ou, sem escolha, a primeira. */
+  private currentCurve(): Series | null {
+    const gi = this.graphItem;
+    if (!gi) return null;
+    const all = allLayers(gi.graph).flatMap((l) => l.series);
+    return all.find((s) => s.id === this.pickedCurve.get(gi.id)) ?? all[0] ?? null;
+  }
+
+  pickCurve(seriesId: string): void {
+    const gi = this.graphItem;
+    if (!gi) return;
+    this.pickedCurve.set(gi.id, seriesId);
+    this.graphBar?.sync();
+  }
+
+  /** `merge`: continua a mesma escolha (o seletor do sistema muda a cor várias vezes). */
+  setCurveColor(color: string, merge = false): void {
+    const s = this.currentCurve();
+    if (!s || s.color.toLowerCase() === color.toLowerCase()) return;
+    if (!merge || !this.colorStep || this.undoStack[this.undoStack.length - 1] !== this.colorStep) {
+      this.beginChange();
+      this.colorStep = this.undoStack[this.undoStack.length - 1];
+    }
+    recolorSeries(s, color);
+    this.changed();
+    if (s.trajectory?.color) this.status('Esta trajetória é colorida pelo tempo; a cor da curva quase não aparece');
+  }
+
+  setFontSize(size: number): void {
+    const gi = this.graphItem;
+    if (!gi || !Number.isFinite(size)) return;
+    if (Math.max(MIN_FONT, Math.min(MAX_FONT, size)) === gi.graph.fontSize) { this.graphBar?.sync(); return; }
+    this.beginChange();
+    resizeFonts(gi.graph, size);
+    this.changed();
   }
 
   // ============================================================ janelas de opções
@@ -797,7 +858,7 @@ export class App {
     if (path) await this.openForeignPath(path);
   }
 
-  /** Abre arquivos vindos do Finder ou arrastados: .fpj ou .opj abre o projeto; o resto é importado. */
+  /** Abre arquivos vindos do Finder, arrastados ou do Importar: .fpj ou .opj abre o projeto; o resto é importado. */
   async openMany(paths: string[]): Promise<void> {
     const isProject = (p: string) => /\.(fpj|opju?)$/i.test(p);
     const projects = paths.filter(isProject);
@@ -910,7 +971,8 @@ export class App {
 
   async importData(): Promise<void> {
     const paths = await pickImport();
-    if (paths.length) await this.importPaths(paths);
+    // um projeto ou um modelo escolhido aqui é aberto, como se fosse arrastado para a janela
+    if (paths.length) await this.openMany(paths);
   }
 
   /**

@@ -82,6 +82,10 @@ const isNumeric = (s: string, decimal: '.' | ',') => {
 const isComment = (l: string) => /^\s*(#|%|\/\/|!)/.test(l);
 
 export function importText(text: string, opts: ImportOptions = {}): ImportResult {
+  // um ou outro caractere nulo passa (há aparelhos que os deixam no fim); muitos são de arquivo binário
+  if (text.split('\0').length - 1 > Math.max(8, text.length / 100)) {
+    throw new Error('o arquivo não é de texto (planilhas .xlsx, imagens e PDFs não são importados)');
+  }
   const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim() !== '' && !isComment(l));
   if (lines.length === 0) throw new Error('o arquivo não tem dados');
   const sample = lines.slice(-Math.min(lines.length, 200));

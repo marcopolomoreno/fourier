@@ -12,6 +12,10 @@ struct OpenedFiles(Mutex<Vec<String>>);
 /// Lê um arquivo como bytes (a interface decodifica: dados antigos podem ser Windows-1252).
 #[tauri::command]
 fn read_file_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    // arrastar uma pasta (ou um .app, que é uma pasta) para a janela chega aqui
+    if std::path::Path::new(&path).is_dir() {
+        return Err(format!("{path}: é uma pasta, não um arquivo"));
+    }
     fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("{path}: {e}"))
 }
 

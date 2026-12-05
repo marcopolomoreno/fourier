@@ -18,6 +18,7 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>('#toolbar [data-c
   btn.addEventListener('click', () => commandById(btn.dataset.cmd!)?.run(app));
 }
 
+app.attachGraphBar($('graph-bar'));
 void installMenus(app);
 // lidos logo: o modelo padrão vale já para o primeiro gráfico
 void loadTemplates().catch((e: Error) => showError(`Modelos de gráfico: ${e.message}`));

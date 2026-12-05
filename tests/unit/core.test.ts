@@ -281,6 +281,10 @@ describe('estatística', () => {
 });
 
 describe('importação', () => {
+  test('recusa arquivo binário, mas tolera um nulo perdido no fim', () => {
+    expect(() => importText('PK\x03\x04' + '\0'.repeat(40) + 'xl/workbook.xml')).toThrow('não é de texto');
+    expect(importText('1 2\n3 4\n\0\0').columns[0].values.slice(0, 2)).toEqual([1, 3]);
+  });
   test('txt do SimuFísica (espaço, ponto, cabeçalho)', () => {
     const txt = 't theta1 theta2 omega1\n0.0000 1.0000 0.5000 0.0000\n0.0100 0.9995 0.5003 -0.0981\n0.0200 0.9980 0.5012 -0.1960\n';
     const r = importText(txt);

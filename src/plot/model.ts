@@ -314,6 +314,37 @@ export function fontSizes(g: Graph): { base: number; ticks: number; title: numbe
   return { base: g.fontSize, ticks: g.tickSize ?? g.fontSize, title: g.titleSize ?? g.fontSize, legend: g.legendSize ?? g.fontSize * 0.8 };
 }
 
+export const MIN_FONT = 4, MAX_FONT = 72;
+
+/**
+ * Muda o tamanho base da fonte e leva junto, na mesma proporção, todos os tamanhos próprios do
+ * gráfico (grupos, eixos, legendas, rótulos dos painéis e textos livres), mantendo a hierarquia.
+ */
+export function resizeFonts(g: Graph, size: number): void {
+  const base = Math.max(MIN_FONT, Math.min(MAX_FONT, size));
+  const k = base / g.fontSize;
+  const scaled = (v: number) => Math.max(MIN_FONT, Math.min(MAX_FONT, Math.round(v * k * 100) / 100));
+  // um objeto novo a cada vez: o mesmo `TextStyle` em dois eixos não é escalado duas vezes
+  const own = (s: TextStyle | undefined) => (s?.size === undefined ? s : { ...s, size: scaled(s.size) });
+  g.fontSize = base;
+  for (const key of ['tickSize', 'titleSize', 'legendSize'] as const) if (g[key] !== undefined) g[key] = scaled(g[key]);
+  for (const l of allLayers(g)) {
+    for (const a of [l.xAxis, l.yAxis, l.y2, l.x2, l.view3d?.zAxis]) {
+      if (a?.tickFont) a.tickFont = own(a.tickFont);
+      if (a?.titleFont) a.titleFont = own(a.titleFont);
+    }
+    if (l.legend.font) l.legend.font = own(l.legend.font);
+  }
+  if (g.panelLabels?.size !== undefined) g.panelLabels.size = scaled(g.panelLabels.size);
+  for (const t of g.texts ?? []) if (t.size !== undefined) t.size = scaled(t.size);
+}
+
+/** Troca a cor de uma curva; nas barras, o preenchimento volta a acompanhar a cor. */
+export function recolorSeries(s: Series, color: string): void {
+  s.color = color;
+  if (s.kind === 'bar') delete s.fillColor;
+}
+
 /** Fonte de um grupo de textos: o que o eixo ou a legenda tem de próprio (`own`) sobre o da página. */
 export function textFont(g: Graph, group: TextGroup, own?: TextStyle): Font {
   const face = group === 'ticks' ? g.tickFace : group === 'title' ? g.titleFace : g.legendFace;

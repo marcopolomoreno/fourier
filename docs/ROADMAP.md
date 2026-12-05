@@ -84,6 +84,19 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
 - Renomear no explorador é direto no nome: duplo clique (ou “Renomear” no menu) transforma o nome num
   campo de texto na própria linha; Enter ou sair do campo confirma, Esc cancela. Vale para planilhas,
   gráficos, relatórios e pastas. As abas da janela renomeiam do mesmo jeito (duplo clique na aba); a caixa de diálogo só resta em Janela › Renomear janela e no menu do título.
+- (2026-12-05) Barra do gráfico ativo (`ui/graphbar.ts`): lista das curvas (um clique numa curva
+  também a escolhe), cor (paleta ou seletor do sistema; nas barras, o preenchimento acompanha) e
+  tamanho base da fonte (A−, A+ ou digitado), que leva junto, na mesma proporção, os tamanhos
+  próprios de grupos, eixos, legendas, rótulos e textos (`resizeFonts` em `plot/model.ts`).
+- (2026-12-05) Seletor de cor próprio (`ui/colorpicker.ts`, contas em `core/color.ts`), na barra e
+  nos campos de cor das janelas, igual em todos os sistemas: grade com o código HEX e, em “Mostrar
+  cores…”, disco, brilho, vinte cores guardadas (começam com as cores das curvas) e os códigos HEX,
+  RGB, RGB 0–1, HSL, HSV e CMYK (conversão simples), que se digitam e copiam. Conta-gotas onde o
+  navegador tem; no app do Mac, o botão “Sistema…” abre o seletor do macOS.
+- (2026-12-05) **Importar** também abre projetos e modelos (`.fpj` ficava cinza na janela de
+  arquivos); no Mac ela vai sem filtro, para dados com qualquer extensão, e arquivo binário é
+  recusado. Erros vindos do Rust aparecem com o texto (antes, “undefined”), e arrastar uma pasta
+  ou um `.app` diz que não é um arquivo.
 - A seta de recolher do explorador funciona sempre; o item ativo só é reaberto quando muda.
 - Escolhas dos diálogos lembradas (`ui/prefs.ts`, armazenamento local da janela): FFT, ajuste,
   correlações, histograma e PNG; Arquivo › Restaurar escolhas padrão dos diálogos apaga tudo.

@@ -17,27 +17,38 @@ export const shortcut = (accel: string) => shortcutText(accel, WHERE);
 const PROJECT_FILTER = [{ name: 'Projeto do Fourier', extensions: ['fpj'] }];
 const FOREIGN_FILTER = [{ name: 'Projeto de outro programa de análise de dados (.opj, .opju)', extensions: ['opj', 'opju'] }];
 const OPEN_FILTER = [...PROJECT_FILTER, ...FOREIGN_FILTER];
-const DATA_FILTER = [
+// Importar aceita também projetos. No macOS vai sem filtro, para dados com qualquer extensão
+const DATA_FILTER = isMac ? [] : [
   { name: 'Dados em colunas (.txt, .csv, .dat)', extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },
+  ...PROJECT_FILTER,
   ...FOREIGN_FILTER,
   { name: 'Todos os arquivos', extensions: ['*'] },
 ];
 
 // ---------------------------------------------------------------- arquivos
 
+/** O Rust devolve os erros como texto; aqui eles viram `Error`, como no resto do código. */
+async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (e) {
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+}
+
 export async function readBytes(path: string): Promise<Uint8Array> {
   if (!inTauri || path.startsWith('web:')) return readWeb(path);
-  return new Uint8Array(await invoke<ArrayBuffer>('read_file_bytes', { path }));
+  return new Uint8Array(await native<ArrayBuffer>('read_file_bytes', { path }));
 }
 
 export async function writeText(path: string, contents: string): Promise<void> {
   if (!inTauri) return writeWeb(path, contents);
-  await invoke('write_text_file', { path, contents });
+  await native('write_text_file', { path, contents });
 }
 
 export async function writeBytes(path: string, contents: Uint8Array): Promise<void> {
   if (!inTauri) return writeWeb(path, contents);
-  await invoke('write_file_bytes', { path, contents: Array.from(contents) });
+  await native('write_file_bytes', { path, contents: Array.from(contents) });
 }
 
 /** Salvar grava no mesmo arquivo? No navegador, só onde ele deixa; senão, é "Salvar como". */
@@ -60,7 +71,7 @@ export async function pickOpenForeign(): Promise<string | null> {
 }
 
 export async function pickImport(): Promise<string[]> {
-  if (!inTauri) { const r = await chooseFile('.txt,.csv,.dat,.tsv,.prn,.asc,.opj,.opju,text/plain'); return r ? [r] : []; }
+  if (!inTauri) { const r = await chooseFile('.txt,.csv,.dat,.tsv,.prn,.asc,.fpj,.fpt,.opj,.opju,text/plain'); return r ? [r] : []; }
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: true, directory: false, filters: DATA_FILTER });
   return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
@@ -92,12 +103,12 @@ const TEMPLATE_FILTER = [{ name: 'Modelo de gráfico do Fourier', extensions: ['
 /** O texto da biblioteca de modelos do usuário (na pasta de dados do app); null se ainda não há. */
 export async function readTemplateStore(): Promise<string | null> {
   if (!inTauri) return localStorage.getItem(TEMPLATES_KEY);
-  return invoke<string | null>('read_templates');
+  return native<string | null>('read_templates');
 }
 
 export async function writeTemplateStore(contents: string): Promise<void> {
   if (!inTauri) return localStorage.setItem(TEMPLATES_KEY, contents);
-  await invoke('write_templates', { contents });
+  await native('write_templates', { contents });
 }
 
 export async function pickOpenTemplate(): Promise<string | null> {

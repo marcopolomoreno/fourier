@@ -29,6 +29,8 @@ export interface GraphViewHost {
   /** Nova vista da camada 3D `layer` (graus). */
   rotate(layer: number, azimuth: number, elevation: number): void;
   edit(hit: GraphHit): void;
+  /** Clique (sem arrastar) numa curva: ela passa a ser a curva escolhida na barra de ferramentas. */
+  pick(seriesId: string): void;
   /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
   menu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void;
   status(msg: string): void;
@@ -45,7 +47,7 @@ export class GraphView {
   private geoms: LayerGeom[] = [];
   private painter: Painter | null = null;
   private scale = 1;
-  private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
+  private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string; /** Curva sob o mouse ao apertar. */ series?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
 
   /** Leitor de dados: uma bolinha segue o mouse e gruda no ponto mais próximo de uma curva. */
   private reader = false;
@@ -298,10 +300,10 @@ export class GraphView {
       e.preventDefault();
     } else if ((hit.kind === 'plot' || hit.kind === 'series') && this.geoms[hit.layer].view3d) {
       const v = this.geoms[hit.layer].view3d!;
-      this.drag = { kind: 'rotate', layer: hit.layer, x0: x, y0: y, ox: v.azimuth, oy: v.elevation };
+      this.drag = { kind: 'rotate', layer: hit.layer, series: hit.kind === 'series' ? hit.seriesId : undefined, x0: x, y0: y, ox: v.azimuth, oy: v.elevation };
       e.preventDefault();
     } else if (hit.kind === 'plot' || hit.kind === 'series') {
-      this.drag = { kind: 'zoom', layer: hit.layer, x0: x, y0: y };
+      this.drag = { kind: 'zoom', layer: hit.layer, series: hit.kind === 'series' ? hit.seriesId : undefined, x0: x, y0: y };
       e.preventDefault();
     }
   }
@@ -388,6 +390,7 @@ export class GraphView {
     this.band.hidden = true;
     this.canvas.style.cursor = '';
     const [x, y] = this.local(e);
+    if (d.series && Math.abs(x - d.x0) <= 2 && Math.abs(y - d.y0) <= 2) this.host.pick(d.series);
     if (d.kind === 'text') {
       const g = this.graph, t = g?.texts?.find((n) => n.id === d.id);
       if (!g || !t || (Math.abs(x - d.x0) < 2 && Math.abs(y - d.y0) < 2)) return;

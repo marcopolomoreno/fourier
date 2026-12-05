@@ -72,6 +72,23 @@ export function chooseDecimal(d: Decimal): void {
 /** Um número já escrito com ponto, no separador escolhido (na entrada, os dois valem sempre). */
 export const localNumber = (s: string): string => (chosenDecimal() === ',' ? s.replace('.', ',') : s);
 
+// ------------------------------------------------------------ cores guardadas
+
+/** Chave própria: são cores do usuário, que “restaurar escolhas padrão” não apaga. */
+const COLORS = 'fourier.colors';
+
+/** Os lugares de cores guardadas do seletor (`''` = vazio); `initial`: o que vem antes de guardar algo. */
+export function savedColors(n: number, initial: string[] = []): string[] {
+  let v: unknown;
+  try { v = JSON.parse(localStorage.getItem(COLORS) ?? 'null'); } catch { v = null; }
+  const list: unknown[] = Array.isArray(v) ? v : initial;
+  return Array.from({ length: n }, (_, i) => (typeof list[i] === 'string' && /^#[0-9a-f]{6}$/i.test(list[i] as string) ? (list[i] as string) : ''));
+}
+
+export function saveColors(list: string[]): void {
+  try { localStorage.setItem(COLORS, JSON.stringify(list)); } catch { /* sem armazenamento: não guarda */ }
+}
+
 // ------------------------------------------------------------ posição das janelas
 
 const PLACE = '_janela';

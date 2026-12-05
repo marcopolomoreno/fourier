@@ -25,6 +25,8 @@ FFT. Em português, leve e sem internet. É um app para macOS, feito também par
 - Mapas de cor, com barra de cores linear ou logarítmica.
 - Trajetórias em 2D e em 3D, coloridas pelo tempo.
 - Modelos de gráfico, para repetir a mesma aparência.
+- Cor das curvas e tamanho da fonte direto na barra de ferramentas; seletor com grade, disco de
+  cores e códigos HEX, RGB, HSL, HSV e CMYK.
 
 **Análise**
 

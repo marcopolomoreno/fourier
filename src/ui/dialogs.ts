@@ -4,6 +4,7 @@
  * fecha a anterior, sem aplicar).
  */
 
+import { closeColorPicker, colorWell } from './colorpicker';
 import { rawValue, formShape, rawValues, touchedKeys, type Raw } from './formstate';
 import { recallFields, recallPosition, rememberPosition, rememberValues } from './prefs';
 
@@ -118,6 +119,7 @@ export function dialogWindow(title: string, body: HTMLElement, buttons: WindowBu
       if (current !== win) return;
       current = null;
       life.abort();
+      closeColorPicker(box);
       const had = box.contains(document.activeElement);
       box.remove();
       if (had && before?.isConnected) before.focus({ preventScroll: true });
@@ -171,7 +173,7 @@ export function readNumber(s: string): number | null {
   return Number.isFinite(v) ? v : NaN;
 }
 
-type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 
 export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, Control> } {
   const root = el('div', 'form');
@@ -200,17 +202,16 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
         input = el('select');
         for (const [v, l] of f.options) { const o = el('option', '', l); o.value = v; input.append(o); }
         input.value = f.value;
+      } else if (f.kind === 'color') {
+        input = colorWell(f.value);
       } else {
         input = el('input');
-        if (f.kind === 'color') { input.type = 'color'; input.value = f.value; }
-        else {
-          input.type = 'text';
-          input.value = f.kind === 'number' ? String(rawValue(f)) : f.value;
-          input.placeholder = f.placeholder ?? (f.kind === 'number' ? 'automático' : '');
-          input.spellcheck = false;
-          input.autocomplete = 'off';
-          if (f.kind === 'text' && f.mono) input.classList.add('mono');
-        }
+        input.type = 'text';
+        input.value = f.kind === 'number' ? String(rawValue(f)) : f.value;
+        input.placeholder = f.placeholder ?? (f.kind === 'number' ? 'automático' : '');
+        input.spellcheck = false;
+        input.autocomplete = 'off';
+        if (f.kind === 'text' && f.mono) input.classList.add('mono');
       }
       row.append(input);
       if ((f.kind === 'text' || f.kind === 'number' || f.kind === 'area') && f.hint) row.append(el('span', 'form-hint', f.hint));
@@ -308,6 +309,7 @@ export function editDialog(spec: EditSpec): Promise<void> {
     fields = next;
     if (rebuild) {
       const active = [...form.inputs].find(([, i]) => i === document.activeElement)?.[0];
+      closeColorPicker(form.root);
       const fresh = buildFields(fields);
       form.root.replaceWith(fresh.root);
       form = fresh;
