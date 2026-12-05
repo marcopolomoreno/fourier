@@ -48,6 +48,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('formula', 'Valores por fórmula…', (a) => void a.columnFormula(), 'CmdOrCtrl+Shift+F'),
     C('recalc', 'Recalcular fórmulas', (a) => a.recalculate()),
     C('col-props', 'Propriedades da coluna…', (a) => void a.columnProperties()),
+    C('col-format', 'Casas decimais e algarismos…', (a) => void a.columnFormat()),
     C('sparklines', 'Minigráficos nas colunas (liga/desliga)', (a) => a.toggleSparklines()),
   ],
   plot: [
@@ -107,7 +108,7 @@ export const commandById = (id: string) => ALL.find((c) => c.id === id);
 export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', '-', 'reset-prefs'] },
   { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
-  { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', '-', 'sparklines'] },
+  { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'sparklines'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
   { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft'] },
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },

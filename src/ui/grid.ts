@@ -4,6 +4,7 @@
  * colar (TSV, como o Excel; aceita vírgula decimal).
  */
 import { parseNumber } from '../core/importer';
+import { writeNumber, type NumberFormat } from '../core/numformat';
 import { localNumber } from './prefs';
 import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, showsSparklines, xFor, type Column, type Project, type Sheet } from '../core/project';
 import { sparkline, type Sparkline } from '../plot/sparkline';
@@ -45,8 +46,9 @@ interface Spark { shape: Sparkline; against: string }
 /** `none`: nada selecionado (depois de clicar fora); r/c guardam só onde o teclado retoma. */
 export interface Selection { r0: number; c0: number; r1: number; c1: number; cols?: boolean; rows?: boolean; none?: boolean }
 
-export function formatValue(v: number): string {
+export function formatValue(v: number, format?: NumberFormat): string {
   if (!Number.isFinite(v)) return Number.isNaN(v) ? '' : v > 0 ? '∞' : '−∞';
+  if (format) return localNumber(writeNumber(v, format));
   if (Number.isInteger(v) && Math.abs(v) < 1e15) return String(v);
   const a = Math.abs(v);
   if (a !== 0 && (a < 1e-4 || a >= 1e12)) return localNumber(v.toExponential(6).replace(/\.?0+e/, 'e'));
@@ -163,6 +165,7 @@ export class Grid {
         d.dataset.col = String(j);
         d.dataset.head = h.key;
         if (h.key === 'formula' && c.formula) d.title = `${c.name} = ${c.formula}`;
+        if (h.key === 'name' && c.format) d.title = `Mostra ${c.format.digits} ${c.format.kind === 'decimals' ? 'casa(s) decimal(is)' : 'algarismo(s) significativo(s)'}`;
         frag.append(d);
       });
     });
@@ -228,7 +231,7 @@ export class Grid {
       rowHeads.append(rh);
       s.columns.forEach((c, j) => {
         const v = cell(c, r);
-        const text = c.text?.[r] && Number.isNaN(v) ? c.text[r] : formatValue(v);
+        const text = c.text?.[r] && Number.isNaN(v) ? c.text[r] : formatValue(v, c.format);
         const inSel = this.inSel(r, j);
         const isAnchor = !this.sel.none && !this.headCell && r === this.anchor.r && j === this.anchor.c;
         const d = this.div(`g-cell${inSel ? ' sel' : ''}${isAnchor ? ' anchor' : ''}${c.text?.[r] && Number.isNaN(v) ? ' txt' : ''}`, text, ROW_HEAD_W + j * COL_W, y, COL_W, ROW_H);

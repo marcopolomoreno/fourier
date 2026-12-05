@@ -11,7 +11,7 @@ import { recallFields, recallPosition, rememberPosition, rememberValues } from '
 export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
   | { kind: 'area'; key: string; label: string; value: string; rows?: number; hint?: string }
-  | { kind: 'number'; key: string; label: string; value: number | null; placeholder?: string; hint?: string }
+  | { kind: 'number'; key: string; label: string; value: number | null; placeholder?: string; hint?: string; hideWhen?: Condition }
   | { kind: 'select'; key: string; label: string; value: string; options: [string, string][] }
   | { kind: 'check'; key: string; label: string; value: boolean }
   | { kind: 'color'; key: string; label: string; value: string }
@@ -19,6 +19,11 @@ export type Field =
   | { kind: 'note'; label: string };
 
 export type Values = Record<string, string | number | boolean | null>;
+
+/** O campo some enquanto o campo `key` vale `is` (a quantidade, quando a escolha dispensa uma). */
+export interface Condition { key: string; is: string }
+
+const isHidden = (f: Field, v: Values): boolean => f.kind === 'number' && !!f.hideWhen && v[f.hideWhen.key] === f.hideWhen.is;
 
 /** Campos que o diálogo lembra de uma vez para outra (ver prefs.ts): `id` do diálogo e as chaves. */
 export interface Remember { id: string; keys: string[] }
@@ -175,9 +180,10 @@ export function readNumber(s: string): number | null {
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 
-export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, Control> } {
+export function buildFields(fields: Field[]): { root: HTMLElement; values: () => Values; inputs: Map<string, Control>; refresh: () => void } {
   const root = el('div', 'form');
   const inputs = new Map<string, Control>();
+  const rows = new Map<Field, HTMLElement>();
   for (const f of fields) {
     if (f.kind === 'heading') { root.append(el('h3', 'form-heading', f.label)); continue; }
     if (f.kind === 'note') { root.append(el('p', 'form-note', f.label)); continue; }
@@ -217,6 +223,7 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
       if ((f.kind === 'text' || f.kind === 'number' || f.kind === 'area') && f.hint) row.append(el('span', 'form-hint', f.hint));
       inputs.set(f.key, input);
     }
+    rows.set(f, row);
     root.append(row);
   }
   const values = () => {
@@ -230,7 +237,14 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
     }
     return v;
   };
-  return { root, values, inputs };
+  /** Mostra ou esconde os campos que dependem de outro; chamar quando os valores mudam por código. */
+  const refresh = () => {
+    const v = values();
+    for (const [f, row] of rows) row.hidden = isHidden(f, v);
+  };
+  root.addEventListener('change', refresh);
+  refresh();
+  return { root, values, inputs, refresh };
 }
 
 const isCheck = (i: Control): i is HTMLInputElement => i instanceof HTMLInputElement && i.type === 'checkbox';
@@ -240,7 +254,7 @@ const show = (i: Control, v: Raw): void => { if (isCheck(i)) i.checked = v === t
 
 /** Mensagem para o primeiro campo numérico que não é número, ou o que `validate` disser. */
 function problem(fields: Field[], v: Values, validate?: (v: Values) => string | null): string | null {
-  for (const f of fields) if (f.kind === 'number' && Number.isNaN(v[f.key])) return `“${f.label}” não é um número.`;
+  for (const f of fields) if (f.kind === 'number' && !isHidden(f, v) && Number.isNaN(v[f.key])) return `“${f.label}” não é um número.`;
   return validate?.(v) ?? null;
 }
 
@@ -320,6 +334,7 @@ export function editDialog(spec: EditSpec): Promise<void> {
       for (const [k, i] of form.inputs) if (!touched.has(k)) { show(i, raw[k]); base[k] = isCheck(i) ? i.checked : i.value; }
     }
     for (const k of touched) { const i = form.inputs.get(k); if (i) show(i, shown[k]); }
+    form.refresh();
     return true;
   };
 

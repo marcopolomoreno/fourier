@@ -131,6 +131,10 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
   Cada coluna é desenhada contra o X dela, e as colunas X contra o número da linha; duplo clique faz
   o gráfico de linha. O traço é calculado em `plot/sparkline.ts` e posto em SVG por `ui/grid.ts`.
   Os sparklines de projetos `.opj`/`.opju` continuam de fora da importação.
+- (2026-12-05) Formato dos números por coluna (pedido do usuário): casas decimais ou algarismos
+  significativos, para uma ou várias colunas (`core/numformat.ts`; campo opcional `Column.format`, a
+  versão do `.fpj` continua 1). Muda só o que a planilha mostra: edição, cópia, contas e gráficos
+  usam o número inteiro.
 - (2026-12-05) Separador decimal à escolha (pedido do usuário), em **Editar › Separador decimal**,
   guardado no armazenamento local (`fourier.decimal`, fora das escolhas dos diálogos); sem escolha,
   ponto. Muda o que o app escreve: planilha, cópia, relatórios, leituras do gráfico, campos

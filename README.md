@@ -14,6 +14,8 @@ FFT. Em português, leve e sem internet. É um app para macOS, feito também par
 - Valores de uma coluna por fórmula, como `sin(A)*2`.
 - Números com ponto ou vírgula decimal, à escolha, em **Editar › Separador decimal**. Ao digitar,
   colar e importar, os dois são aceitos; nas fórmulas usa-se sempre o ponto.
+- Casas decimais ou algarismos significativos à escolha em cada coluna (botão direito na coluna);
+  muda só o que a planilha mostra.
 - Minigráficos (sparklines) no alto das colunas, para ver a forma dos dados sem fazer um gráfico.
   Podem ser removidos de cada planilha, no menu **Planilha** ou com o botão direito numa coluna.
 

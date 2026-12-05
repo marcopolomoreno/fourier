@@ -8,6 +8,7 @@ import { parseProject, serialize } from './core/fpj';
 import { opjKind, opjToProject } from './core/opj';
 import { readForeign } from './core/opju';
 import { decodeText, importText, splitUnits } from './core/importer';
+import { DIGIT_RANGE, type NumberFormat } from './core/numformat';
 import {
   bookOf, bookTitle, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
@@ -1199,6 +1200,37 @@ export class App {
     });
   }
 
+  /** Casas decimais ou algarismos significativos das colunas selecionadas (só o que a planilha mostra). */
+  async columnFormat(): Promise<void> {
+    const sid = this.sheet?.id, ids = this.grid.selectedColumns().map((c) => c.id);
+    if (!sid || !ids.length) return this.status('Selecione uma ou mais colunas');
+    const find = (): Column[] => findItem(this.project, sid, 'sheet')?.columns.filter((c) => ids.includes(c.id)) ?? [];
+    const names = find().map((c) => c.name).join(', ');
+    await this.edit({
+      title: ids.length > 1 ? `Números das colunas ${names}` : `Números da coluna ${names}`, owner: sid,
+      fields: () => {
+        const col = find()[0];
+        return col ? [
+          { kind: 'select', key: 'kind', label: 'Mostrar', value: col.format?.kind ?? 'auto', options: [['auto', 'Automático'], ['decimals', 'Casas decimais'], ['significant', 'Algarismos significativos']] },
+          { kind: 'number', key: 'digits', label: 'Quantos', value: col.format?.digits ?? 2, hideWhen: { key: 'kind', is: 'auto' } },
+          { kind: 'note', label: 'Muda só o que a planilha mostra: contas, gráficos, cópia e o arquivo usam o número inteiro.' },
+        ] : null;
+      },
+      validate: (v) => {
+        if (v.kind === 'auto') return null;
+        const [lo, hi] = DIGIT_RANGE[v.kind as NumberFormat['kind']], n = v.digits as number | null;
+        return n !== null && Number.isInteger(n) && n >= lo && n <= hi ? null : `Escolha um número inteiro de ${lo} a ${hi}.`;
+      },
+      apply: (v) => {
+        const kind = v.kind as 'auto' | NumberFormat['kind'];
+        for (const col of find()) {
+          if (kind === 'auto') delete col.format;
+          else col.format = { kind, digits: v.digits as number };
+        }
+      },
+    });
+  }
+
   async columnFormula(): Promise<void> {
     const at = this.pickedColumn();
     if (!at) return;
@@ -1255,6 +1287,7 @@ export class App {
       { separator: true, label: '' },
       { label: 'Valores por fórmula…', action: () => void this.columnFormula() },
       { label: 'Propriedades da coluna…', action: () => void this.columnProperties() },
+      { label: 'Casas decimais e algarismos…', action: () => void this.columnFormat() },
       { label: this.sheet && showsSparklines(this.sheet) ? 'Remover minigráficos' : 'Mostrar minigráficos', action: () => this.toggleSparklines() },
       { label: 'Separador decimal…', action: () => void this.decimalDialog() },
       { separator: true, label: '' },
@@ -1279,6 +1312,8 @@ export class App {
       { label: 'Copiar', action: () => document.execCommand('copy') },
       { label: 'Colar', action: () => void this.pasteFromClipboard() },
       { label: 'Limpar', action: () => this.grid.clearSelection() },
+      { separator: true, label: '' },
+      { label: 'Casas decimais e algarismos…', action: () => void this.columnFormat() },
     ]);
   }
 

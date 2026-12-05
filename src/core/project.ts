@@ -3,6 +3,7 @@
  * Sem DOM: a interface lê e altera este modelo.
  */
 import { compile } from './expr';
+import type { NumberFormat } from './numformat';
 import type { Graph } from '../plot/model';
 
 /** Papel da coluna: X, Y, erro em X, erro em Y, rótulo ou desconsiderada. */
@@ -23,6 +24,8 @@ export interface Column {
   text?: string[];
   /** Fórmula que gerou a coluna (refazer com "Recalcular"). */
   formula?: string;
+  /** Como a planilha escreve os números; sem ele, automático. */
+  format?: NumberFormat;
 }
 
 /** `source`: item de onde veio (planilha de resultados de uma FFT, histograma…); o explorador a põe sob ele. */
