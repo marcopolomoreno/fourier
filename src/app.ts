@@ -28,7 +28,7 @@ import {
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
-import { resetPrefs } from './ui/prefs';
+import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
 import { Grid } from './ui/grid';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
@@ -201,10 +201,17 @@ export class App {
     this.updateChrome();
   }
 
-  /** Dá a um gráfico recém-criado a aparência do modelo padrão, se houver um. */
+  /** Dá a um gráfico recém-criado a aparência do modelo padrão, se houver um, e o separador escolhido. */
   styleNewGraph(g: Graph): void {
     const t = defaultTemplate(templateLibrary());
     if (t) applyDefaults(g, t);
+    this.useChosenDecimal(g);
+  }
+
+  /** Num gráfico novo, o separador escolhido vale mais que o do modelo. */
+  useChosenDecimal(g: Graph): void {
+    const sep = chosenDecimal();
+    if (sep) g.decimalComma = sep === ',';
   }
 
   private add(item: Item, select = true): void {
@@ -970,6 +977,28 @@ export class App {
     this.status('Os diálogos voltaram às escolhas padrão');
   }
 
+  /** Escolha do separador decimal, que fica guardada para as próximas vezes. */
+  async decimalDialog(): Promise<void> {
+    const v = await formDialog('Separador decimal', [
+      { kind: 'select', key: 'sep', label: 'Escrever os números com', value: chosenDecimal() ?? '.', options: [['.', 'ponto (3.14)'], [',', 'vírgula (3,14)']] },
+      { kind: 'check', key: 'graphs', label: 'Mudar também os eixos dos gráficos deste projeto', value: true },
+      { kind: 'note', label: 'Vale para planilhas, relatórios, leituras e gráficos novos. Ao digitar, colar e importar dados, ponto e vírgula são aceitos. Nas fórmulas o decimal é sempre o ponto, porque a vírgula separa os argumentos.' },
+    ]);
+    if (v) this.setDecimal(v.sep as Decimal, !!v.graphs);
+  }
+
+  setDecimal(sep: Decimal, graphs: boolean): void {
+    chooseDecimal(sep);
+    const comma = sep === ',';
+    const stale = graphs ? this.project.items.filter((i): i is GraphItem => i.kind === 'graph' && i.graph.decimalComma !== comma) : [];
+    if (stale.length) {
+      this.beginChange();
+      for (const i of this.project.items) if (i.kind === 'graph') i.graph.decimalComma = comma;
+      this.changed();
+    } else this.refresh();
+    this.status(`Números escritos com ${comma ? 'vírgula' : 'ponto'} decimal`);
+  }
+
   async quit(): Promise<void> {
     if (await this.confirmDiscard()) await closeWindow();
   }
@@ -1165,6 +1194,7 @@ export class App {
       { label: 'Valores por fórmula…', action: () => void this.columnFormula() },
       { label: 'Propriedades da coluna…', action: () => void this.columnProperties() },
       { label: this.sheet && showsSparklines(this.sheet) ? 'Remover minigráficos' : 'Mostrar minigráficos', action: () => this.toggleSparklines() },
+      { label: 'Separador decimal…', action: () => void this.decimalDialog() },
       { separator: true, label: '' },
       { label: 'Inserir coluna antes', action: () => this.insertColumn() },
       { label: 'Adicionar coluna no fim', action: () => this.addColumn() },

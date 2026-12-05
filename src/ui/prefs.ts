@@ -46,6 +46,34 @@ export function rememberValues(id: string, v: Values, keys: string[]): void {
   write(s);
 }
 
+// ------------------------------------------------------------ separador decimal
+
+export type Decimal = '.' | ',';
+
+/** Chave própria: restaurar as escolhas dos diálogos não mexe no separador. */
+const DECIMAL = 'fourier.decimal';
+let decimal: Decimal | null | undefined; // undefined: ainda não lido
+
+/** O separador que o usuário escolheu; null se nunca escolheu. */
+export function chosenDecimal(): Decimal | null {
+  if (decimal === undefined) {
+    let v: string | null = null;
+    try { v = localStorage.getItem(DECIMAL); } catch { /* sem armazenamento: vale o ponto */ }
+    decimal = v === '.' || v === ',' ? v : null;
+  }
+  return decimal;
+}
+
+export function chooseDecimal(d: Decimal): void {
+  decimal = d;
+  try { localStorage.setItem(DECIMAL, d); } catch { /* sem armazenamento: vale até fechar */ }
+}
+
+/** Um número já escrito com ponto, no separador escolhido (na entrada, os dois valem sempre). */
+export const localNumber = (s: string): string => (chosenDecimal() === ',' ? s.replace('.', ',') : s);
+
+// ------------------------------------------------------------ posição das janelas
+
 const PLACE = '_janela';
 
 /** Onde o usuário deixou a última janela de opções que arrastou (px), se arrastou alguma. */

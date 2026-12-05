@@ -179,6 +179,7 @@ export async function newFromTemplateCommand(app: App): Promise<void> {
   if (r !== 'ok') return;
   rememberValues('template-new', { template: t.name }, ['template']);
   const graph = graphFromTemplate(t, sheet, fillFrom(t, sheet, picked, form.values()), (p) => uid(app.project, p));
+  app.useChosenDecimal(graph);
   app.beginChange();
   const item: GraphItem = { kind: 'graph', id: uid(app.project, 'g'), name: uniqueName(app.project, 'Gráfico'), graph };
   app.project.items.push(item);

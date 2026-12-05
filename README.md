@@ -12,6 +12,8 @@ FFT. Em português, leve e sem internet. É um app para macOS, feito também par
 - Importa `.txt`, `.dat` e `.csv`, reconhecendo o separador, a vírgula ou o ponto decimal e o
   cabeçalho. Também se pode arrastar o arquivo para a janela ou colar de uma planilha.
 - Valores de uma coluna por fórmula, como `sin(A)*2`.
+- Números com ponto ou vírgula decimal, à escolha, em **Editar › Separador decimal**. Ao digitar,
+  colar e importar, os dois são aceitos; nas fórmulas usa-se sempre o ponto.
 - Minigráficos (sparklines) no alto das colunas, para ver a forma dos dados sem fazer um gráfico.
   Podem ser removidos de cada planilha, no menu **Planilha** ou com o botão direito numa coluna.
 

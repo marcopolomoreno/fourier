@@ -4,6 +4,7 @@
  * “De” e “Até”). Sem DOM.
  */
 import type { Field } from './dialogs';
+import { localNumber } from './prefs';
 
 /** O que um campo mostra: o texto do controle ou, nas caixas de marcar, ligado/desligado. */
 export type Raw = string | boolean;
@@ -11,7 +12,7 @@ export type Raw = string | boolean;
 export function rawValue(f: Field): Raw {
   switch (f.kind) {
     case 'check': return f.value;
-    case 'number': return f.value === null ? '' : String(f.value);
+    case 'number': return f.value === null ? '' : localNumber(String(f.value));
     case 'heading': case 'note': return '';
     default: return f.value;
   }

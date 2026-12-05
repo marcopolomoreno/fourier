@@ -7,6 +7,7 @@ import type { Painter } from '../plot/painter';
 import { allLayers, type Graph } from '../plot/model';
 import { dragView } from '../plot/projection';
 import { noteLayout, renderGraph, type LayerGeom, type Rect, type Resolver } from '../plot/render';
+import { localNumber } from './prefs';
 
 export type GraphHit =
   | { kind: 'series'; layer: number; seriesId: string }
@@ -449,4 +450,4 @@ function distance(pts: Float64Array, x: number, y: number): number {
 
 const viewText = (v: { azimuth: number; elevation: number }) => `azimute ${Math.round(v.azimuth)}°, elevação ${Math.round(v.elevation)}°`;
 
-const fmt = (v: number) => (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(4) : Number(v.toPrecision(6)).toString());
+const fmt = (v: number) => localNumber(Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(4) : Number(v.toPrecision(6)).toString());

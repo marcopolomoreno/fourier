@@ -1,17 +1,18 @@
 /** Vista de relatório: título, notas e tabelas (com botão para copiar cada uma). */
 import type { ReportItem, ReportTable } from '../core/project';
+import { localNumber } from './prefs';
 
 export function fmtNum(v: number | string): string {
   if (typeof v === 'string') return v;
   if (!Number.isFinite(v)) return Number.isNaN(v) ? '—' : v > 0 ? '∞' : '−∞';
   if (Number.isInteger(v) && Math.abs(v) < 1e12) return String(v);
   const a = Math.abs(v);
-  if (a !== 0 && (a < 1e-4 || a >= 1e7)) return v.toExponential(6);
-  return String(Number(v.toPrecision(8)));
+  if (a !== 0 && (a < 1e-4 || a >= 1e7)) return localNumber(v.toExponential(6));
+  return localNumber(String(Number(v.toPrecision(8))));
 }
 
 export function tableTsv(t: ReportTable): string {
-  return [t.header, ...t.rows.map((r) => r.map((c) => (typeof c === 'number' ? String(c) : c)))].map((r) => r.join('\t')).join('\n') + '\n';
+  return [t.header, ...t.rows.map((r) => r.map((c) => (typeof c === 'number' ? localNumber(String(c)) : c)))].map((r) => r.join('\t')).join('\n') + '\n';
 }
 
 /** Blocos de uma mesma tabela (mesmo cabeçalho) juntos de novo, para copiar de uma vez. */
@@ -49,7 +50,7 @@ export function tableElement(t: ReportTable, withCopy = true): HTMLElement {
     row.forEach((c) => {
       const td = document.createElement('td');
       td.textContent = fmtNum(c);
-      if (typeof c === 'number') { td.className = 'num'; td.title = String(c); }
+      if (typeof c === 'number') { td.className = 'num'; td.title = localNumber(String(c)); }
       r.append(td);
     });
     tbody.append(r);

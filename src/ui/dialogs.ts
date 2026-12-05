@@ -4,7 +4,7 @@
  * fecha a anterior, sem aplicar).
  */
 
-import { formShape, rawValues, touchedKeys, type Raw } from './formstate';
+import { rawValue, formShape, rawValues, touchedKeys, type Raw } from './formstate';
 import { recallFields, recallPosition, rememberPosition, rememberValues } from './prefs';
 
 export type Field =
@@ -205,7 +205,7 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
         if (f.kind === 'color') { input.type = 'color'; input.value = f.value; }
         else {
           input.type = 'text';
-          input.value = f.kind === 'number' ? (f.value === null ? '' : String(f.value)) : f.value;
+          input.value = f.kind === 'number' ? String(rawValue(f)) : f.value;
           input.placeholder = f.placeholder ?? (f.kind === 'number' ? 'automático' : '');
           input.spellcheck = false;
           input.autocomplete = 'off';

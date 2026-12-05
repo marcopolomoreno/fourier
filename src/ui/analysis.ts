@@ -14,6 +14,7 @@ import { crossCorrelation, descriptive, descriptiveTables, histogram, pearson, t
 import { defaultSeries, isStacked, newGraph, newLayer } from '../plot/model';
 import { showError } from '../platform';
 import { buildFields, dialogWindow, formDialog, readNumber, type Field } from './dialogs';
+import { localNumber } from './prefs';
 import { recallFields, rememberValues } from './prefs';
 import { tableElement } from './report';
 
@@ -136,7 +137,7 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     const d = cleanData(sd.x, sd.y);
     if (d.x.length < 2) return;
     const g = model.guess(d.x, d.y);
-    g.forEach((v, i) => { if (paramInputs[i]) paramInputs[i].value.value = String(Number(v.toPrecision(6))); });
+    g.forEach((v, i) => { if (paramInputs[i]) paramInputs[i].value.value = localNumber(String(Number(v.toPrecision(6)))); });
   };
   const rebuild = () => {
     const v = values();
@@ -508,7 +509,7 @@ export async function histogramCommand(app: App): Promise<void> {
       const src: Source = { label: name, x: h.centers, y: heights, yErr: null, xTitle: layer.xAxis.title, yTitle: layer.yAxis.title, graph: { item: gi, layer: 0, color: '#000000', xlog: false } };
       applyFit(app, src, f, {
         toSheet: false, residuals: false, snapshot: false,
-        notes: [`Ajuste às alturas das ${h.counts.length} barras (largura ${fmtNum(h.binWidth)}), com y0 = 0 fixo.`, `Dos dados: N = ${n}, média = ${fmtNum(d.mean)}, desvio padrão = ${fmtNum(d.sd)}.`],
+        notes: [`Ajuste às alturas das ${h.counts.length} barras (largura ${fmtNum(h.binWidth)}), com y0 = 0 fixo.`, `Dos dados: N = ${n}; média = ${fmtNum(d.mean)}; desvio padrão = ${fmtNum(d.sd)}.`],
       });
       return;
     } catch (e) { void showError(`Ajuste gaussiano: ${(e as Error).message}`); }
@@ -516,7 +517,7 @@ export async function histogramCommand(app: App): Promise<void> {
   app.changed();
 }
 
-const fmtNum = (x: number) => Number(x.toPrecision(6)).toString();
+const fmtNum = (x: number) => localNumber(Number(x.toPrecision(6)).toString());
 
 export async function fftCommand(app: App): Promise<void> {
   const srcs = needSources(app, 'a FFT');

@@ -118,6 +118,13 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
   Cada coluna é desenhada contra o X dela, e as colunas X contra o número da linha; duplo clique faz
   o gráfico de linha. O traço é calculado em `plot/sparkline.ts` e posto em SVG por `ui/grid.ts`.
   Os sparklines de projetos `.opj`/`.opju` continuam de fora da importação.
+- (2026-12-05) Separador decimal à escolha (pedido do usuário), em **Editar › Separador decimal**,
+  guardado no armazenamento local (`fourier.decimal`, fora das escolhas dos diálogos); sem escolha,
+  ponto. Muda o que o app escreve: planilha, cópia, relatórios, leituras do gráfico, campos
+  numéricos dos diálogos e gráficos novos, inclusive os criados de um modelo (**Aplicar modelo** num
+  gráfico que já existe continua copiando o do modelo). Os gráficos do projeto aberto mudam junto se
+  a caixa da janela ficar marcada; o `.fpj` não muda (`decimalComma` continua por gráfico). Fórmulas
+  e funções de ajuste ficam com ponto, porque a vírgula separa argumentos.
 
 ## Fase 4: mapas
 

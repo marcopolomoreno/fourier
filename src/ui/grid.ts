@@ -4,6 +4,7 @@
  * colar (TSV, como o Excel; aceita vírgula decimal).
  */
 import { parseNumber } from '../core/importer';
+import { localNumber } from './prefs';
 import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, showsSparklines, xFor, type Column, type Project, type Sheet } from '../core/project';
 import { sparkline, type Sparkline } from '../plot/sparkline';
 
@@ -48,9 +49,9 @@ export function formatValue(v: number): string {
   if (!Number.isFinite(v)) return Number.isNaN(v) ? '' : v > 0 ? '∞' : '−∞';
   if (Number.isInteger(v) && Math.abs(v) < 1e15) return String(v);
   const a = Math.abs(v);
-  if (a !== 0 && (a < 1e-4 || a >= 1e12)) return v.toExponential(6).replace(/\.?0+e/, 'e');
+  if (a !== 0 && (a < 1e-4 || a >= 1e12)) return localNumber(v.toExponential(6).replace(/\.?0+e/, 'e'));
   const s = String(v);
-  return s.length <= 13 ? s : String(Number(v.toPrecision(10)));
+  return localNumber(s.length <= 13 ? s : String(Number(v.toPrecision(10))));
 }
 
 export class Grid {
@@ -667,7 +668,7 @@ export class Grid {
       for (let c = n.c0; c <= n.c1; c++) {
         const col = this.sheet.columns[c];
         const v = cell(col, r);
-        cells.push(Number.isNaN(v) ? (col.text?.[r] ?? '') : String(v));
+        cells.push(Number.isNaN(v) ? (col.text?.[r] ?? '') : localNumber(String(v)));
       }
       lines.push(cells.join('\t'));
     }

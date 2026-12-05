@@ -30,6 +30,7 @@ export const COMMANDS: Record<string, Command[]> = {
   edit: [
     C('undo', 'Desfazer', (a) => a.undo(), 'CmdOrCtrl+Z'),
     C('redo', 'Refazer', (a) => a.redo(), 'CmdOrCtrl+Shift+Z'),
+    C('decimal', 'Separador decimal (ponto ou vírgula)…', (a) => void a.decimalDialog()),
   ],
   sheet: [
     C('new-sheet', 'Nova planilha', (a) => a.newSheetCmd(), 'CmdOrCtrl+Shift+N'),
@@ -105,7 +106,7 @@ export const commandById = (id: string) => ALL.find((c) => c.id === id);
  */
 export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', '-', 'reset-prefs'] },
-  { title: 'Editar', ids: ['undo', 'redo'] },
+  { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', '-', 'sparklines'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
   { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft'] },
