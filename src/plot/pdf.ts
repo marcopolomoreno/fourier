@@ -102,14 +102,28 @@ const K = 0.5522847498; // controle das Béziers de um quarto de círculo
 
 export class PdfPainter implements Painter {
   private ops: string[] = [];
+  /** Páginas já fechadas (`newPage`); a página em andamento é `ops`. */
+  private done: string[][] = [];
   private fonts = new Map<string, string>(); // nome da fonte → /F1, /F2…
   private alphas = new Map<string, number>(); // opacidade (texto) → número do /GSn
   private images: IndexedImage[] = []; // /Im1, /Im2… na ordem
 
   constructor(readonly width: number, readonly height: number) {
-    // sistema em px com y para baixo, como o Canvas
-    this.ops.push(`0.75 0 0 -0.75 0 ${num(height * 0.75)} cm`, '1 j');
+    this.ops = this.pageStart();
   }
+
+  /** Sistema em px com y para baixo, como o Canvas. */
+  private pageStart(): string[] {
+    return [`0.75 0 0 -0.75 0 ${num(this.height * 0.75)} cm`, '1 j'];
+  }
+
+  /** Fecha a página atual e começa outra, do mesmo tamanho (relatórios e tabelas de várias páginas). */
+  newPage(): void {
+    this.done.push(this.ops);
+    this.ops = this.pageStart();
+  }
+
+  get pageCount(): number { return this.done.length + 1; }
 
   measure(text: string, font: Font): number { return measureText(text, font); }
 
@@ -236,7 +250,8 @@ export class PdfPainter implements Painter {
       const cs = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'));
       return new Uint8Array(await new Response(cs).arrayBuffer());
     };
-    const stream = await deflate(latin1(this.content()));
+    const pageOps = [...this.done, this.ops];
+    const streams = await Promise.all(pageOps.map((o) => deflate(latin1(o.join('\n')))));
     const filter = compress ? ' /Filter /FlateDecode' : '';
     const hex = (v: number) => v.toString(16).padStart(2, '0');
     const images = await Promise.all(this.images.map(async (img) => {
@@ -250,15 +265,23 @@ export class PdfPainter implements Painter {
     const alphaEntries = [...this.alphas.entries()];
     const firstAlpha = firstFont + fontEntries.length;
     const firstImage = firstAlpha + alphaEntries.length;
+    // páginas além da primeira vêm depois de tudo (página, conteúdo), para a numeração de uma página não mudar
+    const firstExtra = firstImage + images.length;
+    const pageRef = (k: number) => (k === 0 ? 3 : firstExtra + 2 * (k - 1));
+    const contentRef = (k: number) => (k === 0 ? 4 : firstExtra + 2 * (k - 1) + 1);
+    const resources = `/Resources << /Font << ${fontEntries.map(([, ref], i) => `/${ref} ${firstFont + i} 0 R`).join(' ')} >>${alphaEntries.length ? ` /ExtGState << ${alphaEntries.map(([, n], i) => `/GS${n} ${firstAlpha + i} 0 R`).join(' ')} >>` : ''}${images.length ? ` /XObject << ${images.map((_, i) => `/Im${i + 1} ${firstImage + i} 0 R`).join(' ')} >>` : ''} >>`;
+    const pageObj = (k: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] ${resources} /Contents ${contentRef(k)} 0 R >>`;
+    const streamObj = (k: number): Uint8Array[] => [latin1(`<< /Length ${streams[k].length}${filter} >>\nstream\n`), streams[k], latin1('\nendstream')];
     const objs: (string | Uint8Array[])[] = [
       '<< /Type /Catalog /Pages 2 0 R >>',
-      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << ${fontEntries.map(([, ref], i) => `/${ref} ${firstFont + i} 0 R`).join(' ')} >>${alphaEntries.length ? ` /ExtGState << ${alphaEntries.map(([, n], i) => `/GS${n} ${firstAlpha + i} 0 R`).join(' ')} >>` : ''}${images.length ? ` /XObject << ${images.map((_, i) => `/Im${i + 1} ${firstImage + i} 0 R`).join(' ')} >>` : ''} >> /Contents 4 0 R >>`,
-      [latin1(`<< /Length ${stream.length}${filter} >>\nstream\n`), stream, latin1('\nendstream')],
+      `<< /Type /Pages /Kids [${pageOps.map((_, k) => `${pageRef(k)} 0 R`).join(' ')}] /Count ${pageOps.length} >>`,
+      pageObj(0),
+      streamObj(0),
       '<< /Producer (Fourier) >>',
       ...fontEntries.map(([name]) => `<< /Type /Font /Subtype /Type1 /BaseFont /${name}${name === 'Symbol' ? '' : ' /Encoding /WinAnsiEncoding'} >>`),
       ...alphaEntries.map(([a]) => `<< /Type /ExtGState /ca ${a} >>`),
       ...images,
+      ...pageOps.slice(1).flatMap((_, i) => [pageObj(i + 1), streamObj(i + 1)]),
     ];
     const chunks: Uint8Array[] = [];
     let size = 0;

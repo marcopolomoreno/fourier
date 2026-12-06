@@ -25,6 +25,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('export-png', 'Exportar gráfico como PNG…', (a) => void a.exportGraph('png'), 'CmdOrCtrl+E'),
     C('export-svg', 'Exportar gráfico como SVG…', (a) => void a.exportGraph('svg')),
     C('export-pdf', 'Exportar gráfico como PDF…', (a) => void a.exportGraph('pdf')),
+    C('export-sheet-pdf', 'Exportar planilha como PDF…', (a) => void a.exportSheetPdf()),
     C('reset-prefs', 'Restaurar escolhas padrão dos diálogos', (a) => a.resetDialogPrefs()),
   ],
   edit: [
@@ -107,7 +108,7 @@ export const commandById = (id: string) => ALL.find((c) => c.id === id);
  * A ordem dos menus, a mesma no menu nativo do macOS e na barra da página; `-` é um separador.
  */
 export const MENUS: { title: string; ids: string[] }[] = [
-  { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', '-', 'reset-prefs'] },
+  { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', 'export-sheet-pdf', '-', 'reset-prefs'] },
   { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'sparklines'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },

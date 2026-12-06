@@ -21,6 +21,7 @@ import {
 import { FRONT_VIEW, normalizeView, SIDE_VIEW, TOP_VIEW } from './plot/projection';
 import { renderGraph, type MapData, type Resolver } from './plot/render';
 import { PdfPainter } from './plot/pdf';
+import { DEFAULT_SHEET_PDF, sheetToPdf } from './plot/sheetpdf';
 import { SvgPainter } from './plot/svg';
 import { applyDefaults, defaultTemplate } from './plot/template';
 import {
@@ -31,7 +32,7 @@ import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncD
 import { currentHistogram, editHistogramCommand } from './ui/analysis';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
-import { Grid } from './ui/grid';
+import { Grid, formatValue } from './ui/grid';
 import { GraphBar } from './ui/graphbar';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
@@ -698,6 +699,7 @@ export class App {
       ...(sheet ? (fromTab ? [dupTab, dupWindow] : [dupWindow, dupTab]) : [dupWindow]),
       ...(this.inFolder(id) ? [{ label: 'Tirar da pasta', action: () => this.moveSheet(id, null) }] : []),
       ...(this.workspace.has(id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(id) }] : [{ label: 'Abrir janela', action: () => this.select(id) }]),
+      ...(sheet ? [{ separator: true, label: '' }, { label: 'Exportar como PDF…', action: () => void this.exportSheetPdf(id) }] : []),
       ...(kind === 'graph' ? [
         { separator: true, label: '' },
         { label: 'Salvar como modelo…', action: () => { this.select(id); void saveTemplateCommand(this); } },
@@ -2679,6 +2681,31 @@ export class App {
         const blob = await this.renderPng(gi.graph, scale);
         await writeBytes(path, new Uint8Array(await blob.arrayBuffer()));
       }
+      this.status(`Exportado: ${baseName(path)}`);
+    } catch (e) {
+      await showError(`Não foi possível exportar:\n${(e as Error).message}`);
+    }
+  }
+
+  /** Planilha em PDF: uma tabela em páginas A4, com os números como aparecem na planilha. */
+  async exportSheetPdf(id?: string): Promise<void> {
+    const it = id ? findItem(this.project, id) : this.item;
+    if (it?.kind !== 'sheet') { void showError('Escolha uma planilha para exportar.'); return; }
+    const v = await formDialog('Exportar planilha como PDF', [
+      { kind: 'select', key: 'orientation', label: 'Folha', value: DEFAULT_SHEET_PDF.orientation, options: [['auto', 'Automática (paisagem se as colunas não couberem)'], ['portrait', 'Retrato'], ['landscape', 'Paisagem']] },
+      { kind: 'check', key: 'grid', label: 'Linhas de grade', value: DEFAULT_SHEET_PDF.grid },
+      { kind: 'check', key: 'rowNumbers', label: 'Números das linhas', value: DEFAULT_SHEET_PDF.rowNumbers },
+      { kind: 'note', label: 'Os números saem como a planilha os mostra (casas decimais e separador decimal). Se as colunas não couberem na largura da folha, elas seguem em páginas separadas.' },
+    ], { remember: { id: 'sheet-pdf', keys: ['orientation', 'grid', 'rowNumbers'] } });
+    if (!v) return;
+    const path = await pickExport(`${it.name}.pdf`, 'pdf');
+    if (!path) return;
+    try {
+      const p = sheetToPdf(it, {
+        grid: !!v.grid, rowNumbers: !!v.rowNumbers, orientation: v.orientation as 'auto' | 'portrait' | 'landscape',
+        format: formatValue,
+      });
+      await writeBytes(path, await p.toBytes());
       this.status(`Exportado: ${baseName(path)}`);
     } catch (e) {
       await showError(`Não foi possível exportar:\n${(e as Error).message}`);
