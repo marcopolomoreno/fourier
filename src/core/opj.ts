@@ -12,6 +12,7 @@
  * Sem DOM: roda em Node (testes).
  */
 import { defaultSeries, newAxis, newGraph, newLayer, type Axis, type Graph, type Layer, type LineStyle, type Series, type SeriesKind, type SymbolShape, type TextNote } from '../plot/model';
+import { columnStyles, gridStyles, type GridStyles, type OpjCellStyle } from './opjgrid';
 import { nextColumnName, uid, uniqueName, type Column, type GraphItem, type Project, type ReportItem, type Role, type Sheet } from './project';
 
 /** Papel da coluna no arquivo de origem. */
@@ -32,6 +33,8 @@ export interface OpjColumn {
   comment: string;
   /** Fórmula da coluna, na sintaxe do outro programa (só informativa). */
   formula?: string;
+  /** Cor e negrito de células, pela linha de dados (só as que têm). */
+  styles?: Record<number, OpjCellStyle>;
 }
 
 export interface OpjSheet {
@@ -229,7 +232,11 @@ export interface RawColumn {
 }
 
 /** `order`: ordem das colunas em cada aba, como a planilha as mostra (vem da janela). */
-export interface RawBook { name: string; label: string; columns: RawColumn[]; sheetNames: string[]; order: RawColumn[][] }
+export interface RawBook {
+  name: string; label: string; columns: RawColumn[]; sheetNames: string[]; order: RawColumn[][];
+  /** Faixas de estilo das células, por aba. */
+  grids?: GridStyles[];
+}
 
 export const ROLE_CODE: Record<number, OpjRole> = { 3: 'X', 0: 'Y', 5: 'Z', 6: 'xErr', 2: 'yErr', 4: 'L' };
 
@@ -448,6 +455,11 @@ class Parser {
     this.r.object(s3);
     const layer = this.curGraph?.layers[this.curLayer];
     if (layer) graphAnnotation(layer, h, d1, d2);
+    if (this.curBook && d2.length && h.str(0x46, 41) === '__LayerGridStyle') {
+      const g = gridStyles(d2.b);
+      (this.curBook.grids ??= [])[this.curLayer] = g;
+      if (g.ranges.some((r) => r.color || r.bold) && g.firstRow === null) this.warnings.push(`as cores e o negrito das células de ${this.curBook.name} não foram reconhecidos`);
+    }
     if (this.curBook) {
       // numa planilha, a anotação com o nome de uma coluna guarda a fórmula dela
       const col = this.findColumn(this.curBook, h.str(0x46, 41));
@@ -540,8 +552,10 @@ export function assembleSheets(books: RawBook[]): OpjSheet[] {
         book: b.name,
         bookLabel: b.label,
         sheetName: b.sheetNames[s] ?? (nSheets > 1 ? `Sheet${s + 1}` : ''),
-        columns: cols.flatMap((c) => {
-          const col: OpjColumn = { name: c.name, dataset: c.dataset, role: c.role, values: c.values, ...(c.text ? { text: c.text } : {}), ...splitComment(c.comment), ...(c.formula ? { formula: c.formula } : {}) };
+        columns: cols.flatMap((c, i) => {
+          const grid = b.grids?.[s];
+          const styles = grid?.ranges.length ? columnStyles(grid, i + 1, c.values.length) : undefined;
+          const col: OpjColumn = { name: c.name, dataset: c.dataset, role: c.role, values: c.values, ...(c.text ? { text: c.text } : {}), ...splitComment(c.comment), ...(c.formula ? { formula: c.formula } : {}), ...(styles ? { styles } : {}) };
           return c.imag ? [col, imaginaryColumn(col, c.imag)] : [col];
         }),
       });
@@ -1108,5 +1122,6 @@ function toColumn(p: Project, sheet: Sheet, oc: OpjColumn): Column {
     if (oc.values.every((v) => Number.isNaN(v))) { col.text = oc.text; col.role = 'L'; }
     else col.text = oc.text.map((t, i) => (Number.isNaN(oc.values[i]) ? t : ''));
   }
+  if (oc.styles) col.styles = structuredClone(oc.styles);
   return col;
 }
