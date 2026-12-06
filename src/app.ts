@@ -10,7 +10,7 @@ import { readForeign } from './core/opju';
 import { decodeText, importText, splitUnits } from './core/importer';
 import { DIGIT_RANGE, type NumberFormat } from './core/numformat';
 import {
-  bookOf, bookTitle, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
+  bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
@@ -236,6 +236,7 @@ export class App {
       plotColumns: () => this.plot('line'),
       error: (m: string) => void showError(m),
       status: (m: string) => this.status(m),
+      selection: () => this.graphBar?.sync(),
     };
   }
 
@@ -418,6 +419,10 @@ export class App {
       color: (color, merge) => this.setCurveColor(color, merge),
       fontSize: (size) => this.setFontSize(size),
       status: (m) => this.status(m),
+      sheet: () => !!this.sheet,
+      cells: () => this.cellsState(),
+      cellColor: (color, merge) => this.setCellColor(color, merge),
+      toggleBold: () => this.cellBold(),
     });
     this.graphBar.sync();
   }
@@ -1279,6 +1284,60 @@ export class App {
     });
   }
 
+  /** Última cor escolhida para as células (a barra de ferramentas a mostra). */
+  private lastCellColor = '#d00000';
+
+  /** O que a barra de ferramentas mostra das células selecionadas: se há seleção, se estão todas em negrito e a cor. */
+  private cellsState(): { selected: boolean; bold: boolean; color: string } {
+    const sel = this.grid.selectedCells();
+    if (!sel) return { selected: false, bold: false, color: this.lastCellColor };
+    let bold = true;
+    for (const c of sel.cols) for (let r = sel.r0; r <= sel.r1 && bold; r++) if (!c.styles?.[r]?.bold) bold = false;
+    return { selected: true, bold, color: this.lastCellColor };
+  }
+
+  /** Negrito nas células selecionadas: se todas já estão em negrito, tira; senão, põe em todas. */
+  cellBold(): void {
+    const sel = this.grid.selectedCells();
+    if (!sel) return this.status('Selecione células');
+    const all = this.cellsState().bold;
+    this.beginChange();
+    for (const c of sel.cols) styleCells(c, sel.r0, sel.r1, { bold: !all });
+    this.changed();
+  }
+
+  /** Cor do texto das células selecionadas; `merge`: continua a mesma escolha (um só passo de desfazer). */
+  setCellColor(color: string, merge = false): void {
+    const sel = this.grid.selectedCells();
+    if (!sel) return this.status('Selecione células');
+    this.lastCellColor = color;
+    if (!merge || !this.colorStep || this.undoStack[this.undoStack.length - 1] !== this.colorStep) {
+      this.beginChange();
+      this.colorStep = this.undoStack[this.undoStack.length - 1];
+    }
+    for (const c of sel.cols) styleCells(c, sel.r0, sel.r1, { color });
+    this.changed();
+  }
+
+  /** Cor das células pela janela (menu): a mesma ação do botão da barra. */
+  async cellColor(): Promise<void> {
+    if (!this.grid.selectedCells()) return this.status('Selecione células');
+    const v = await formDialog('Cor das células', [
+      { kind: 'color', key: 'color', label: 'Cor do texto', value: this.lastCellColor },
+      { kind: 'note', label: 'Vale para as células selecionadas e vai para o PDF da planilha. Cada célula pode ter a sua cor.' },
+    ]);
+    if (v) this.setCellColor(String(v.color));
+  }
+
+  /** Volta as células selecionadas ao estilo normal (cor e negrito). */
+  clearCellStyle(): void {
+    const sel = this.grid.selectedCells();
+    if (!sel) return this.status('Selecione células');
+    this.beginChange();
+    for (const c of sel.cols) clearCellStyles(c, sel.r0, sel.r1);
+    this.changed();
+  }
+
   private columnMenu(x: number, y: number): void {
     const items: MenuItem[] = [
       { label: 'Definir como X', action: () => this.setRole('X') },
@@ -1291,6 +1350,9 @@ export class App {
       { label: 'Valores por fórmula…', action: () => void this.columnFormula() },
       { label: 'Propriedades da coluna…', action: () => void this.columnProperties() },
       { label: 'Casas decimais e algarismos…', action: () => void this.columnFormat() },
+      { label: 'Negrito', action: () => this.cellBold() },
+      { label: 'Cor das células…', action: () => void this.cellColor() },
+      { label: 'Remover cor e negrito', action: () => this.clearCellStyle() },
       { label: this.sheet && showsSparklines(this.sheet) ? 'Remover minigráficos' : 'Mostrar minigráficos', action: () => this.toggleSparklines() },
       { label: 'Separador decimal…', action: () => void this.decimalDialog() },
       { separator: true, label: '' },
@@ -1315,6 +1377,10 @@ export class App {
       { label: 'Copiar', action: () => document.execCommand('copy') },
       { label: 'Colar', action: () => void this.pasteFromClipboard() },
       { label: 'Limpar', action: () => this.grid.clearSelection() },
+      { separator: true, label: '' },
+      { label: 'Negrito', action: () => this.cellBold() },
+      { label: 'Cor das células…', action: () => void this.cellColor() },
+      { label: 'Remover cor e negrito', action: () => this.clearCellStyle() },
       { separator: true, label: '' },
       { label: 'Casas decimais e algarismos…', action: () => void this.columnFormat() },
     ]);

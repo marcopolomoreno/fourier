@@ -21,6 +21,8 @@ export interface GridHost {
   plotColumns(): void;
   error(msg: string): void;
   status(msg: string): void;
+  /** A seleção mudou (a barra de ferramentas mostra o estilo das células selecionadas). */
+  selection(): void;
 }
 
 const ROW_H = 22;
@@ -237,6 +239,9 @@ export class Grid {
         const d = this.div(`g-cell${inSel ? ' sel' : ''}${isAnchor ? ' anchor' : ''}${c.text?.[r] && Number.isNaN(v) ? ' txt' : ''}`, text, ROW_HEAD_W + j * COL_W, y, COL_W, ROW_H);
         d.dataset.row = String(r);
         d.dataset.col = String(j);
+        const st = c.styles?.[r];
+        if (st?.color) d.style.color = st.color;
+        if (st?.bold) d.style.fontWeight = '700';
         frag.append(d);
       });
     }
@@ -275,6 +280,14 @@ export class Grid {
     return this.sheet.columns.slice(n.c0, n.c1 + 1);
   }
 
+  /** Células selecionadas: as colunas e as linhas (colunas inteiras valem para todas as linhas com dados); null sem seleção. */
+  selectedCells(): { cols: Column[]; r0: number; r1: number } | null {
+    if (!this.sheet || this.sel.none) return null;
+    const n = this.norm();
+    const [r0, r1] = this.sel.cols ? [0, Math.max(0, this.nrows - 1)] : [n.r0, n.r1];
+    return { cols: this.sheet.columns.slice(n.c0, n.c1 + 1), r0, r1 };
+  }
+
   /** Faixa de linhas selecionada, ou null se forem colunas inteiras. */
   selectedRows(): [number, number] | null {
     if (this.sel.cols || this.sel.none) return null;
@@ -290,6 +303,7 @@ export class Grid {
     this.sel = { ...this.sel, none: true };
     this.headCell = null;
     this.render();
+    this.host.selection();
     this.host.status('');
   }
 
@@ -351,6 +365,7 @@ export class Grid {
   }
 
   private reportSelection(): void {
+    this.host.selection();
     const n = this.norm();
     if (this.sel.cols) this.host.status(`${n.c1 - n.c0 + 1} coluna(s) selecionada(s)`);
     else if (n.r0 !== n.r1 || n.c0 !== n.c1) this.host.status(`${n.r1 - n.r0 + 1} × ${n.c1 - n.c0 + 1} células`);

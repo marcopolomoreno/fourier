@@ -27,6 +27,28 @@ export interface Column {
   formula?: string;
   /** Como a planilha escreve os números; sem ele, automático. */
   format?: NumberFormat;
+  /** Estilo de células soltas, pelo índice da linha (só as que têm algum); vai para o PDF. */
+  styles?: Record<number, CellStyle>;
+}
+
+/** Estilo de uma célula: cor do texto (#rrggbb) e negrito. */
+export interface CellStyle { color?: string; bold?: boolean }
+
+/** Muda o estilo das linhas `r0`–`r1` de `c`: `null` tira a propriedade; sem nenhuma, a célula volta ao normal. */
+export function styleCells(c: Column, r0: number, r1: number, patch: { color?: string | null; bold?: boolean | null }): void {
+  for (let r = Math.max(0, r0); r <= r1; r++) {
+    const st: CellStyle = { ...c.styles?.[r] };
+    if (patch.color !== undefined) { if (patch.color === null) delete st.color; else st.color = patch.color; }
+    if (patch.bold !== undefined) { if (patch.bold) st.bold = true; else delete st.bold; }
+    if (st.color || st.bold) (c.styles ??= {})[r] = st;
+    else if (c.styles) delete c.styles[r];
+  }
+  if (c.styles && !Object.keys(c.styles).length) delete c.styles;
+}
+
+/** Tira o estilo das linhas `r0`–`r1` de `c`. */
+export function clearCellStyles(c: Column, r0: number, r1: number): void {
+  styleCells(c, r0, r1, { color: null, bold: null });
 }
 
 /** `source`: item de onde veio (planilha de resultados de uma FFT, histograma…); o explorador a põe sob ele. */

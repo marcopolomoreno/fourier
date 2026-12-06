@@ -31,7 +31,8 @@ const BOLD: Font = { ...FONT, bold: true };
 const SMALL: Font = { family: 'Arial', size: 10 };
 const HEAD_FILL = '#f9f9c5', LINE = '#9a9a9a', FRAME = '#000000', TEXT = '#000000', DIM = '#666666';
 
-interface Col { head: string[]; cells: string[]; left: boolean; w: number }
+interface Cell { t: string; color?: string; bold?: boolean }
+interface Col { head: string[]; cells: Cell[]; left: boolean; w: number }
 
 /** Colunas já com o texto de cada célula e a largura que o conteúdo pede. */
 function layoutColumns(sheet: Sheet, o: SheetPdfOptions, rows: number): { cols: Col[]; headLines: number } {
@@ -40,13 +41,16 @@ function layoutColumns(sheet: Sheet, o: SheetPdfOptions, rows: number): { cols: 
     // o nome curto (A, B…) só aparece quando a coluna não tem nome longo nem unidade
     const head = [c.longName.trim(), c.units.trim()].filter(Boolean);
     if (!head.length) head.push(c.name);
-    const cells: string[] = [];
+    const cells: Cell[] = [];
     let left = false;
     for (let r = 0; r < rows; r++) {
       const v = cell(c, r);
-      if (c.text?.[r] && Number.isNaN(v)) { cells.push(c.text[r]); left = true; } else cells.push(Number.isNaN(v) ? '' : o.format(v, c.format));
+      const st = c.styles?.[r];
+      const t = c.text?.[r] && Number.isNaN(v) ? c.text[r] : Number.isNaN(v) ? '' : o.format(v, c.format);
+      if (c.text?.[r] && Number.isNaN(v)) left = true;
+      cells.push({ t, ...(st?.color ? { color: st.color } : {}), ...(st?.bold ? { bold: true } : {}) });
     }
-    const w = Math.max(...head.map((h) => richWidth(probe, h, BOLD)), ...cells.map((t) => probe.measure(t, FONT)), 0);
+    const w = Math.max(...head.map((h) => richWidth(probe, h, BOLD)), ...cells.map((x) => probe.measure(x.t, x.bold ? BOLD : FONT)), 0);
     return { head, cells, left, w: Math.max(MIN_COL, Math.ceil(w) + 2 * PAD) };
   });
   return { cols, headLines: Math.max(1, ...cols.map((c) => c.head.length)) };
@@ -116,12 +120,14 @@ export function sheetToPdf(sheet: Sheet, o: SheetPdfOptions): PdfPainter {
         const top = y0 + headH + (r - r0) * ROW_H;
         if (o.rowNumbers) p.text(String(r + 1), x0 + rowNoW - PAD - p.measure(String(r + 1), FONT), baseline(top), FONT, DIM);
         group.forEach((ci, k) => {
-          const t = cols[ci].cells[r];
+          const { t, color, bold } = cols[ci].cells[r];
           if (!t) return;
-          const fits = p.measure(t, FONT) <= widths[k] - 2 * PAD;
+          const font = bold ? BOLD : FONT;
+          const tw = p.measure(t, font);
+          const fits = tw <= widths[k] - 2 * PAD;
           if (!fits) p.clip(xs[k], top, widths[k], ROW_H);
-          const tx = cols[ci].left || !fits ? xs[k] + PAD : xs[k] + widths[k] - PAD - p.measure(t, FONT);
-          p.text(t, tx, baseline(top), FONT, TEXT);
+          const tx = cols[ci].left || !fits ? xs[k] + PAD : xs[k] + widths[k] - PAD - tw;
+          p.text(t, tx, baseline(top), font, color ?? TEXT);
           if (!fits) p.unclip();
         });
       }

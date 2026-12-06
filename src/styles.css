@@ -71,6 +71,8 @@ button { font: inherit; color: inherit; }
 #toolbar #graph-bar .swatch { flex-direction: column; justify-content: center; gap: 1px; }
 #toolbar #graph-bar .swatch span { font-size: 13px; line-height: 13px; font-weight: 600; }
 #graph-bar .swatch i { display: block; width: 18px; height: 5px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); }
+#toolbar #graph-bar .bold-btn { min-width: 24px; padding: 0 3px; font-weight: 800; font-size: 13px; }
+#toolbar #graph-bar .bold-btn.on { background: #d6e4f7; border-color: #9db8dd; }
 #toolbar #graph-bar .font-step { min-width: 24px; padding: 0 3px; }
 #toolbar #graph-bar :disabled { opacity: .4; }
 #toolbar #graph-bar button:disabled:hover { border-color: transparent; background: transparent; }
