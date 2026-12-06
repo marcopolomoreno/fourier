@@ -46,6 +46,8 @@ export interface LayerGeom {
   legendRect: Rect | null;
   /** Pontos de cada curva em pixels (para achar a curva clicada). */
   seriesPx: Map<string, Float64Array>;
+  /** Retângulos das curvas em barras, para o clique em qualquer ponto de uma barra. */
+  seriesBars?: Map<string, Rect[]>;
   /** Eixo Y da direita, se a camada tem duplo eixo. */
   y2?: { range: [number, number]; fromPy: (py: number) => number; rect: Rect };
   /** Eixo X do topo; `linked` = calculado a partir do X de baixo (zoom não o altera). */
@@ -720,13 +722,16 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   // curvas (cada uma no seu par de eixos)
   const seriesPx = new Map<string, Float64Array>();
   const seriesT = new Map<string, ArrayLike<number>>();
+  const seriesBars = new Map<string, Rect[]>();
   p.clip(box.x - 0.5, box.y - 0.5, box.w + 1, box.h + 1);
   for (const s of layer.series) {
     if (!s.visible) continue;
     const d = resolve(s);
     if (!d) continue;
     const top = usesX2(layer, s) && !!sec.x2, right = usesY2(layer, s) && !!sec.y2;
-    seriesPx.set(s.id, drawSeries(p, s, d, (top ? mx2 : mx).to, (right ? my2 : my).to, top ? x2log : xlog, right ? y2log : ylog, box));
+    const bars: Rect[] = [];
+    seriesPx.set(s.id, drawSeries(p, s, d, (top ? mx2 : mx).to, (right ? my2 : my).to, top ? x2log : xlog, right ? y2log : ylog, box, bars));
+    if (bars.length) seriesBars.set(s.id, bars);
     if (s.trajectory) seriesT.set(s.id, timesOf(d));
   }
   p.unclip();
@@ -854,6 +859,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? xFont.title.size : xFont.ticks.size) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
     yAxisRect: { x: yTitleX - yFont.title.size, y: box.y, w: box.x + TICK - (yTitleX - yFont.title.size), h: box.h },
     legendRect, seriesPx, x2: x2geo, y2: y2geo, barRect,
+    ...(seriesBars.size ? { seriesBars } : {}),
     ...(seriesT.size ? { seriesT, timeBars } : {}),
     ...(map ? { zAt: (px: number, py: number) => valueAt(map, ...fromPx(px, py), layer.map!.smooth) } : {}),
   };
@@ -873,7 +879,7 @@ function drawPanelLabel(p: Painter, g: Graph, box: Rect, label: string, pl: Pane
 // ---------------------------------------------------------------- curvas
 
 function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => number, ty: (v: number) => number,
-  xlog: boolean, ylog: boolean, box: Rect): Float64Array {
+  xlog: boolean, ylog: boolean, box: Rect, bars: Rect[]): Float64Array {
   const n = Math.min(d.x.length, d.y.length);
   const pts = new Float64Array(2 * n);
   for (let i = 0; i < n; i++) {
@@ -884,7 +890,7 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
   }
   const t = s.trajectory ? timesOf(d) : null;
   const scale = t ? seriesScale(s, t) : null;
-  if (s.kind === 'bar') drawBars(p, s, d, tx, ty, xlog, ylog, box);
+  if (s.kind === 'bar') drawBars(p, s, d, tx, ty, xlog, ylog, box, bars);
   else if (s.kind !== 'scatter' && t && scale) drawTimeLine(p, pts, t, scale, s.lineWidth);
   else if (s.kind !== 'scatter') {
     p.polyline(decimate(pts, box), { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth), cap: s.lineStyle === 'dot' ? 'round' : 'butt' });
@@ -930,7 +936,7 @@ export function barWidth(x: ArrayLike<number>): number {
 
 /** Colunas de y = 0 (ou do pé do eixo, em escala log) até cada ponto, encostadas umas nas outras. */
 function drawBars(p: Painter, s: Series, d: SeriesData, tx: (v: number) => number, ty: (v: number) => number,
-  xlog: boolean, ylog: boolean, box: Rect): void {
+  xlog: boolean, ylog: boolean, box: Rect, drawn: Rect[]): void {
   const w = barWidth(d.x);
   const fill = s.fillColor ?? lighten(s.color);
   const stroke: Stroke = { color: s.color, width: Math.max(0.75, s.lineWidth * 0.7) };
@@ -939,7 +945,9 @@ function drawBars(p: Painter, s: Series, d: SeriesData, tx: (v: number) => numbe
     const x = d.x[i], y = d.y[i];
     if (!Number.isFinite(x) || !Number.isFinite(y) || (ylog && y <= 0) || (xlog && x - w / 2 <= 0)) continue;
     const x0 = tx(x - w / 2), x1 = tx(x + w / 2), yt = ty(y);
-    p.rect(Math.min(x0, x1), Math.min(yt, base), Math.abs(x1 - x0), Math.abs(base - yt), fill, stroke);
+    const r = { x: Math.min(x0, x1), y: Math.min(yt, base), w: Math.abs(x1 - x0), h: Math.abs(base - yt) };
+    p.rect(r.x, r.y, r.w, r.h, fill, stroke);
+    drawn.push(r);
   }
 }
 

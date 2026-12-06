@@ -7,7 +7,7 @@ import { inTauri, isMac, shortcut, WHERE } from './platform';
 import { dialogWindow } from './ui/dialogs';
 import { menuBar, type BarMenu } from './ui/menubar';
 import { matchesShortcut } from './ui/shortcuts';
-import { correlationCommand, descriptiveCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
+import { correlationCommand, descriptiveCommand, editHistogramCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
 import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
 
 export interface Command { id: string; text: string; accel?: string; run(app: App): void }
@@ -84,6 +84,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('fit-nl', 'Ajuste não linear…', (a) => void fitCommand(a, 'gauss'), 'CmdOrCtrl+Shift+L'),
     C('stats', 'Estatística descritiva', (a) => descriptiveCommand(a)),
     C('hist', 'Histograma…', (a) => void histogramCommand(a)),
+    C('hist-edit', 'Alterar histograma…', (a) => void editHistogramCommand(a)),
     C('pearson', 'Correlação de Pearson', (a) => pearsonCommand(a)),
     C('xcorr', 'Correlação cruzada…', (a) => void correlationCommand(a, false)),
     C('acorr', 'Autocorrelação…', (a) => void correlationCommand(a, true)),
@@ -110,7 +111,7 @@ export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'sparklines'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
-  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'pearson', 'xcorr', 'acorr', '-', 'fft'] },
+  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft'] },
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
 ];
 

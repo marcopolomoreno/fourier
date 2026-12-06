@@ -131,6 +131,17 @@ usuário pediu para abrir os projetos do outro programa (ver “Projetos de outr
   Cada coluna é desenhada contra o X dela, e as colunas X contra o número da linha; duplo clique faz
   o gráfico de linha. O traço é calculado em `plot/sparkline.ts` e posto em SVG por `ui/grid.ts`.
   Os sparklines de projetos `.opj`/`.opju` continuam de fora da importação.
+- (2026-12-05) Histograma pela largura do intervalo (pedido do usuário; `binsByWidth` em
+  `core/stats.ts`): sem “De”, os intervalos começam num múltiplo da largura; o último fica inteiro,
+  mesmo que passe de “Até”.
+- (2026-12-05) Alterar um histograma já criado (pedido do usuário): **Análise › Alterar
+  histograma…** ou botão direito no gráfico refaz no lugar a planilha, as barras e a gaussiana
+  (`core/histogram.ts`; campo opcional `Sheet.histogram`, a versão do `.fpj` continua 1). Os
+  criados antes são reconhecidos pelas colunas da planilha de resultados. Outros ajustes feitos
+  sobre o histograma não são refeitos.
+- (2026-12-05) **Duplo clique nas barras** de um histograma abre **Alterar histograma…** (pedido do
+  usuário). O clique em qualquer ponto de uma barra passa a ser reconhecido como a curva
+  (`seriesBars` em `plot/render.ts`); as propriedades da curva ficam no botão direito.
 - (2026-12-05) Formato dos números por coluna (pedido do usuário): casas decimais ou algarismos
   significativos, para uma ou várias colunas (`core/numformat.ts`; campo opcional `Column.format`, a
   versão do `.fpj` continua 1). Muda só o que a planilha mostra: edição, cópia, contas e gráficos

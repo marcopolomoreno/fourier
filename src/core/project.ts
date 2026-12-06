@@ -3,6 +3,7 @@
  * Sem DOM: a interface lê e altera este modelo.
  */
 import { compile } from './expr';
+import type { HistInfo } from './histogram';
 import type { NumberFormat } from './numformat';
 import type { Graph } from '../plot/model';
 
@@ -33,7 +34,11 @@ export interface Column {
  * `book`: pasta de planilhas (as abas de uma janela); sem ela, a planilha é uma pasta de uma aba só.
  * `bookName`: nome da pasta (guardado em todas as planilhas dela; vale o primeiro que existir).
  */
-export interface Sheet { kind: 'sheet'; id: string; name: string; columns: Column[]; source?: string; book?: string; bookName?: string; sparklines?: boolean }
+export interface Sheet {
+  kind: 'sheet'; id: string; name: string; columns: Column[]; source?: string; book?: string; bookName?: string; sparklines?: boolean;
+  /** Planilha de resultados de um histograma: o necessário para alterá-lo (ver histogram.ts). */
+  histogram?: HistInfo;
+}
 
 /** Minigráficos no cabeçalho: ligados, a não ser que o usuário os tenha desligado nesta planilha. */
 export const showsSparklines = (s: Sheet): boolean => s.sparklines !== false;

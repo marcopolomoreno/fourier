@@ -28,6 +28,7 @@ import {
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
+import { currentHistogram, editHistogramCommand } from './ui/analysis';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
 import { Grid } from './ui/grid';
@@ -1877,12 +1878,24 @@ export class App {
   private editHit(hit: GraphHit): void {
     if (hit.kind === 'text') void this.textDialog(hit.id);
     else if (hit.kind === 'axis') void this.axisDialog(hit.layer, hit.axis);
-    else if (hit.kind === 'series') void this.seriesDialog(hit.layer, hit.seriesId);
+    else if (hit.kind === 'series') {
+      const hist = this.histogramOfBars(hit.layer, hit.seriesId);
+      if (hist) void editHistogramCommand(this, hist.id);
+      else void this.seriesDialog(hit.layer, hit.seriesId);
+    }
     else if (hit.kind === 'legend') void this.legendDialog(hit.layer);
     else if (hit.kind === 'colorbar') void this.mapDialog(hit.layer);
     else if (hit.kind === 'timebar') void this.trajectoryDialog(hit.layer, hit.seriesId);
     else if (hit.kind === 'plot') this.rescale();
     else void this.graphDialog();
+  }
+
+  /** A planilha do histograma desenhado pela curva em barras `seriesId`; null se ela não é isso. */
+  private histogramOfBars(li: number, seriesId: string): Sheet | null {
+    const s = this.layerOf(li)?.series.find((q) => q.id === seriesId);
+    if (s?.kind !== 'bar' || !s.ref) return null;
+    const sheet = currentHistogram(this, s.ref.sheet);
+    return sheet && sheet.columns[1].id === s.ref.y ? sheet : null;
   }
 
   private graphMenu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void {
@@ -1896,6 +1909,9 @@ export class App {
         { separator: true, label: '' },
       );
     }
+    // sobre as barras de um histograma, ele; em outro ponto, o primeiro do gráfico
+    const hist = (hit.kind === 'series' ? this.histogramOfBars(hit.layer, hit.seriesId) : null) ?? currentHistogram(this);
+    if (hist) items.push({ label: 'Alterar histograma…', action: () => void editHistogramCommand(this, hist.id) }, { separator: true, label: '' });
     items.push({ label: 'Adicionar texto aqui…', action: () => void this.textDialog(null, at.fx, at.fy) }, { separator: true, label: '' });
     if (hit.kind === 'series' || hit.kind === 'timebar') {
       items.push({ label: 'Propriedades da curva…', action: () => void this.seriesDialog(hit.layer, hit.seriesId) });
@@ -2520,6 +2536,7 @@ export class App {
           { kind: 'check', key: 'errorBars', label: 'Mostrar barras de erro', value: s.errorBars },
           { kind: 'heading', label: 'Colunas (barras)' },
           { kind: 'color', key: 'fill', label: 'Preenchimento', value: s.fillColor ?? lighten(s.color) },
+          ...(s.ref && currentHistogram(this, s.ref.sheet) ? [{ kind: 'note', label: 'Largura e número de intervalos: duplo clique nas barras (ou botão direito › Alterar histograma…).' } as Field] : []),
         ];
         return !three ? fields : fields.filter((f) => !('key' in f && flat.includes(f.key)) && !(f.kind === 'heading' && f.label === 'Colunas (barras)'));
       },

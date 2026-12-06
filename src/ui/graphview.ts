@@ -236,6 +236,8 @@ export class GraphView {
           const d = distance(pts, x, y);
           if (d < bestD) { bestD = d; best = id; }
         }
+        // longe das linhas, vale a barra sob o mouse (a desenhada por último fica por cima)
+        if (!best) for (const [id, rects] of g.seriesBars ?? []) if (rects.some((r) => inside(r, x, y))) best = id;
         if (best) return { kind: 'series', layer: li, seriesId: best };
       }
       if (g.x2 && inside(g.x2.rect, x, y) && y < g.box.y + 3) return { kind: 'axis', layer: li, axis: 'x2' };

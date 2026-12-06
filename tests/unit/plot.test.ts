@@ -848,3 +848,24 @@ describe('fontes por grupo e por eixo', () => {
     expect(parseProject(serialize(p)).items.at(-1)).toMatchObject({ graph: { texts: [{ family: 'Courier New' }], layers: [{ yAxis: { tickFont: { bold: true } } }] } });
   });
 });
+
+describe('clique nas barras', () => {
+  test('cada barra fica registrada com o seu retângulo, de y = 0 até o valor', () => {
+    const g = lineGraph();
+    const s = g.layers[0].series[0];
+    Object.assign(s, { kind: 'bar', data: { x: [1, 2, 3], y: [4, 8, 2] } });
+    const [geo] = renderGraph(g, new SvgPainter(g.width, g.height), resolve);
+    const bars = geo.seriesBars!.get(s.id)!;
+    expect(bars).toHaveLength(3);
+    const [px, py] = geo.toPx(2, 8);
+    expect(bars[1].x + bars[1].w / 2).toBeCloseTo(px, 6);
+    expect(bars[1].y).toBeCloseTo(py, 6);
+    expect(bars[1].y + bars[1].h).toBeCloseTo(geo.toPx(2, 0)[1], 6);
+    expect(bars[0].x + bars[0].w).toBeCloseTo(bars[1].x, 6);
+  });
+
+  test('sem barras não há retângulos', () => {
+    const [geo] = renderGraph(lineGraph(), new SvgPainter(480, 360), resolve);
+    expect(geo.seriesBars).toBeUndefined();
+  });
+});

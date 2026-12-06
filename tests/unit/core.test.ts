@@ -10,7 +10,7 @@ import { importText, splitUnits } from '../../src/core/importer';
 import { evaluateFormula, explorerRows, graphSource, newProject, newSheet, bookTitle, refreshFormulas, sheetsInBook, type GraphItem, type ReportItem } from '../../src/core/project';
 import { defaultSeries, newGraph, newInset } from '../../src/plot/model';
 import { erf, erfc, faddeeva, lgamma, studentTwoTailed, voigtProfile } from '../../src/core/special';
-import { autocorrelation, crossCorrelation, descriptive, descriptiveTables, histogram, pearson } from '../../src/core/stats';
+import { autocorrelation, binsByWidth, crossCorrelation, descriptive, descriptiveTables, histogram, pearson } from '../../src/core/stats';
 import { joinTables, tableTsv } from '../../src/ui/report';
 
 /** Ruído pseudoaleatório reprodutível (gaussiano aproximado). */
@@ -353,6 +353,33 @@ describe('estatística', () => {
     const h = histogram([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.9], 4);
     expect(Array.from(h.counts)).toEqual([2, 2, 2, 2]);
     expect(h.binWidth).toBeCloseTo(0.975);
+  });
+  test('histograma pela largura: começa num múltiplo e o último intervalo fica inteiro', () => {
+    const data = [3, 480, 500, 990, 1700, 2100];
+    const p = binsByWidth(data, 500);
+    expect(p).toEqual({ bins: 5, range: [0, 2500] });
+    const h = histogram(data, p.bins, p.range);
+    expect(h.binWidth).toBe(500);
+    expect(Array.from(h.counts)).toEqual([2, 2, 0, 1, 1]);
+    // “De” e “Até” dados: o fim passa de “Até” para o intervalo não ficar pela metade
+    expect(binsByWidth(data, 1000, 0, 2500)).toEqual({ bins: 3, range: [0, 3000] });
+    expect(binsByWidth(data, 500, 0, 2000).bins).toBe(4);
+    expect(binsByWidth([-7, 12], 5)).toEqual({ bins: 5, range: [-10, 15] });
+    expect(binsByWidth([4, 4, 4], 2)).toEqual({ bins: 1, range: [4, 6] });
+  });
+  test('histograma pela largura: valores nas bordas não escorregam de intervalo', () => {
+    const data = [0.3, 0.4, 0.5, 0.6, 0.7];
+    const p = binsByWidth(data, 0.1);
+    expect(p.bins).toBe(4);
+    const h = histogram(data, p.bins, p.range);
+    expect(Array.from(h.counts)).toEqual([1, 1, 1, 2]);
+    expect(binsByWidth([0, 2.1], 0.7).bins).toBe(3);
+  });
+  test('histograma pela largura: pedidos impossíveis', () => {
+    expect(() => binsByWidth([1, 2], 0)).toThrow('maior que zero');
+    expect(() => binsByWidth([0, 1e6], 1)).toThrow('pequena demais');
+    expect(() => binsByWidth([1, 2], 1, 5)).toThrow('não há faixa');
+    expect(() => binsByWidth([], 1)).toThrow('não tem valores');
   });
 });
 

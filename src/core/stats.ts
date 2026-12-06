@@ -164,6 +164,28 @@ export function autocorrelation(a: ArrayLike<number>, opts: CorrOptions = {}): C
 
 export interface Histogram { centers: Float64Array; counts: Float64Array; edges: Float64Array; binWidth: number }
 
+/** Folga, em fração da largura, para um valor que cai na borda não escorregar pelo arredondamento. */
+const EDGE_SLACK = 1e-9;
+export const MAX_BINS = 10000;
+
+/**
+ * Número de intervalos e faixa para intervalos de largura `width`. Sem `from`, começam num múltiplo
+ * da largura; sem `to`, vão até o maior valor. O último fica inteiro, mesmo que passe de `to`.
+ */
+export function binsByWidth(values: ArrayLike<number>, width: number, from?: number, to?: number): { bins: number; range: [number, number] } {
+  if (!(width > 0 && Number.isFinite(width))) throw new Error('a largura do intervalo deve ser maior que zero');
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) { min = Math.min(min, values[i]); max = Math.max(max, values[i]); }
+  if (min > max) throw new Error('a coluna não tem valores');
+  const lo = from ?? Math.floor(min / width + EDGE_SLACK) * width;
+  const hi = to ?? max;
+  if (hi < lo || (to !== undefined && hi === lo)) throw new Error('não há faixa entre o começo e o fim dos intervalos');
+  const q = (hi - lo) / width;
+  const bins = Math.max(1, Math.ceil(q - EDGE_SLACK * Math.max(1, q)));
+  if (!(bins <= MAX_BINS)) throw new Error(`largura pequena demais: passaria de ${MAX_BINS} intervalos`);
+  return { bins, range: [lo, lo + bins * width] };
+}
+
 /** Histograma com `bins` intervalos iguais (padrão: regra de Sturges). */
 export function histogram(values: ArrayLike<number>, bins?: number, range?: [number, number]): Histogram {
   const v: number[] = [];
@@ -175,8 +197,8 @@ export function histogram(values: ArrayLike<number>, bins?: number, range?: [num
   const w = (hi - lo) / k;
   const counts = new Float64Array(k);
   for (const x of v) {
-    if (x < lo || x > hi) continue;
-    counts[Math.min(k - 1, Math.floor((x - lo) / w))]++;
+    if (x < lo - w * EDGE_SLACK || x > hi + w * EDGE_SLACK) continue;
+    counts[Math.max(0, Math.min(k - 1, Math.floor((x - lo) / w + EDGE_SLACK)))]++;
   }
   const edges = Float64Array.from({ length: k + 1 }, (_, i) => lo + i * w);
   const centers = Float64Array.from({ length: k }, (_, i) => lo + (i + 0.5) * w);
