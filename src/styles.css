@@ -105,6 +105,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 #explorer:focus .ex-item.active .ex-icon { color: #fff; }
 .ex-graph .ex-icon { color: #c2410c; }
 .ex-report .ex-icon { color: #4b7a2a; }
+.ex-matrix .ex-icon { color: #0f766e; }
 .ex-folder .ex-icon { position: relative; height: 16px; }
 .ex-folder .ex-icon::before { content: ''; position: absolute; left: 1px; top: 5px; width: 14px; height: 9px; border-radius: 2px; background: #d9a21b; }
 .ex-folder .ex-icon::after { content: ''; position: absolute; left: 1px; top: 3px; width: 6px; height: 3px; border-radius: 2px 2px 0 0; background: #d9a21b; }
@@ -143,6 +144,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .win-icon { color: var(--accent); width: 14px; text-align: center; }
 .win-graph .win-icon { color: #c2410c; }
 .win-report .win-icon { color: #4b7a2a; }
+.win-matrix .win-icon { color: #0f766e; }
 .win-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .win-btn { width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; position: relative; }
 .win-btn:hover { background: rgba(0, 0, 0, .1); }
@@ -183,6 +185,18 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .sheet-tab .tab-x:hover { opacity: 1; background: #c9332b; color: #fff; }
 .sheet-tab.add { font-weight: 600; font-size: 14px; padding: 1px 10px 3px; color: #555; }
 .sheet-tabs .tab-edit { flex: none; min-width: 60px; max-width: 220px; box-sizing: content-box; font: inherit; font-size: 12px; padding: 2px 6px; margin: 0 0 1px; border: 1px solid var(--accent); border-radius: 0 0 5px 5px; outline: none; background: #fff; color: #000; }
+/* janela de matriz: grade (ou imagem) em cima, abas embaixo; os números ou a imagem, à direita das abas */
+.win-body.matrix-win { display: flex; flex-direction: column; }
+.matrix-win > .grid, .matrix-win > .matrix-image { flex: 1; min-height: 0; min-width: 0; }
+.matrix-win > [hidden] { display: none; }
+.matrix-grid .gh-name { font-weight: 500; color: var(--muted); }
+.matrix-image { display: flex; align-items: center; justify-content: center; overflow: hidden; outline: none; background: #dfe2e6; }
+.matrix-image canvas { display: block; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.matrix-mode { flex: none; display: flex; margin: 0 0 3px auto; padding-left: 12px; }
+.matrix-mode button { font: inherit; font-size: 11px; padding: 2px 9px; border: 1px solid #c9ccd1; background: #f4f5f7; color: #444; cursor: default; }
+.matrix-mode button:first-child { border-radius: 4px 0 0 4px; }
+.matrix-mode button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+.matrix-mode button.on { background: #fff; color: #000; font-weight: 600; }
 .grid-scroll { flex: 1; overflow: auto; position: relative; }
 .grid-inner { position: relative; }
 .grid-head { position: sticky; top: 0; z-index: 3; background: var(--head); }
@@ -368,3 +382,8 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .ctx-item:hover:not(:disabled) { background: var(--accent); color: #fff; }
 .ctx-item:disabled { color: #aaa; }
 .ctx-sep { height: 1px; margin: 4px 6px; background: #ddd; }
+
+/* prévia da imagem importada (Arquivo ▸ Importar imagem) */
+.image-preview { margin-top: 8px; }
+.image-preview canvas { display: block; max-width: 100%; border: 1px solid #c8c8c8; image-rendering: pixelated; }
+.image-preview .form-note { margin-top: 4px; }

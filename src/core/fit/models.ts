@@ -15,6 +15,8 @@ export interface Model extends NonlinearSpec {
 
 const SQ2PI = Math.sqrt(2 * Math.PI);
 const FWHM_G = 2 * Math.sqrt(2 * Math.LN2);
+/** FWHM de um feixe gaussiano em unidades do raio w (1/e²): √(2 ln 2). */
+const FWHM_BEAM = Math.sqrt(2 * Math.LN2);
 
 function sorted(x: Float64Array, y: Float64Array) {
   const idx = Array.from(x.keys()).sort((a, b) => x[a] - x[b]);
@@ -57,6 +59,19 @@ export const MODELS: Model[] = [
     f: (x, p) => p[0] + p[1] * Math.exp(-((x - p[2]) ** 2) / (2 * p[3] * p[3])),
     guess(x, y) { const g = peakGuess(x, y); return [g.y0, g.h, g.xc, g.fwhm / FWHM_G]; },
     derived: derivedPeak((p) => p[1] * Math.abs(p[3]) * SQ2PI, (p) => FWHM_G * Math.abs(p[3]), (p) => p[1]),
+  },
+  {
+    id: 'beam',
+    model: 'Feixe gaussiano',
+    formula: 'y = y0 + A·exp(−2(x − xc)² / w²)   (w = raio em 1/e² da intensidade)',
+    names: ['y0', 'A', 'xc', 'w'],
+    f: (x, p) => p[0] + p[1] * Math.exp((-2 * (x - p[2]) ** 2) / (p[3] * p[3])),
+    guess(x, y) { const g = peakGuess(x, y); return [g.y0, g.h, g.xc, g.fwhm / FWHM_BEAM]; },
+    derived: (p, cov) => [
+      { name: 'Diâmetro 2w', ...propagate((q) => 2 * Math.abs(q[3]), p, cov) },
+      { name: 'FWHM', ...propagate((q) => FWHM_BEAM * Math.abs(q[3]), p, cov) },
+      { name: 'Altura', ...propagate((q) => q[1], p, cov) },
+    ],
   },
   {
     id: 'lorentz',

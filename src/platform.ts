@@ -18,8 +18,11 @@ const PROJECT_FILTER = [{ name: 'Projeto do Fourier', extensions: ['fpj'] }];
 const FOREIGN_FILTER = [{ name: 'Projeto de outro programa de análise de dados (.opj, .opju)', extensions: ['opj', 'opju'] }];
 const OPEN_FILTER = [...PROJECT_FILTER, ...FOREIGN_FILTER];
 // Importar aceita também projetos. No macOS vai sem filtro, para dados com qualquer extensão
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'webp'];
+const IMAGE_FILTER = [{ name: 'Imagem (.png, .jpg, .tif, .bmp)', extensions: IMAGE_EXT }];
 const DATA_FILTER = isMac ? [] : [
   { name: 'Dados em colunas (.txt, .csv, .dat)', extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },
+  ...IMAGE_FILTER,
   ...PROJECT_FILTER,
   ...FOREIGN_FILTER,
   { name: 'Todos os arquivos', extensions: ['*'] },
@@ -88,10 +91,18 @@ export async function pickOpenForeign(): Promise<string | null> {
 }
 
 export async function pickImport(): Promise<string[]> {
-  if (!inTauri) { const r = await chooseFile('.txt,.csv,.dat,.tsv,.prn,.asc,.fpj,.fpt,.opj,.opju,text/plain'); return r ? [r] : []; }
+  if (!inTauri) { const r = await chooseFile('.txt,.csv,.dat,.tsv,.prn,.asc,.fpj,.fpt,.opj,.opju,text/plain,image/*,.tif,.tiff'); return r ? [r] : []; }
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: true, directory: false, filters: DATA_FILTER });
   return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
+}
+
+/** Imagem para virar matriz (PNG, JPEG, TIFF, BMP…). */
+export async function pickImage(): Promise<string | null> {
+  if (!inTauri) return chooseFile('image/*,.tif,.tiff');
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const r = await open({ multiple: false, directory: false, filters: IMAGE_FILTER });
+  return typeof r === 'string' ? r : null;
 }
 
 export async function pickSaveProject(defaultPath: string): Promise<string | null> {

@@ -75,7 +75,9 @@ export class Grid {
   /** Minigráficos já calculados; esquecidos quando o app avisa que o projeto mudou (`setSheet`). */
   private sparks = new Map<Column, Spark | null>();
   private life = new AbortController();
-  private resize = new ResizeObserver(() => this.renderBody());
+  private resize = new ResizeObserver(() => this.renderVisible());
+  /** Colunas desenhadas no cabeçalho (só as visíveis e algumas de folga: matrizes têm centenas). */
+  private headCols: [number, number] = [0, 0];
 
   constructor(private root: HTMLElement, private host: GridHost) {
     root.classList.add('grid');
@@ -94,7 +96,7 @@ export class Grid {
     this.inner.append(this.head, this.rows, this.body);
     this.scroller.append(this.inner);
     root.append(this.scroller);
-    this.scroller.addEventListener('scroll', () => this.renderBody());
+    this.scroller.addEventListener('scroll', () => this.renderVisible());
     root.addEventListener('keydown', (e) => this.onKey(e));
     root.addEventListener('mousedown', (e) => this.onMouseDown(e));
     root.addEventListener('contextmenu', (e) => this.onContext(e));
@@ -140,10 +142,35 @@ export class Grid {
   private get nrows(): number { return this.sheet ? rowCount(this.sheet) : 0; }
   private get headH(): number { return ROW_H * HEAD_ROWS.length + (this.sheet && showsSparklines(this.sheet) ? SPARK_H : 0); }
 
+  /**
+   * Colunas que aparecem (mais duas de cada lado): só elas existem no DOM, como as linhas. Uma
+   * imagem importada como matriz tem centenas de colunas.
+   */
+  private visibleCols(): [number, number] {
+    const n = this.sheet?.columns.length ?? 0;
+    const left = this.scroller.scrollLeft, w = this.scroller.clientWidth || 2000;
+    const c0 = Math.max(0, Math.floor((left - ROW_HEAD_W) / COL_W) - 2);
+    const c1 = Math.min(n, Math.ceil((left + w - ROW_HEAD_W) / COL_W) + 2);
+    return [c0, Math.max(c0, c1)];
+  }
+
+  /** Depois de rolar ou mudar de tamanho: o cabeçalho só se mudaram as colunas visíveis. */
+  private renderVisible(): void {
+    const [c0, c1] = this.visibleCols();
+    if (c0 !== this.headCols[0] || c1 !== this.headCols[1]) this.renderHead();
+    this.renderBody();
+  }
+
   render(): void {
     this.closeEditor(false);
+    this.renderHead();
+    this.renderBody();
+  }
+
+  private renderHead(): void {
     const s = this.sheet;
     if (!s) { this.head.replaceChildren(); this.rows.replaceChildren(); this.body.replaceChildren(); return; }
+    const [c0, c1] = this.headCols = this.visibleCols();
     const width = ROW_HEAD_W + s.columns.length * COL_W;
     const rows = this.nrows + EXTRA_ROWS;
     this.inner.style.width = `${width}px`;
@@ -155,7 +182,8 @@ export class Grid {
       if (i === 0) { lab.classList.add('corner'); lab.title = 'Selecionar tudo'; lab.dataset.corner = '1'; }
       frag.append(lab);
     });
-    s.columns.forEach((c, j) => {
+    for (let j = c0; j < c1; j++) {
+      const c = s.columns[j];
       const x = ROW_HEAD_W + j * COL_W;
       const selCol = this.colSelected(j);
       HEAD_ROWS.forEach((h, i) => {
@@ -170,19 +198,19 @@ export class Grid {
         if (h.key === 'name' && c.format) d.title = `Mostra ${c.format.digits} ${c.format.kind === 'decimals' ? 'casa(s) decimal(is)' : 'algarismo(s) significativo(s)'}`;
         frag.append(d);
       });
-    });
-    if (showsSparklines(s)) this.renderSparks(s, frag);
+    }
+    if (showsSparklines(s)) this.renderSparks(s, frag, c0, c1);
     this.head.replaceChildren(frag);
     this.head.style.width = `${width}px`;
     this.head.style.height = `${this.headH}px`;
-    this.renderBody();
   }
 
   /** A linha dos minigráficos: cada coluna contra o X dela; as colunas X, contra o número da linha. */
-  private renderSparks(s: Sheet, frag: DocumentFragment): void {
+  private renderSparks(s: Sheet, frag: DocumentFragment, c0: number, c1: number): void {
     const y = ROW_H * HEAD_ROWS.length;
     frag.append(this.div('gh-label gh-spark-label', 'Minigráfico', 0, y, ROW_HEAD_W, SPARK_H));
-    s.columns.forEach((c, j) => {
+    s.columns.slice(c0, c1).forEach((c, i) => {
+      const j = c0 + i;
       const d = this.div(`gh-cell gh-spark${this.colSelected(j) ? ' sel' : ''}`, '', ROW_HEAD_W + j * COL_W, y, COL_W, SPARK_H);
       d.dataset.col = String(j);
       d.dataset.head = 'spark';
@@ -226,12 +254,14 @@ export class Grid {
     const last = Math.min(this.nrows + EXTRA_ROWS, Math.ceil((top + h) / ROW_H) + 2);
     const frag = document.createDocumentFragment();
     const rowHeads = document.createDocumentFragment();
+    const [c0, c1] = this.visibleCols();
     for (let r = first; r < last; r++) {
       const y = this.headH + r * ROW_H;
       const rh = this.div(`gr-head${this.rowSelected(r) ? ' sel' : ''}`, String(r + 1), 0, r * ROW_H, ROW_HEAD_W, ROW_H);
       rh.dataset.row = String(r);
       rowHeads.append(rh);
-      s.columns.forEach((c, j) => {
+      for (let j = c0; j < c1; j++) {
+        const c = s.columns[j];
         const v = cell(c, r);
         const text = c.text?.[r] && Number.isNaN(v) ? c.text[r] : formatValue(v, c.format);
         const inSel = this.inSel(r, j);
@@ -243,7 +273,7 @@ export class Grid {
         if (st?.color) d.style.color = st.color;
         if (st?.bold) d.style.fontWeight = '700';
         frag.append(d);
-      });
+      }
     }
     this.rows.replaceChildren(rowHeads);
     this.body.replaceChildren(frag);

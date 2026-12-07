@@ -34,7 +34,8 @@ export interface GraphViewHost {
   /** Clique (sem arrastar) numa curva: ela passa a ser a curva escolhida na barra de ferramentas. */
   pick(seriesId: string): void;
   /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
-  menu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void;
+  /** `data`: as coordenadas do clique nos eixos do painel (null fora dos painéis e no 3D). */
+  menu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number; data: { x: number; y: number } | null }): void;
   status(msg: string): void;
 }
 
@@ -89,7 +90,9 @@ export class GraphView {
       e.preventDefault();
       const [x, y] = this.local(e);
       const g = this.graph;
-      this.host.menu(e.clientX, e.clientY, this.hitTest(x, y), { fx: g ? x / g.width : 0, fy: g ? y / g.height : 0 });
+      const geo = this.geoms.find((gg) => inside(gg.box, x, y) && !gg.view3d);
+      const d = geo?.fromPx(x, y);
+      this.host.menu(e.clientX, e.clientY, this.hitTest(x, y), { fx: g ? x / g.width : 0, fy: g ? y / g.height : 0, data: d ? { x: d[0], y: d[1] } : null });
     });
     this.canvas.addEventListener('mouseleave', () => { this.host.status(''); this.hideReader(); });
   }

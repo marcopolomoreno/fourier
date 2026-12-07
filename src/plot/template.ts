@@ -87,6 +87,7 @@ export function makeTemplate(g: Graph, name: string, keep: TemplateKeep): GraphT
     pruneBands(l);
     if (l.map) {
       l.map.ref = { sheet: '', x: '', y: '', z: '' };
+      delete l.map.matrix;
       if (!keep.titles) l.map.bar.title = '';
       if (!keep.limits) l.map.min = l.map.max = null;
     }
@@ -334,6 +335,7 @@ function copyCurves(l: Layer, from: Layer, keep: TemplateKeep): void {
     const old = l.map;
     const next = structuredClone(from.map);
     next.ref = old.ref;
+    if (old.matrix) next.matrix = old.matrix; else delete next.matrix;
     if (!keep.limits) { next.min = old.min; next.max = old.max; if (next.scale === 'log' && ((next.min ?? 1) <= 0 || (next.max ?? 1) <= 0)) next.min = next.max = null; }
     if (!next.bar.title) next.bar.title = old.bar.title;
     l.map = next;

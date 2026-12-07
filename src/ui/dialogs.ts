@@ -263,12 +263,20 @@ function problem(fields: Field[], v: Values, validate?: (v: Values) => string | 
  * Formulário que decide uma ação (criar, calcular, exportar): Cancelar ou OK. `validate` devolve
  * uma mensagem de erro (a janela continua aberta) ou null.
  */
-export async function formDialog(title: string, fields: Field[], opts: { ok?: string; validate?: (v: Values) => string | null; extra?: HTMLElement; remember?: Remember } = {}): Promise<Values | null> {
+export async function formDialog(title: string, fields: Field[], opts: { ok?: string; validate?: (v: Values) => string | null; extra?: HTMLElement; remember?: Remember; onChange?: (v: Values) => void } = {}): Promise<Values | null> {
   const rem = opts.remember;
   const { root, values } = buildFields(rem ? recallFields(rem.id, fields, rem.keys) : fields);
   const err = el('p', 'form-error');
   if (opts.extra) root.append(opts.extra);
   root.append(err);
+  // `onChange`: a cada mudança de campo (e uma vez no começo), para quem mostra uma prévia
+  const onChange = opts.onChange;
+  if (onChange) {
+    const tell = () => onChange(values());
+    root.addEventListener('input', tell);
+    root.addEventListener('change', tell);
+    tell();
+  }
   const r = await dialogWindow(title, root, [{ label: 'Cancelar', value: 'cancel' }, { label: opts.ok ?? 'OK', value: 'ok', primary: true }], {
     onButton: (b) => {
       if (b !== 'ok') return true;

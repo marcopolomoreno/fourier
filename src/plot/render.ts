@@ -23,7 +23,8 @@ export interface SeriesData {
 }
 
 /** Colunas de um mapa de cor. */
-export interface MapData { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLike<number> }
+/** Colunas de um mapa de cor, ou a grade já montada (mapa de uma planilha-matriz). */
+export interface MapData { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLike<number>; grid?: MapGrid }
 
 export interface Resolver {
   (s: Series): SeriesData | null;
@@ -88,7 +89,7 @@ export function mapGrid(layer: Layer, resolve: Resolver): MapGrid | null {
   if (!d) return null;
   let g = grids.get(d);
   if (g === undefined) {
-    try { g = buildGrid(d.x, d.y, d.z); } catch { g = null; }
+    try { g = d.grid ?? buildGrid(d.x, d.y, d.z); } catch { g = null; }
     grids.set(d, g);
   }
   return g;

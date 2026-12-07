@@ -8,6 +8,7 @@ import { dialogWindow } from './ui/dialogs';
 import { menuBar, type BarMenu } from './ui/menubar';
 import { matchesShortcut } from './ui/shortcuts';
 import { correlationCommand, descriptiveCommand, editHistogramCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
+import { profileCommand } from './ui/imageimport';
 import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
 
 export interface Command { id: string; text: string; accel?: string; run(app: App): void }
@@ -20,6 +21,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('open', 'Abrir projeto…', (a) => void a.open(), 'CmdOrCtrl+O'),
     C('open-foreign', 'Abrir projeto de outro programa (.opj, .opju)…', (a) => void a.openForeign()),
     C('import', 'Importar dados (.txt, .csv)…', (a) => void a.importData(), 'CmdOrCtrl+I'),
+    C('import-image', 'Importar imagem como matriz (PNG, JPG, TIFF, BMP)…', (a) => void a.importImageCmd()),
     C('save', 'Salvar', (a) => void a.save(), 'CmdOrCtrl+S'),
     C('saveas', 'Salvar como…', (a) => void a.saveAs(), 'CmdOrCtrl+Shift+S'),
     C('export-png', 'Exportar gráfico como PNG…', (a) => void a.exportGraph('png'), 'CmdOrCtrl+E'),
@@ -54,6 +56,17 @@ export const COMMANDS: Record<string, Command[]> = {
     C('cell-color', 'Cor das células…', (a) => void a.cellColor()),
     C('cell-clear-style', 'Remover cor e negrito das células', (a) => a.clearCellStyle()),
     C('sparklines', 'Minigráficos nas colunas (liga/desliga)', (a) => a.toggleSparklines()),
+  ],
+  matrix: [
+    C('new-matrix', 'Nova matriz…', (a) => void a.newMatrixCmd()),
+    C('matrix-dims', 'Dimensões e coordenadas…', (a) => void a.matrixDims()),
+    C('matrix-view', 'Ver como imagem / ver os números', (a) => { const v = a.matrixView; if (v) v.setMode(v.mode === 'image' ? 'numbers' : 'image'); }),
+    C('matrix-transpose', 'Transpor', (a) => a.matrixReshape('transpose')),
+    C('matrix-flip-v', 'Espelhar de cima para baixo', (a) => a.matrixReshape('flip-v')),
+    C('matrix-flip-h', 'Espelhar da esquerda para a direita', (a) => a.matrixReshape('flip-h')),
+    C('matrix-to-sheet', 'Converter matriz em planilha (colunas)', (a) => a.matrixToSheet(false)),
+    C('matrix-to-xyz', 'Converter matriz em planilha X, Y, Z', (a) => a.matrixToSheet(true)),
+    C('sheet-to-matrix', 'Converter planilha em matriz', (a) => a.sheetToMatrix()),
   ],
   plot: [
     C('plot-scatter', 'Dispersão', (a) => a.plot('scatter')),
@@ -93,6 +106,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('xcorr', 'Correlação cruzada…', (a) => void correlationCommand(a, false)),
     C('acorr', 'Autocorrelação…', (a) => void correlationCommand(a, true)),
     C('fft', 'FFT…', (a) => void fftCommand(a)),
+    C('profile', 'Perfil (corte) do mapa de cor…', (a) => void profileCommand(a)),
   ],
   window: [
     C('win-tile', 'Lado a lado', (a) => a.tileWindows()),
@@ -111,11 +125,12 @@ export const commandById = (id: string) => ALL.find((c) => c.id === id);
  * A ordem dos menus, a mesma no menu nativo do macOS e na barra da página; `-` é um separador.
  */
 export const MENUS: { title: string; ids: string[] }[] = [
-  { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', 'export-sheet-pdf', '-', 'reset-prefs'] },
+  { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', 'import-image', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', 'export-sheet-pdf', '-', 'reset-prefs'] },
   { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'cell-bold', 'cell-color', 'cell-clear-style', '-', 'sparklines'] },
+  { title: 'Matriz', ids: ['new-matrix', '-', 'matrix-dims', 'matrix-view', '-', 'matrix-transpose', 'matrix-flip-v', 'matrix-flip-h', '-', 'matrix-to-sheet', 'matrix-to-xyz', 'sheet-to-matrix'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
-  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft'] },
+  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft', '-', 'profile'] },
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
 ];
 

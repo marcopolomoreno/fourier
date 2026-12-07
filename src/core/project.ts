@@ -6,6 +6,7 @@ import { compile } from './expr';
 import type { HistInfo } from './histogram';
 import type { NumberFormat } from './numformat';
 import type { Graph } from '../plot/model';
+import { newMatrixSheet, NEW_MATRIX_SIZE, type MatrixItem } from './matrix';
 
 /** Papel da coluna: X, Y, erro em X, erro em Y, rótulo ou desconsiderada. */
 export type Role = 'X' | 'Y' | 'xErr' | 'yErr' | 'L' | 'N';
@@ -74,7 +75,8 @@ export interface ReportTable { title?: string; header: string[]; rows: (string |
  */
 export interface ReportItem { kind: 'report'; id: string; name: string; title: string; notes: string[]; tables: ReportTable[]; source?: string; sideBySide?: boolean }
 
-export type Item = Sheet | GraphItem | ReportItem;
+export type { MatrixItem } from './matrix';
+export type Item = Sheet | GraphItem | ReportItem | MatrixItem;
 
 /** Janela interna aberta: item e geometria (px, na área de trabalho). */
 export interface WindowState { id: string; x: number; y: number; w: number; h: number }
@@ -119,6 +121,11 @@ export function newSheet(p: Project, name = 'Planilha', ncols = 2): Sheet {
   const s: Sheet = { kind: 'sheet', id: uid(p, 's'), name: uniqueName(p, name), columns: [] };
   for (let i = 0; i < ncols; i++) s.columns.push(newColumn(p, s, i === 0 ? 'X' : 'Y'));
   return s;
+}
+
+/** Matriz nova, com uma aba vazia. */
+export function newMatrix(p: Project, name = 'Matriz', rows = NEW_MATRIX_SIZE, cols = NEW_MATRIX_SIZE): MatrixItem {
+  return { kind: 'matrix', id: uid(p, 'm'), name: uniqueName(p, name), sheets: [newMatrixSheet(uid(p, 'n'), 'M1', rows, cols)] };
 }
 
 /** Pasta da planilha: as que têm o mesmo valor dividem a mesma janela, cada uma numa aba. */
@@ -328,10 +335,10 @@ export function findColumn(p: Project, sheetId: string, colId: string): Column |
   return findItem(p, sheetId, 'sheet')?.columns.find((c) => c.id === colId);
 }
 
-/** Planilha de onde vêm os dados do gráfico: a do primeiro mapa ou curva ligado a uma planilha que existe. */
+/** Planilha (ou matriz) de onde vêm os dados do gráfico: a do primeiro mapa ou curva ligado a uma que existe. */
 export function graphSource(p: Project, g: GraphItem): string | null {
   for (const l of [...g.graph.layers, ...(g.graph.insets ?? [])]) {
-    if (l.map && findItem(p, l.map.ref.sheet, 'sheet')) return l.map.ref.sheet;
+    if (l.map && findItem(p, l.map.ref.sheet, l.map.matrix ? 'matrix' : 'sheet')) return l.map.ref.sheet;
     for (const s of l.series) {
       if (s.ref && findItem(p, s.ref.sheet, 'sheet')) return s.ref.sheet;
     }

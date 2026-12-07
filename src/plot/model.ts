@@ -176,7 +176,10 @@ export interface InsetInfo {
  * `core/colormap.ts`). Os eixos da camada são os do mapa; curvas na mesma camada vão por cima.
  */
 export interface ColorMap {
+  /** Colunas X, Y, Z da planilha; num mapa de matriz, `sheet` é o id da matriz (x, y e z vazios). */
   ref: { sheet: string; x: string; y: string; z: string };
+  /** Mapa de uma matriz do projeto: a aba (id) dela; as coordenadas vêm da própria matriz. */
+  matrix?: { sheet: string };
   palette: PaletteName;
   reverse?: boolean;
   /** Faixa das cores; null = automática. */

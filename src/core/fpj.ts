@@ -1,13 +1,16 @@
 /**
  * Formato .fpj: JSON versionado do projeto. Células vazias (NaN) viram null no JSON.
  */
+import { matrixSheetFromJson, matrixValuesToJson } from './matrix';
 import type { Layout, Project, WindowState } from './project';
 
 export const FORMAT = 'fourier-project';
 export const VERSION = 1;
 
 export function serialize(p: Project): string {
-  return JSON.stringify({ format: FORMAT, version: VERSION, ...p }, (_k, v) => (typeof v === 'number' && !Number.isFinite(v) ? null : v));
+  // os valores das matrizes (Float64Array) vão como lista, com null nas vazias
+  return JSON.stringify({ format: FORMAT, version: VERSION, ...p }, (_k, v) => (
+    typeof v === 'number' && !Number.isFinite(v) ? null : v instanceof Float64Array ? matrixValuesToJson(v) : v));
 }
 
 export function parseProject(text: string): Project {
@@ -27,7 +30,12 @@ export function parseProject(text: string): Project {
     const ok = (w: WindowState) => typeof w?.id === 'string' && [w.x, w.y, w.w, w.h].every((v) => typeof v === 'number' && Number.isFinite(v));
     p.layout = { windows: l.windows.filter(ok), maximized: !!l.maximized };
   }
-  for (const it of p.items) {
+  for (const [i, it] of p.items.entries()) {
+    if (it.kind === 'matrix') {
+      const raw = (Array.isArray(it.sheets) ? it.sheets : []) as unknown as Record<string, unknown>[];
+      it.sheets = raw.map((m, k) => matrixSheetFromJson(m, `${it.id}.${k}`));
+      if (!it.sheets.length) throw new Error(`a matriz ${it.name ?? i + 1} do projeto está vazia`);
+    }
     if (it.kind === 'sheet') for (const c of it.columns) c.values = c.values.map((v) => (v === null ? NaN : v));
     if (it.kind === 'graph') {
       for (const l of [...it.graph.layers, ...(it.graph.insets ?? [])]) {

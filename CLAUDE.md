@@ -33,7 +33,7 @@ pasta do projeto (`origin/`) é só local.
 | D2 | **Motor de gráficos próprio**: o gráfico é um modelo (JSON) desenhado por um `Painter` com duas implementações, **Canvas 2D** (tela e PNG) e **SVG** (vetor) | Controle total do visual de publicação (ticks para dentro, caixa fechada, fontes serifadas) e exportação vetorial idêntica à tela | Plotly (pesado, cara de dashboard) |
 | D3 | **Numérica própria em TypeScript** (`src/core/`, sem DOM): mínimos quadrados por QR, Levenberg–Marquardt com erros dos parâmetros pela covariância, FFT radix-2 + Bluestein, estatística | Sem dependência pesada; testável em Node contra valores certificados (NIST StRD) | math.js / ml-levenberg-marquardt |
 | D4 | **Parser de expressões próprio** (`core/expr.ts`) que compila para função JS, sem `eval` | Fórmulas de coluna (`sin(A)*2`) e funções de ajuste do usuário (`y0 + A*exp(-x/t)`) com mensagens de erro em português | — |
-| D5 | Formato `.fpj` = **JSON versionado** (`{"format":"fourier-project","version":1,...}`): planilhas (colunas com papel X/Y/xErr/yErr/Rótulo, nome longo, unidade, comentário, fórmula) e gráficos (modelo do D2) | Texto, fácil de migrar e de comparar | — |
+| D5 | Formato `.fpj` = **JSON versionado** (`{"format":"fourier-project","version":1,...}`): planilhas (colunas com papel X/Y/xErr/yErr/Rótulo, nome longo, unidade, comentário, fórmula), matrizes (item `matrix`: abas com linhas × colunas de valores e as coordenadas x, y das bordas; pedido do usuário em 2026-12-07, para imagens) e gráficos (modelo do D2) | Texto, fácil de migrar e de comparar | — |
 | D6 | **Explorador do projeto** à esquerda e, à direita, uma **área de trabalho com janelas internas** (`ui/workspace.ts`): cada item abre numa janela que se move, redimensiona, maximiza e fecha; lado a lado e cascata; as janelas abertas são salvas no `.fpj` (campo opcional `layout`). Pedido do usuário em 2026-12-02 | Ver várias planilhas e gráficos ao mesmo tempo, como nos programas clássicos | Um item por vez (versão anterior); tela dividida |
 | D7 | Licença **GPL-3.0-or-later** (arquivo `LICENSE`), escolhida pelo usuário em 2026-12-03 | O leitor de `.opj` (`core/opj.ts`) segue a liborigin (GPL-3), que documenta o formato | Implementação própria por engenharia reversa (mais lenta, menos completa) |
 
@@ -51,6 +51,8 @@ src/
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
              colormap.ts (mapas de cor: grade, paletas, amostragem)
+             matrix.ts (matrizes: abas, coordenadas, grade do mapa, transpor, conversões)
+             image.ts (imagens: leitores de PNG e TIFF, intensidade, falsa cor, perfis)
              fit/linear.ts  fit/nonlinear.ts (LM)  fit/models.ts (funções prontas)
              project.ts (modelo)  fpj.ts (salvar/abrir)
              opj.ts (projetos .opj de outro programa: leitor de blocos, planilhas, gráficos, texto rico)
@@ -62,6 +64,7 @@ src/
              projection.ts + render3d.ts (vista 3D)  draw.ts (texto rico e símbolos)
              template.ts (modelos de gráfico: extrair, preencher, aplicar; arquivo .fpt)
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts
+             matrixview.ts (janela da matriz: números ou imagem)  imageimport.ts (imagem → matriz, perfis)
              dialogs.ts (janelas de opções móveis, com Aplicar)  formstate.ts e fontfields.ts (sem DOM)
              templates.ts (janelas dos modelos)  templatestore.ts (biblioteca do usuário)
              menubar.ts (barra de menus no Windows e na web)  shortcuts.ts (atalhos escritos; sem DOM)

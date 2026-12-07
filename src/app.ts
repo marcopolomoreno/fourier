@@ -1,5 +1,5 @@
 /**
- * O app: projeto aberto, explorador (planilhas, gráficos, relatórios), vista do item escolhido,
+ * O app: projeto aberto, explorador (planilhas, matrizes, gráficos, relatórios), vista do item escolhido,
  * arquivos, desfazer/refazer e os comandos de planilha e gráfico.
  */
 import { buildGrid, MAX_LEVELS, PALETTE_LABEL, type PaletteName } from './core/colormap';
@@ -10,7 +10,11 @@ import { readForeign } from './core/opju';
 import { decodeText, importText, splitUnits } from './core/importer';
 import { DIGIT_RANGE, type NumberFormat } from './core/numformat';
 import {
-  bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
+  coordsProblem, flipMatrix, matrixColumns as columnsOfMatrix, matrixTab, matrixTitle, matrixFromColumns, matrixToGrid, matrixToXYZ, resizeMatrix, transposeMatrix, MAX_MATRIX_CELLS,
+  type MatrixItem, type MatrixSheet,
+} from './core/matrix';
+import {
+  bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newMatrix, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { CanvasPainter } from './plot/canvas';
@@ -26,14 +30,17 @@ import { DEFAULT_SHEET_PDF, sheetToPdf } from './plot/sheetpdf';
 import { SvgPainter } from './plot/svg';
 import { applyDefaults, defaultTemplate } from './plot/template';
 import {
-  APP_NAME, askUnsaved, askYesNo, baseName, canSaveTo, closeWindow, copiesVector, copyImage, isMac, pickExport, pickImport, pickOpenForeign, pickOpenProject, shortcut,
+  APP_NAME, askUnsaved, askYesNo, baseName, canSaveTo, closeWindow, copiesVector, copyImage, isMac, pickExport, pickImage, pickImport, pickOpenForeign, pickOpenProject, shortcut,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
 import { currentHistogram, editHistogramCommand } from './ui/analysis';
+import { importImage, profileCommand } from './ui/imageimport';
+import { imageKind } from './core/image';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
 import { Grid, formatValue } from './ui/grid';
+import { MatrixView } from './ui/matrixview';
 import { GraphBar } from './ui/graphbar';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
@@ -50,7 +57,8 @@ interface TrajectoryChoice { x: string; y: string; z?: string; equal: boolean; s
 type View =
   | { kind: 'sheet'; grid: Grid; tabs: HTMLElement }
   | { kind: 'graph'; view: GraphView }
-  | { kind: 'report'; el: HTMLElement };
+  | { kind: 'report'; el: HTMLElement }
+  | { kind: 'matrix'; view: MatrixView };
 
 export class App {
   project: Project = newProject();
@@ -102,6 +110,11 @@ export class App {
   get item(): Item | undefined { return this.current ? this.project.items.find((i) => i.id === this.current) : undefined; }
   get sheet(): Sheet | undefined { const i = this.item; return i?.kind === 'sheet' ? i : undefined; }
   get graphItem(): GraphItem | undefined { const i = this.item; return i?.kind === 'graph' ? i : undefined; }
+  get matrix(): MatrixItem | undefined { const i = this.item; return i?.kind === 'matrix' ? i : undefined; }
+  /** Vista da matriz da janela ativa (a aba mostrada e a seleção estão nela). */
+  get matrixView(): MatrixView | undefined { const v = this.current ? this.views.get(this.current) : undefined; return v?.kind === 'matrix' ? v.view : undefined; }
+  /** Aba mostrada da matriz ativa. */
+  get matrixSheet(): MatrixSheet | undefined { return this.matrixView?.sheet ?? this.matrix?.sheets[0]; }
 
   /** Planilha da janela ativa (ou uma vazia, sem janela, se a ativa não for planilha). */
   get grid(): Grid {
@@ -169,6 +182,7 @@ export class App {
       if (v.kind === 'sheet' && it.kind === 'sheet') { v.grid.setSheet(it); this.renderTabs(id, v.tabs); }
       else if (v.kind === 'graph' && it.kind === 'graph') v.view.show(it.graph, this.resolver());
       else if (v.kind === 'report' && it.kind === 'report') renderReport(v.el, it);
+      else if (v.kind === 'matrix' && it.kind === 'matrix') v.view.setMatrix(it);
     }
     this.updateChrome();
     syncDialog();
@@ -197,6 +211,7 @@ export class App {
     this.current = id;
     this.refresh();
     if (this.item?.kind === 'sheet') this.grid.focus();
+    else this.matrixView?.focus();
   }
 
   /** Clique numa janela: só muda a ativa, sem redesenhar o conteúdo. */
@@ -220,7 +235,7 @@ export class App {
     if (sep) g.decimalComma = sep === ',';
   }
 
-  private add(item: Item, select = true): void {
+  add(item: Item, select = true): void {
     this.project.items.push(item);
     if (select) this.current = item.id;
   }
@@ -247,6 +262,7 @@ export class App {
     const size = it.kind === 'graph'
       ? { w: Math.round(it.graph.width * 1.1 + 40), h: Math.round(it.graph.height * 1.1 + 40) }
       : it.kind === 'sheet' ? { w: 600, h: 420 }
+      : it.kind === 'matrix' ? { w: 640, h: 460 }
       : this.reportSize(it, it.sideBySide ? 700 : 640);
     const body = this.workspace.open(id, it.kind, it.name, size, at);
     if (it.kind === 'sheet') {
@@ -276,6 +292,17 @@ export class App {
       });
       const v = this.views.get(id);
       if (v?.kind === 'graph') v.view.setReader(this.dataReader);
+    } else if (it.kind === 'matrix') {
+      this.views.set(id, {
+        kind: 'matrix',
+        view: new MatrixView(body, {
+          change: (fn) => { this.beginChange(); fn(); this.changed(); },
+          menu: (x, y) => this.matrixMenu(x, y),
+          newId: () => uid(this.project, 'n'),
+          status: (m) => this.status(m),
+          error: (m) => void showError(m),
+        }),
+      });
     } else {
       body.classList.add('report-view');
       this.views.set(id, { kind: 'report', el: body });
@@ -361,7 +388,7 @@ export class App {
   private dropWindow(id: string): void {
     const v = this.views.get(id);
     if (v?.kind === 'sheet') v.grid.dispose();
-    else if (v?.kind === 'graph') v.view.dispose();
+    else if (v?.kind === 'graph' || v?.kind === 'matrix') v.view.dispose();
     this.views.delete(id);
     this.workspace.close(id);
   }
@@ -537,7 +564,7 @@ export class App {
 
   private renderExplorer(): void {
     const frag = document.createDocumentFragment();
-    const icon = { sheet: '▦', graph: '◢', report: '≣' } as const;
+    const icon = { sheet: '▦', matrix: '▩', graph: '◢', report: '≣' } as const;
     const rows = explorerRows(this.project);
     // ao passar a outro item ativo, ele não fica escondido dentro de um item recolhido; recolher
     // depois, com ele ativo, é escolha do usuário e vale
@@ -575,7 +602,7 @@ export class App {
       row.append(caret, ic, nm);
       row.title = folder
         ? `Pasta de planilhas: as abas de uma janela${opened ? '' : ' (janela fechada: clique para abrir)'}`
-        : `${it!.kind === 'sheet' ? 'Planilha' : it!.kind === 'graph' ? 'Gráfico' : 'Relatório'}${opened ? '' : ' (janela fechada: clique para abrir)'}`;
+        : `${{ sheet: 'Planilha', matrix: 'Matriz', graph: 'Gráfico', report: 'Relatório' }[it!.kind]}${opened ? '' : ' (janela fechada: clique para abrir)'}`;
       // pasta: abre a aba que já está na janela (ou a primeira); item: ele mesmo
       const target = () => (folder ? folder.members.find((m) => this.workspace.has(m)) ?? folder.members[0] : id);
       row.addEventListener('mousedown', (e) => {
@@ -721,7 +748,12 @@ export class App {
       ...(sheet ? (fromTab ? [dupTab, dupWindow] : [dupWindow, dupTab]) : [dupWindow]),
       ...(this.inFolder(id) ? [{ label: 'Tirar da pasta', action: () => this.moveSheet(id, null) }] : []),
       ...(this.workspace.has(id) ? [{ label: 'Fechar janela', action: () => this.closeWindow(id) }] : [{ label: 'Abrir janela', action: () => this.select(id) }]),
-      ...(sheet ? [{ separator: true, label: '' }, { label: 'Exportar como PDF…', action: () => void this.exportSheetPdf(id) }] : []),
+      ...(sheet ? [{ separator: true, label: '' }, { label: 'Converter em matriz', action: () => { this.select(id); this.sheetToMatrix(); } }, { label: 'Exportar como PDF…', action: () => void this.exportSheetPdf(id) }] : []),
+      ...(kind === 'matrix' ? [
+        { separator: true, label: '' },
+        { label: 'Dimensões e coordenadas…', action: () => { this.select(id); void this.matrixDims(); } },
+        { label: 'Mapa de cor…', action: () => { this.select(id); void this.plotMap(); } },
+      ] : []),
       ...(kind === 'graph' ? [
         { separator: true, label: '' },
         { label: 'Salvar como modelo…', action: () => { this.select(id); void saveTemplateCommand(this); } },
@@ -827,7 +859,7 @@ export class App {
   async deleteItem(id: string): Promise<void> {
     const it = findItem(this.project, id);
     if (!it) return;
-    const used = it.kind === 'sheet' && this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.map?.ref.sheet === id || l.series.some((s) => s.ref?.sheet === id)));
+    const used = (it.kind === 'sheet' || it.kind === 'matrix') && this.project.items.some((g) => g.kind === 'graph' && allLayers(g.graph).some((l) => l.map?.ref.sheet === id || l.series.some((s) => s.ref?.sheet === id)));
     if (used && !(await askYesNo(`“${it.name}” é usada em gráficos; as curvas e os mapas dela vão sumir. Apagar mesmo assim?`))) return;
     this.beginChange();
     // aba aberta com outras na pasta: a janela passa a mostrar a vizinha em vez de fechar
@@ -837,7 +869,7 @@ export class App {
       if (sib && sib !== it) { this.swapWindow(id, sib.id); if (this.current === id) this.current = sib.id; }
     }
     this.project.items.splice(this.project.items.indexOf(it), 1);
-    if (it.kind === 'sheet') for (const g of this.project.items) if (g.kind === 'graph') for (const l of allLayers(g.graph)) { l.series = l.series.filter((s) => s.ref?.sheet !== id); pruneBands(l); if (l.map?.ref.sheet === id) delete l.map; }
+    if (it.kind === 'sheet' || it.kind === 'matrix') for (const g of this.project.items) if (g.kind === 'graph') for (const l of allLayers(g.graph)) { l.series = l.series.filter((s) => s.ref?.sheet !== id); pruneBands(l); if (l.map?.ref.sheet === id) delete l.map; }
     if (this.current === id) this.current = null; // a janela da frente que sobrar vira a ativa
     this.changed();
   }
@@ -995,6 +1027,21 @@ export class App {
     }
   }
 
+  /** Arquivo ▸ Importar imagem: a foto vira matriz de intensidade, mapa de cor e perfis. */
+  async importImageCmd(): Promise<void> {
+    const path = await pickImage();
+    if (path) await this.importImagePath(path, await readBytes(path).catch(async (e) => { await showError(`Não foi possível ler ${baseName(path)}:\n${(e as Error).message}`); return null; }));
+  }
+
+  private async importImagePath(path: string, bytes: Uint8Array | null): Promise<void> {
+    if (!bytes) return;
+    try {
+      await importImage(this, baseName(path), bytes);
+    } catch (e) {
+      await showError(`Não foi possível importar a imagem ${baseName(path)}:\n${(e as Error).message}`);
+    }
+  }
+
   async importData(): Promise<void> {
     const paths = await pickImport();
     // um projeto ou um modelo escolhido aqui é aberto, como se fosse arrastado para a janela
@@ -1008,16 +1055,19 @@ export class App {
   async importPaths(paths: string[]): Promise<void> {
     const texts: { path: string; bytes: Uint8Array }[] = [];
     let foreign: string | null = null;
+    const images: { path: string; bytes: Uint8Array }[] = [];
     for (const path of paths) {
       try {
         const bytes = await readBytes(path);
         if (opjKind(bytes)) foreign ??= path;
+        else if (imageKind(bytes)) images.push({ path, bytes });
         else texts.push({ path, bytes });
       } catch (e) {
         await showError(`Não foi possível importar ${baseName(path)}:\n${(e as Error).message}`);
       }
     }
     if (texts.length) await this.importTexts(texts);
+    for (const im of images) await this.importImagePath(im.path, im.bytes);
     if (foreign && (await this.confirmDiscard())) await this.openForeignPath(foreign);
   }
 
@@ -1430,13 +1480,19 @@ export class App {
     };
     // o mesmo objeto para o mesmo mapa: o desenho monta a grade uma vez só
     const maps = new Map<string, MapData | null>();
-    series.map = ({ ref }) => {
-      const key = [ref.sheet, ref.x, ref.y, ref.z].join(' ');
+    series.map = ({ ref, matrix }) => {
+      const key = [ref.sheet, ref.x, ref.y, ref.z, matrix?.sheet ?? ''].join(' ');
       let d = maps.get(key);
       if (d === undefined) {
-        const sheet = findItem(this.project, ref.sheet, 'sheet');
-        const [x, y, z] = [ref.x, ref.y, ref.z].map((id) => sheet?.columns.find((c) => c.id === id)?.values);
-        d = x && y && z ? { x, y, z } : null;
+        if (matrix) {
+          // matriz do projeto: a grade sai direto da aba, com as coordenadas dela
+          const m = matrixTab(findItem(this.project, ref.sheet, 'matrix'), matrix.sheet);
+          try { d = m ? { x: [], y: [], z: [], grid: matrixToGrid(m) } : null; } catch { d = null; }
+        } else {
+          const sheet = findItem(this.project, ref.sheet, 'sheet');
+          const [x, y, z] = [ref.x, ref.y, ref.z].map((id) => sheet?.columns.find((c) => c.id === id)?.values);
+          d = x && y && z ? { x, y, z } : null;
+        }
         maps.set(key, d);
       }
       return d;
@@ -1446,17 +1502,19 @@ export class App {
 
   // ============================================================ mapas de cor
 
-  /** Com um gráfico de mapa em foco, abre as cores dele; numa planilha, cria um mapa. */
+  /** Com um gráfico de mapa em foco, abre as cores dele; numa planilha ou matriz, cria um mapa. */
   async plotMap(): Promise<void> {
     const gi = this.graphItem;
     if (gi) {
       const li = allLayers(gi.graph).findIndex((l) => l.map);
       if (li >= 0) return this.mapDialog(li);
-      void showError('Este gráfico não é um mapa. Escolha uma planilha com colunas X, Y e Z.');
+      void showError('Este gráfico não é um mapa. Escolha uma planilha com colunas X, Y e Z, ou uma matriz.');
       return;
     }
+    const mx = this.matrix;
+    if (mx) return this.plotMatrixMap(mx, this.matrixSheet ?? mx.sheets[0]);
     const s = this.sheet;
-    if (!s || s.columns.length < 3) { void showError('O mapa precisa de uma planilha com três colunas: X, Y e Z.'); return; }
+    if (!s || s.columns.length < 3) { void showError('O mapa precisa de uma planilha com três colunas (X, Y e Z) ou de uma matriz (Matriz ▸ Converter planilha em matriz).'); return; }
     // três ou mais colunas selecionadas: as três primeiras; senão, as três primeiras com dados
     const picked = this.grid.selectedColumns();
     const filled = s.columns.filter((c) => c.values.some(Number.isFinite));
@@ -1478,13 +1536,23 @@ export class App {
     this.changed();
   }
 
+  /** Mapa de cor de uma aba da matriz, com as coordenadas dela; uma célula por ponto. */
+  private async plotMatrixMap(mx: MatrixItem, tab: MatrixSheet): Promise<void> {
+    const start: ColorMap = { ...newColorMap({ sheet: mx.id, x: '', y: '', z: '' }), matrix: { sheet: tab.id }, smooth: false };
+    const map = await this.askMap('Mapa de cor da matriz', mx, start);
+    if (!map) return;
+    this.beginChange();
+    this.add(this.matrixMapGraph(mx, matrixTab(mx, map.matrix!.sheet)!, map));
+    this.changed();
+  }
+
   async mapDialog(li: number): Promise<void> {
     const gid = this.graphItem?.id, first = this.layerOf(li);
     if (!gid || !first?.map) return;
-    if (!findItem(this.project, first.map.ref.sheet, 'sheet')) { void showError('A planilha dos dados deste mapa não existe mais.'); return; }
+    if (!this.mapSource(first.map)) { void showError(`${first.map.matrix ? 'A matriz' : 'A planilha'} dos dados deste mapa não existe mais.`); return; }
     const at = () => {
       const l = this.findLayer(gid, first.id)?.l;
-      const m = l?.map, s = m && findItem(this.project, m.ref.sheet, 'sheet');
+      const m = l?.map, s = m && this.mapSource(m);
       return l && m && s ? { l, m, s } : null;
     };
     await this.edit({
@@ -1494,6 +1562,13 @@ export class App {
       apply: (v) => {
         const { l, m: old, s } = at()!;
         const map = this.mapFrom(s, v);
+        if (s.kind === 'matrix') {
+          // outra aba: o título da barra que era o da aba antiga acompanha
+          const name = (id?: string) => { const t = matrixTab(s, id); return t ? matrixTitle(t) : ''; };
+          if (map.bar.title === name(old.matrix?.sheet)) map.bar.title = name(map.matrix?.sheet);
+          l.map = map;
+          return;
+        }
         // colunas trocadas: os títulos que ainda eram os das colunas antigas acompanham
         const title = (id: string) => { const c = s.columns.find((q) => q.id === id); return c ? columnTitle(c) : ''; };
         if (l.xAxis.title === title(old.ref.x)) l.xAxis.title = title(map.ref.x);
@@ -1504,8 +1579,13 @@ export class App {
     });
   }
 
-  /** Pergunta as colunas e as cores de um mapa novo. */
-  private async askMap(heading: string, s: Sheet, m: ColorMap): Promise<ColorMap | null> {
+  /** Planilha ou matriz de onde vêm os dados do mapa. */
+  private mapSource(m: ColorMap): Sheet | MatrixItem | undefined {
+    return m.matrix ? findItem(this.project, m.ref.sheet, 'matrix') : findItem(this.project, m.ref.sheet, 'sheet');
+  }
+
+  /** Pergunta as colunas (ou a aba da matriz) e as cores de um mapa novo. */
+  private async askMap(heading: string, s: Sheet | MatrixItem, m: ColorMap): Promise<ColorMap | null> {
     const v = await formDialog(heading, this.mapFields(s, m, true), {
       remember: { id: 'map', keys: ['palette', 'reverse', 'scale', 'levels', 'smooth', 'bar'] },
       validate: (vv) => this.mapProblem(s, vv),
@@ -1513,12 +1593,20 @@ export class App {
     return v && this.mapFrom(s, v);
   }
 
-  private mapFields(s: Sheet, m: ColorMap, creating: boolean): Field[] {
-    const columns = s.columns.map((c): [string, string] => [c.id, c.longName ? `${c.name} (${c.longName})` : c.name]);
+  private mapFields(s: Sheet | MatrixItem, m: ColorMap, creating: boolean): Field[] {
+    const data: Field[] = s.kind === 'matrix' ? [
+      { kind: 'select', key: 'tab', label: 'Aba da matriz', value: matrixTab(s, m.matrix?.sheet)?.id ?? s.sheets[0].id, options: s.sheets.map((t) => [t.id, `${t.name} (${t.rows} × ${t.cols})`]) },
+      { kind: 'note', label: 'As coordenadas x e y são as da matriz: mude-as em Matriz ▸ Dimensões e coordenadas.' },
+    ] : (() => {
+      const columns = s.columns.map((c): [string, string] => [c.id, c.longName ? `${c.name} (${c.longName})` : c.name]);
+      return [
+        { kind: 'select', key: 'x', label: 'X', value: m.ref.x, options: columns },
+        { kind: 'select', key: 'y', label: 'Y', value: m.ref.y, options: columns },
+        { kind: 'select', key: 'z', label: 'Z (cor)', value: m.ref.z, options: columns },
+      ] as Field[];
+    })();
     return [
-      { kind: 'select', key: 'x', label: 'X', value: m.ref.x, options: columns },
-      { kind: 'select', key: 'y', label: 'Y', value: m.ref.y, options: columns },
-      { kind: 'select', key: 'z', label: 'Z (cor)', value: m.ref.z, options: columns },
+      ...data,
       { kind: 'heading', label: 'Cores' },
       { kind: 'select', key: 'palette', label: 'Paleta', value: m.palette, options: Object.entries(PALETTE_LABEL) },
       { kind: 'check', key: 'reverse', label: 'Inverter a paleta', value: !!m.reverse },
@@ -1529,24 +1617,31 @@ export class App {
       { kind: 'select', key: 'smooth', label: 'Entre os pontos', value: m.smooth ? 'smooth' : 'cells', options: [['smooth', 'Cores interpoladas'], ['cells', 'Uma célula por ponto']] },
       { kind: 'heading', label: 'Barra de cores' },
       { kind: 'check', key: 'bar', label: 'Mostrar a barra de cores', value: m.bar.show },
-      { kind: 'text', key: 'barTitle', label: 'Título da barra', value: m.bar.title, hint: creating ? 'vazio = o nome da coluna Z' : 'vazio = sem título' },
+      { kind: 'text', key: 'barTitle', label: 'Título da barra', value: m.bar.title, hint: creating ? (s.kind === 'matrix' ? 'vazio = o nome da aba' : 'vazio = o nome da coluna Z') : 'vazio = sem título' },
     ];
   }
 
-  private mapProblem(s: Sheet, v: Values): string | null {
-    const values = (id: string) => s.columns.find((c) => c.id === id)?.values ?? [];
-    if (new Set([v.x, v.y, v.z]).size < 3) return 'Escolha três colunas diferentes.';
+  private mapProblem(s: Sheet | MatrixItem, v: Values): string | null {
+    if (s.kind === 'sheet' && new Set([v.x, v.y, v.z]).size < 3) return 'Escolha três colunas diferentes.';
     const min = v.min as number | null, max = v.max as number | null, n = v.levels as number | null;
     if (min !== null && max !== null && !(max > min)) return '“Z até” deve ser maior que “Z de”.';
     if (v.scale === 'log' && ((min !== null && min <= 0) || (max !== null && max <= 0))) return 'Na escala logarítmica os limites devem ser positivos.';
     if (n !== null && n !== 0 && !(Number.isInteger(n) && n >= 2 && n <= MAX_LEVELS)) return `Faixas de cor: de 2 a ${MAX_LEVELS}, ou vazio para contínuo.`;
-    try { buildGrid(values(String(v.x)), values(String(v.y)), values(String(v.z))); } catch (e) { return `Não dá para montar o mapa: ${(e as Error).message}.`; }
+    try {
+      if (s.kind === 'matrix') matrixToGrid(matrixTab(s, String(v.tab))!);
+      else {
+        const values = (id: string) => s.columns.find((c) => c.id === id)?.values ?? [];
+        buildGrid(values(String(v.x)), values(String(v.y)), values(String(v.z)));
+      }
+    } catch (e) { return `Não dá para montar o mapa: ${(e as Error).message}.`; }
     return null;
   }
 
-  private mapFrom(s: Sheet, v: Values): ColorMap {
+  private mapFrom(s: Sheet | MatrixItem, v: Values): ColorMap {
+    const matrix = s.kind === 'matrix';
     return {
-      ref: { sheet: s.id, x: String(v.x), y: String(v.y), z: String(v.z) },
+      ref: matrix ? { sheet: s.id, x: '', y: '', z: '' } : { sheet: s.id, x: String(v.x), y: String(v.y), z: String(v.z) },
+      ...(matrix ? { matrix: { sheet: String(v.tab) } } : {}),
       palette: v.palette as PaletteName,
       ...(v.reverse ? { reverse: true } : {}),
       min: v.min as number | null, max: v.max as number | null,
@@ -1555,6 +1650,171 @@ export class App {
       smooth: v.smooth === 'smooth',
       bar: { show: !!v.bar, title: String(v.barTitle).trim() },
     };
+  }
+
+  // ============================================================ matrizes
+
+  /**
+   * Gráfico do mapa de cor de uma aba de matriz: mesma escala em x e y (como uma imagem), títulos dos
+   * eixos com a unidade da matriz e o da barra com o que os valores são.
+   */
+  matrixMapGraph(mx: MatrixItem, m: MatrixSheet, map: ColorMap): GraphItem {
+    const g = newGraph(uid(this.project, 'l'));
+    const aspect = Math.abs(m.x2 - m.x1) / Math.max(1e-300, Math.abs(m.y2 - m.y1)) || m.cols / m.rows;
+    const h = Math.round(Math.min(760, Math.max(320, 130 + 470 / Math.max(0.3, aspect))));
+    Object.assign(g, { width: 640, height: h });
+    if (!map.bar.title) map.bar.title = matrixTitle(m);
+    const layer = g.layers[0];
+    setLayerMap(layer, map);
+    layer.equalScale = true;
+    const u = m.xyUnits ? ` (${m.xyUnits})` : '';
+    layer.xAxis.title = `x${u}`;
+    layer.yAxis.title = `y${u}`;
+    this.styleNewGraph(g);
+    return { kind: 'graph', id: uid(this.project, 'g'), name: uniqueName(this.project, mx.sheets.length > 1 ? `Mapa ${mx.name} ${m.name}` : `Mapa ${mx.name}`), graph: g };
+  }
+
+  /** Matriz ▸ Nova matriz: pergunta o tamanho e cria uma, vazia. */
+  async newMatrixCmd(): Promise<void> {
+    const v = await formDialog('Nova matriz', [
+      { kind: 'number', key: 'rows', label: 'Linhas', value: 32 },
+      { kind: 'number', key: 'cols', label: 'Colunas', value: 32 },
+    ], { remember: { id: 'new-matrix', keys: ['rows', 'cols'] }, validate: (q) => sizeProblem(q.rows, q.cols) });
+    if (!v) return;
+    this.beginChange();
+    this.add(newMatrix(this.project, 'Matriz', v.rows as number, v.cols as number));
+    this.changed();
+  }
+
+  /** A matriz ativa e a aba mostrada; sem matriz, avisa. */
+  private activeMatrix(): { mx: MatrixItem; m: MatrixSheet } | null {
+    const mx = this.matrix, m = this.matrixSheet;
+    if (!mx || !m) { void showError('Escolha uma matriz (por exemplo, de uma imagem importada).'); return null; }
+    return { mx, m };
+  }
+
+  /** Matriz ▸ Dimensões e coordenadas: linhas, colunas, x e y das bordas, nomes e unidades da aba. */
+  async matrixDims(): Promise<void> {
+    const a = this.activeMatrix();
+    if (!a) return;
+    const { mx } = a;
+    const tab = a.m.id;
+    const cur = () => matrixTab(findItem(this.project, mx.id, 'matrix'), tab);
+    await this.edit({
+      title: 'Dimensões e coordenadas', owner: mx.id,
+      fields: () => {
+        const m = cur();
+        return m ? [
+          { kind: 'note', label: `Aba ${m.name}. A linha 1 é a de cima; no mapa de cor ela fica no alto.` },
+          { kind: 'number', key: 'rows', label: 'Linhas', value: m.rows },
+          { kind: 'number', key: 'cols', label: 'Colunas', value: m.cols },
+          { kind: 'heading', label: 'Coordenadas' },
+          { kind: 'number', key: 'x1', label: 'x da primeira coluna', value: m.x1 },
+          { kind: 'number', key: 'x2', label: 'x da última coluna', value: m.x2 },
+          { kind: 'number', key: 'y1', label: 'y da linha de baixo (a última)', value: m.y1 },
+          { kind: 'number', key: 'y2', label: 'y da linha de cima (a primeira)', value: m.y2 },
+          { kind: 'text', key: 'xyUnits', label: 'Unidade de x e y', value: m.xyUnits },
+          { kind: 'heading', label: 'Valores' },
+          { kind: 'text', key: 'longName', label: 'O que são', value: m.longName, hint: 'título da barra de cores' },
+          { kind: 'text', key: 'units', label: 'Unidade', value: m.units },
+          { kind: 'text', key: 'comment', label: 'Comentário', value: m.comment },
+        ] as Field[] : null;
+      },
+      validate: (v) => sizeProblem(v.rows, v.cols) ?? coordsProblem({ x1: v.x1 as number, x2: v.x2 as number, y1: v.y1 as number, y2: v.y2 as number }, v.rows as number, v.cols as number),
+      apply: (v) => {
+        const m = cur()!;
+        const axis = (c: string, u: string) => `${c}${u ? ` (${u})` : ''}`;
+        const before = { x: axis('x', m.xyUnits), y: axis('y', m.xyUnits), bar: matrixTitle(m) };
+        if (v.rows !== m.rows || v.cols !== m.cols) resizeMatrix(m, v.rows as number, v.cols as number);
+        Object.assign(m, { x1: v.x1, x2: v.x2, y1: v.y1, y2: v.y2 });
+        for (const k of ['xyUnits', 'longName', 'units', 'comment'] as const) m[k] = String(v[k]).trim();
+        // nos mapas desta aba, os títulos que ainda eram os automáticos acompanham a unidade e o nome
+        for (const g of this.project.items) {
+          if (g.kind !== 'graph') continue;
+          for (const l of allLayers(g.graph)) {
+            if (l.map?.ref.sheet !== mx.id || matrixTab(findItem(this.project, mx.id, 'matrix'), l.map.matrix?.sheet) !== m) continue;
+            if (l.xAxis.title === before.x) l.xAxis.title = axis('x', m.xyUnits);
+            if (l.yAxis.title === before.y) l.yAxis.title = axis('y', m.xyUnits);
+            if (l.map.bar.title === before.bar) l.map.bar.title = matrixTitle(m);
+          }
+        }
+      },
+    });
+  }
+
+  /** Transpõe ou espelha a aba mostrada da matriz. */
+  matrixReshape(op: 'transpose' | 'flip-v' | 'flip-h'): void {
+    const a = this.activeMatrix();
+    if (!a) return;
+    this.beginChange();
+    const m = matrixTab(this.matrix, a.m.id)!;
+    if (op === 'transpose') transposeMatrix(m); else flipMatrix(m, op === 'flip-v' ? 'v' : 'h');
+    this.changed();
+  }
+
+  /** A aba mostrada da matriz numa planilha nova: as colunas como estão, ou três colunas X, Y, Z. */
+  matrixToSheet(xyz: boolean): void {
+    const a = this.activeMatrix();
+    if (!a) return;
+    const { mx, m } = a;
+    this.beginChange();
+    const s: Sheet = { kind: 'sheet', id: uid(this.project, 's'), name: uniqueName(this.project, `${mx.name} ${m.name}${xyz ? ' XYZ' : ''}`), columns: [], source: mx.id };
+    const u = m.xyUnits;
+    if (xyz) {
+      const d = matrixToXYZ(m);
+      const add = (role: Role, values: number[], longName: string, units: string) => { const c = newColumn(this.project, s, role, values); Object.assign(c, { longName, units }); s.columns.push(c); };
+      add('X', d.x, 'x', u);
+      add('Y', d.y, 'y', u);
+      add('Y', d.z, m.longName || 'z', m.units);
+    } else {
+      for (const values of columnsOfMatrix(m)) s.columns.push(newColumn(this.project, s, 'Y', values));
+      s.sparklines = false;
+      s.columns[0].comment = `Aba ${m.name} da matriz ${mx.name}: cada coluna da matriz é uma coluna; a linha 1 é a de cima.`;
+    }
+    this.add(s);
+    this.changed();
+    this.status(xyz ? `${s.columns[0].values.length} pontos (x, y, z) em ${s.name}` : `${m.cols} colunas em ${s.name}`);
+  }
+
+  /** A planilha ativa vira uma matriz: as colunas selecionadas (duas ou mais) ou todas, menos as de rótulo. */
+  sheetToMatrix(): void {
+    const s = this.sheet;
+    if (!s) { void showError('Escolha uma planilha para converter em matriz.'); return; }
+    const picked = this.grid.selectedColumns().filter((c) => c.role !== 'L');
+    const cols = (picked.length >= 2 ? picked : s.columns.filter((c) => c.role !== 'L')).map((c) => c.values);
+    const rows = Math.max(0, ...cols.map((c) => c.length));
+    if (!cols.length || !rows) { void showError('A planilha não tem valores para virar matriz.'); return; }
+    if (rows * cols.length > MAX_MATRIX_CELLS) { void showError(`A matriz teria ${rows} × ${cols.length} células; o limite é de 4 milhões.`); return; }
+    this.beginChange();
+    const mx = newMatrix(this.project, s.name);
+    mx.sheets = [matrixFromColumns(uid(this.project, 'n'), 'M1', cols)];
+    mx.source = s.id;
+    this.add(mx);
+    this.changed();
+  }
+
+  /** Menu das células de uma matriz. */
+  private matrixMenu(x: number, y: number): void {
+    const v = this.matrixView;
+    const image = v?.mode === 'image';
+    contextMenu(x, y, [
+      ...(!image ? [
+        { label: 'Copiar', action: () => void navigator.clipboard.writeText(v?.selectionText() ?? '') },
+        { label: 'Colar', action: () => void navigator.clipboard.readText().then((t) => t && v?.pasteText(t)) },
+        { label: 'Esvaziar células', action: () => v?.clear() },
+        { separator: true, label: '' },
+      ] : []),
+      { label: 'Dimensões e coordenadas…', action: () => void this.matrixDims() },
+      { label: 'Mapa de cor…', action: () => void this.plotMap() },
+      { label: image ? 'Ver os números' : 'Ver como imagem', action: () => v?.setMode(image ? 'numbers' : 'image') },
+      { separator: true, label: '' },
+      { label: 'Transpor', action: () => this.matrixReshape('transpose') },
+      { label: 'Espelhar de cima para baixo', action: () => this.matrixReshape('flip-v') },
+      { label: 'Espelhar da esquerda para a direita', action: () => this.matrixReshape('flip-h') },
+      { separator: true, label: '' },
+      { label: 'Converter em planilha (colunas)', action: () => this.matrixToSheet(false) },
+      { label: 'Converter em planilha X, Y, Z', action: () => this.matrixToSheet(true) },
+    ]);
   }
 
   // ============================================================ trajetórias
@@ -1994,7 +2254,7 @@ export class App {
     return sheet && sheet.columns[1].id === s.ref.y ? sheet : null;
   }
 
-  private graphMenu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number }): void {
+  private graphMenu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number; data?: { x: number; y: number } | null }): void {
     const items: MenuItem[] = [];
     if (hit.kind === 'text') {
       const id = hit.id;
@@ -2019,7 +2279,12 @@ export class App {
     }
     if ('layer' in hit && this.layerOf(hit.layer)?.map) {
       const li = hit.layer;
-      items.push({ label: 'Cores do mapa…', action: () => void this.mapDialog(li) }, { separator: true, label: '' });
+      const pt = at.data;
+      items.push(
+        { label: 'Cores do mapa…', action: () => void this.mapDialog(li) },
+        { label: pt ? 'Perfil por este ponto…' : 'Perfil do mapa…', action: () => void profileCommand(this, li, pt ?? undefined) },
+        { separator: true, label: '' },
+      );
     }
     if (hit.kind === 'axis') items.push({ label: `Eixo ${AXIS_NAME[hit.axis]}…`, action: () => void this.axisDialog(hit.layer, hit.axis) }, { separator: true, label: '' });
     if ('layer' in hit && this.graphItem && isInset(this.graphItem.graph, hit.layer)) {
@@ -2884,6 +3149,14 @@ export class App {
     this.add(item);
     return item;
   }
+}
+
+/** Problema no tamanho de uma matriz, ou null. */
+function sizeProblem(rows: unknown, cols: unknown): string | null {
+  const r = rows as number | null, c = cols as number | null;
+  if (r === null || c === null || !Number.isInteger(r) || !Number.isInteger(c) || r < 1 || c < 1) return 'Linhas e colunas: inteiros, 1 ou mais.';
+  if (r * c > MAX_MATRIX_CELLS) return `São ${r} × ${c} células; o limite é de 4 milhões.`;
+  return null;
 }
 
 function sepName(d: string): string {
