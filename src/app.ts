@@ -21,11 +21,12 @@ import {
 import { FRONT_VIEW, normalizeView, SIDE_VIEW, TOP_VIEW } from './plot/projection';
 import { renderGraph, type MapData, type Resolver } from './plot/render';
 import { PdfPainter } from './plot/pdf';
+import { EmfPainter } from './plot/emf';
 import { DEFAULT_SHEET_PDF, sheetToPdf } from './plot/sheetpdf';
 import { SvgPainter } from './plot/svg';
 import { applyDefaults, defaultTemplate } from './plot/template';
 import {
-  APP_NAME, askUnsaved, askYesNo, baseName, canSaveTo, closeWindow, pickExport, pickImport, pickOpenForeign, pickOpenProject, shortcut,
+  APP_NAME, askUnsaved, askYesNo, baseName, canSaveTo, closeWindow, copiesVector, copyImage, isMac, pickExport, pickImport, pickOpenForeign, pickOpenProject, shortcut,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
@@ -2056,7 +2057,7 @@ export class App {
 
   private exportItems(): MenuItem[] {
     return [
-      { label: 'Copiar imagem', action: () => void this.copyGraphImage() },
+      { label: 'Copiar gráfico', action: () => void this.copyGraphImage() },
       { label: 'Exportar PNG…', action: () => void this.exportGraph('png') },
       { label: 'Exportar SVG…', action: () => void this.exportGraph('svg') },
       { label: 'Exportar PDF…', action: () => void this.exportGraph('pdf') },
@@ -2713,12 +2714,16 @@ export class App {
 
   // ============================================================ exportação
 
-  private renderPng(g: Graph, scale: number): Promise<Blob> {
+  private renderCanvas(g: Graph, scale: number): HTMLCanvasElement {
     const c = document.createElement('canvas');
     c.width = Math.round(g.width * scale);
     c.height = Math.round(g.height * scale);
     renderGraph(g, new CanvasPainter(c.getContext('2d')!, g.width, g.height, scale), this.resolver());
-    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('falha ao gerar a imagem'))), 'image/png'));
+    return c;
+  }
+
+  private renderPng(g: Graph, scale: number): Promise<Blob> {
+    return pngOf(this.renderCanvas(g, scale));
   }
 
   async exportGraph(fmt: 'png' | 'svg' | 'pdf'): Promise<void> {
@@ -2778,15 +2783,35 @@ export class App {
     }
   }
 
+  /**
+   * Copia o gráfico ativo. No Mac vai em PDF (vetor: o Word, o PowerPoint e o Keynote colam sem
+   * perder resolução) e em PNG; no Windows e no navegador, só em PNG.
+   */
   async copyGraphImage(): Promise<void> {
     const gi = this.graphItem;
     if (!gi) return;
     try {
+      if (copiesVector) {
+        const canvas = this.renderCanvas(gi.graph, 3);
+        const png = new Uint8Array(await (await pngOf(canvas)).arrayBuffer());
+        if (isMac) {
+          const pdf = new PdfPainter(gi.graph.width, gi.graph.height);
+          renderGraph(gi.graph, pdf, this.resolver());
+          await copyImage(await pdf.toBytes(), png);
+          this.status('Gráfico copiado (vetor): cole no Word, no PowerPoint ou no Keynote');
+        } else {
+          const emf = new EmfPainter(gi.graph.width, gi.graph.height);
+          renderGraph(gi.graph, emf, this.resolver());
+          await copyImage(emf.toBytes(), png, dibOf(this.renderCanvas(gi.graph, 2)));
+          this.status('Gráfico copiado (vetor): cole no Word ou no PowerPoint');
+        }
+        return;
+      }
       // a imagem vai como promessa: o Safari só aceita se o item for criado no próprio clique
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': this.renderPng(gi.graph, 3) })]);
-      this.status('Imagem copiada');
+      this.status('Gráfico copiado (imagem)');
     } catch (e) {
-      await showError(`Não foi possível copiar a imagem:\n${(e as Error).message}`);
+      await showError(`Não foi possível copiar o gráfico:\n${(e as Error).message}`);
     }
   }
 
@@ -2836,4 +2861,32 @@ export class App {
 
 function sepName(d: string): string {
   return d === '\t' ? 'tabulação' : d === ';' ? 'ponto e vírgula' : d === ',' ? 'vírgula' : 'espaços';
+}
+
+function pngOf(c: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('falha ao gerar a imagem'))), 'image/png'));
+}
+
+/** Bitmap do Windows (CF_DIB): cabeçalho BITMAPINFOHEADER e pixels BGRA de 32 bits, de baixo para cima. */
+function dibOf(c: HTMLCanvasElement): Uint8Array {
+  const { width: w, height: h } = c;
+  const rgba = c.getContext('2d')!.getImageData(0, 0, w, h).data;
+  const out = new Uint8Array(40 + w * h * 4);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 40, true);
+  v.setInt32(4, w, true);
+  v.setInt32(8, h, true);
+  v.setUint16(12, 1, true);
+  v.setUint16(14, 32, true);
+  v.setUint32(20, w * h * 4, true);
+  for (let y = 0; y < h; y++) {
+    const src = (h - 1 - y) * w * 4, dst = 40 + y * w * 4;
+    for (let x = 0; x < w * 4; x += 4) {
+      out[dst + x] = rgba[src + x + 2];
+      out[dst + x + 1] = rgba[src + x + 1];
+      out[dst + x + 2] = rgba[src + x];
+      out[dst + x + 3] = 255;
+    }
+  }
+  return out;
 }

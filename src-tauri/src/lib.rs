@@ -62,6 +62,90 @@ fn write_templates(app: tauri::AppHandle, contents: String) -> Result<(), String
     write_atomic(&path.to_string_lossy(), contents.as_bytes())
 }
 
+/// Põe um gráfico na área de transferência. O corpo do pedido vem em binário: três partes, cada
+/// uma precedida do tamanho (u32, little-endian): o vetor (PDF no Mac, EMF no Windows), o PNG e,
+/// no Windows, o bitmap (DIB) para os programas que não aceitam nem vetor nem PNG.
+#[tauri::command]
+fn copy_image(window: tauri::WebviewWindow, request: tauri::ipc::Request) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+        return Err("imagem em formato inesperado".into());
+    };
+    let parts = split_parts(body).ok_or("imagem incompleta")?;
+    let [vector, png, dib] = parts;
+    copy_to_clipboard(&window, vector, png, dib)
+}
+
+/// As três partes de `copy_image`.
+fn split_parts(mut b: &[u8]) -> Option<[&[u8]; 3]> {
+    let mut out: [&[u8]; 3] = [&[], &[], &[]];
+    for part in out.iter_mut() {
+        let len = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
+        *part = b.get(4..4 + len)?;
+        b = &b[4 + len..];
+    }
+    Some(out)
+}
+
+#[cfg(target_os = "macos")]
+fn copy_to_clipboard(_window: &tauri::WebviewWindow, pdf: &[u8], png: &[u8], _dib: &[u8]) -> Result<(), String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePDF, NSPasteboardTypePNG};
+    use objc2_foundation::NSData;
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    let ok = unsafe {
+        board.setData_forType(Some(&NSData::with_bytes(pdf)), NSPasteboardTypePDF)
+            && board.setData_forType(Some(&NSData::with_bytes(png)), NSPasteboardTypePNG)
+    };
+    if ok { Ok(()) } else { Err("a área de transferência recusou a imagem".into()) }
+}
+
+#[cfg(windows)]
+fn copy_to_clipboard(window: &tauri::WebviewWindow, emf: &[u8], png: &[u8], dib: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::Graphics::Gdi::{DeleteEnhMetaFile, SetEnhMetaFileBits};
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::System::Ole::{CF_DIB, CF_ENHMETAFILE};
+
+    /// Cópia dos bytes num bloco de memória global (o sistema fica com ele se a área aceitar).
+    unsafe fn global(data: &[u8]) -> Option<*mut core::ffi::c_void> {
+        let h = GlobalAlloc(GMEM_MOVEABLE, data.len());
+        if h.is_null() { return None; }
+        let p = GlobalLock(h) as *mut u8;
+        if p.is_null() { GlobalFree(h); return None; }
+        core::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+        GlobalUnlock(h);
+        Some(h)
+    }
+
+    // a área de transferência precisa de um dono (a janela), senão SetClipboardData falha
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as *mut core::ffi::c_void;
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return Err("a área de transferência está ocupada por outro programa".into());
+        }
+        EmptyClipboard();
+        // primeiro o vetor: o Office escolhe o formato mais rico que encontrar
+        let meta = SetEnhMetaFileBits(emf.len() as u32, emf.as_ptr());
+        let vector_ok = !meta.is_null() && !SetClipboardData(CF_ENHMETAFILE as u32, meta).is_null();
+        if !meta.is_null() && !vector_ok { DeleteEnhMetaFile(meta); }
+        let name: Vec<u16> = "PNG".encode_utf16().chain(Some(0)).collect();
+        for (format, data) in [(RegisterClipboardFormatW(name.as_ptr()), png), (CF_DIB as u32, dib)] {
+            if data.is_empty() || format == 0 { continue; }
+            if let Some(h) = global(data) {
+                if SetClipboardData(format, h).is_null() { GlobalFree(h); }
+            }
+        }
+        CloseClipboard();
+        if vector_ok { Ok(()) } else { Err("a área de transferência recusou o gráfico em EMF".into()) }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn copy_to_clipboard(_window: &tauri::WebviewWindow, _vector: &[u8], _png: &[u8], _dib: &[u8]) -> Result<(), String> {
+    Err("cópia em vetor só no macOS e no Windows".into())
+}
+
 /// Devolve (e esvazia) a lista de arquivos abertos pelo sistema.
 #[tauri::command]
 fn take_opened_files(state: tauri::State<OpenedFiles>) -> Vec<String> {
@@ -73,7 +157,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(OpenedFiles::default())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file_bytes, write_text_file, write_file_bytes, take_opened_files, read_templates, write_templates])
+        .invoke_handler(tauri::generate_handler![read_file_bytes, write_text_file, write_file_bytes, take_opened_files, read_templates, write_templates, copy_image])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Fourier")
         .run(|app, event| {

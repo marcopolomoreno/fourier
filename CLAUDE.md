@@ -57,6 +57,7 @@ src/
              opju.ts (projetos .opju: fichas, FPC, LZ4; reaproveita o opj.ts)
   plot/      model.ts (modelo do gráfico)  scale.ts (ticks)  render.ts (desenha com um Painter)
              painter.ts + canvas.ts + svg.ts + pdf.ts (PDF vetorial, fontes padrão sem embutir)
+             emf.ts (EMF vetorial: o gráfico copiado no Windows, para colar no Office)
              png.ts (imagem dos mapas de cor no SVG)  trajectory.ts (trajetórias)
              projection.ts + render3d.ts (vista 3D)  draw.ts (texto rico e símbolos)
              template.ts (modelos de gráfico: extrair, preencher, aplicar; arquivo .fpt)

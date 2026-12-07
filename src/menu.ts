@@ -80,7 +80,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('legend', 'Legenda…', (a) => void a.legendDialog(0)),
     C('page', 'Página e fontes…', (a) => void a.graphDialog()),
     C('panels', 'Painéis e rótulos…', (a) => void a.panelsDialog()),
-    C('copy-image', 'Copiar imagem do gráfico', (a) => void a.copyGraphImage(), 'CmdOrCtrl+Shift+K'),
+    C('copy-image', 'Copiar gráfico', (a) => void a.copyGraphImage(), 'CmdOrCtrl+Shift+K'),
   ],
   analysis: [
     C('fit-line', 'Ajuste linear…', (a) => void fitCommand(a, 'line'), 'CmdOrCtrl+L'),
@@ -139,6 +139,28 @@ export async function installMenus(app: App): Promise<void> {
   if (inTauri && isMac) await installNativeMenu(app);
   else installPageMenu(app);
   installKeyboard(app);
+  installGraphCopy(app);
+}
+
+/**
+ * ⌘C (Ctrl+C) com um gráfico na frente copia o gráfico, como nos programas clássicos. Fica de
+ * fora quando há um campo em foco ou texto selecionado: aí ⌘C copia o texto, como sempre.
+ */
+function installGraphCopy(app: App): void {
+  const takes = () => {
+    if (!app.graphItem) return false;
+    const a = document.activeElement;
+    if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement || (a as HTMLElement | null)?.isContentEditable) return false;
+    const sel = window.getSelection();
+    return !sel || sel.isCollapsed;
+  };
+  // o WebKit só habilita Editar ▸ Copiar sem texto selecionado se o beforecopy for cancelado
+  document.addEventListener('beforecopy', (e) => { if (takes()) e.preventDefault(); });
+  document.addEventListener('copy', (e) => {
+    if (!takes()) return;
+    e.preventDefault();
+    void app.copyGraphImage();
+  });
 }
 
 /** No Windows e no navegador, os menus ficam numa barra no alto da página. */

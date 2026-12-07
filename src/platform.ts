@@ -2,7 +2,7 @@
  * Ponte com o Tauri (arquivos, diálogos, janela). Fora do Tauri (Vite no navegador, usado para
  * mexer na interface) os arquivos são escolhidos pelo navegador e salvos como download.
  */
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri, type InvokeArgs } from '@tauri-apps/api/core';
 import { shortcutText, type Where } from './ui/shortcuts';
 import { addFile, canWriteTo, chooseFile, downloadPath, pickOpenWeb, pickSaveWeb, readWeb, writeWeb } from './webfiles';
 
@@ -28,7 +28,7 @@ const DATA_FILTER = isMac ? [] : [
 // ---------------------------------------------------------------- arquivos
 
 /** O Rust devolve os erros como texto; aqui eles viram `Error`, como no resto do código. */
-async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function native<T>(command: string, args?: InvokeArgs): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (e) {
@@ -49,6 +49,23 @@ export async function writeText(path: string, contents: string): Promise<void> {
 export async function writeBytes(path: string, contents: Uint8Array): Promise<void> {
   if (!inTauri) return writeWeb(path, contents);
   await native('write_file_bytes', { path, contents: Array.from(contents) });
+}
+
+/** O gráfico vai para a área de transferência em vetor? No app: PDF no Mac, EMF no Windows. */
+export const copiesVector = inTauri && (isMac || /^Win/.test(navigator.platform));
+
+/**
+ * Gráfico na área de transferência: o vetor (PDF no Mac, EMF no Windows), o PNG e, no Windows, um
+ * bitmap (DIB) para os programas que não aceitam nem vetor nem PNG. Vai em binário: cada parte
+ * precedida do tamanho (u32).
+ */
+export async function copyImage(vector: Uint8Array, png: Uint8Array, dib: Uint8Array = new Uint8Array(0)): Promise<void> {
+  const parts = [vector, png, dib];
+  const body = new Uint8Array(parts.reduce((n, p) => n + 4 + p.length, 0));
+  const view = new DataView(body.buffer);
+  let o = 0;
+  for (const p of parts) { view.setUint32(o, p.length, true); body.set(p, o + 4); o += 4 + p.length; }
+  await native('copy_image', body);
 }
 
 /** Salvar grava no mesmo arquivo? No navegador, só onde ele deixa; senão, é "Salvar como". */
