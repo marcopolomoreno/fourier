@@ -264,6 +264,7 @@ export class App {
         view: new GraphView(body, {
           zoom: (li, xr, yr, y2, x2) => this.zoom(li, xr, yr, y2, x2),
           moveLegend: (li, fx, fy) => this.moveLegend(li, fx, fy),
+          resizeLegend: (li, fx, fy, size) => this.resizeLegend(li, fx, fy, size),
           moveInset: (li, box) => this.moveInset(li, box),
           moveText: (id, fx, fy) => this.moveText(id, fx, fy),
           rotate: (li, az, el) => this.rotateView(li, az, el),
@@ -1956,6 +1957,17 @@ export class App {
     this.beginChange();
     l.legend.x = fx;
     l.legend.y = fy;
+    this.changed();
+  }
+
+  /** Legenda redimensionada pelos cantos: muda a fonte dela (o bloco acompanha) e o canto de cima à esquerda. */
+  resizeLegend(li: number, fx: number, fy: number, size: number): void {
+    const l = this.layerOf(li);
+    if (!l) return;
+    this.beginChange();
+    l.legend.x = fx;
+    l.legend.y = fy;
+    l.legend.font = { ...l.legend.font, size };
     this.changed();
   }
 

@@ -1,12 +1,12 @@
 /**
  * Tela do gráfico: desenha num canvas (ajustado à área disponível) e trata o mouse: zoom por
- * retângulo, arrastar a legenda, duplo clique para editar eixos, curvas e legenda.
+ * retângulo, arrastar a legenda (e mudar o tamanho dela pelos cantos), duplo clique para editar eixos, curvas e legenda.
  */
 import { CanvasPainter } from '../plot/canvas';
 import type { Painter } from '../plot/painter';
-import { allLayers, type Graph } from '../plot/model';
+import { allLayers, textFont, type Graph, type Legend } from '../plot/model';
 import { dragView } from '../plot/projection';
-import { noteLayout, renderGraph, type LayerGeom, type Rect, type Resolver } from '../plot/render';
+import { legendResize, noteLayout, renderGraph, type Corner, type LayerGeom, type Rect, type Resolver } from '../plot/render';
 import { localNumber } from './prefs';
 
 export type GraphHit =
@@ -22,6 +22,8 @@ export type GraphHit =
 export interface GraphViewHost {
   zoom(layer: number, x: [number, number], y: [number, number], y2?: [number, number], x2?: [number, number]): void;
   moveLegend(layer: number, fx: number, fy: number): void;
+  /** Legenda redimensionada: novo canto (fração dos eixos) e tamanho da fonte dela (px). */
+  resizeLegend(layer: number, fx: number, fy: number, size: number): void;
   /** Novo retângulo (fração da página) do gráfico inserido `layer`. */
   moveInset(layer: number, box: { x: number; y: number; w: number; h: number }): void;
   /** Nova âncora (fração da página) do texto livre `id`. */
@@ -47,7 +49,12 @@ export class GraphView {
   private geoms: LayerGeom[] = [];
   private painter: Painter | null = null;
   private scale = 1;
-  private drag: null | { kind: 'zoom' | 'legend' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string; /** Curva sob o mouse ao apertar. */ series?: string; x0: number; y0: number; ox?: number; oy?: number } = null;
+  private drag: null | {
+    kind: 'zoom' | 'legend' | 'legend-size' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string;
+    /** Curva sob o mouse ao apertar. */ series?: string; x0: number; y0: number; ox?: number; oy?: number;
+    /** Legenda: canto puxado, retângulo e fonte de partida, e como ela estava (para desfazer o desenho ao vivo). */
+    corner?: Corner; rect?: Rect; size0?: number; saved?: Legend;
+  } = null;
 
   /** Leitor de dados: uma bolinha segue o mouse e gruda no ponto mais próximo de uma curva. */
   private reader = false;
@@ -268,6 +275,19 @@ export class GraphView {
     return dragView(d.ox!, d.oy!, (x - d.x0) * this.scale, (y - d.y0) * this.scale);
   }
 
+  /** Canto de uma legenda sob o mouse (puxá-lo muda o tamanho dela). */
+  private legendHandle(x: number, y: number): { layer: number; corner: Corner } | null {
+    for (let li = this.geoms.length - 1; li >= 0; li--) {
+      const r = this.geoms[li].legendRect;
+      if (!r) continue;
+      const m = Math.min(6, r.w / 4, r.h / 4);
+      const left = Math.abs(x - r.x) <= m, right = Math.abs(x - r.x - r.w) <= m;
+      const top = Math.abs(y - r.y) <= m, bottom = Math.abs(y - r.y - r.h) <= m;
+      if ((left || right) && (top || bottom)) return { layer: li, corner: `${top ? 'n' : 's'}${left ? 'w' : 'e'}` as Corner };
+    }
+    return null;
+  }
+
   /** Borda (mover) ou canto de baixo à direita (redimensionar) de um gráfico inserido sob o mouse. */
   private insetHandle(x: number, y: number): { layer: number; kind: 'inset-move' | 'inset-size' } | null {
     const n = this.graph?.layers.length ?? 0;
@@ -284,6 +304,15 @@ export class GraphView {
   private onDown(e: MouseEvent): void {
     if (e.button !== 0) return;
     const [x, y] = this.local(e);
+    const corner = this.legendHandle(x, y);
+    const layer = corner && this.graph ? allLayers(this.graph)[corner.layer] : undefined;
+    if (corner && layer) {
+      const rect = this.geoms[corner.layer].legendRect!;
+      const saved = { ...layer.legend };
+      this.drag = { kind: 'legend-size', layer: corner.layer, x0: x, y0: y, corner: corner.corner, rect, saved, size0: textFont(this.graph!, 'legend', saved.font).size };
+      e.preventDefault();
+      return;
+    }
     const handle = this.insetHandle(x, y);
     if (handle) {
       const b = this.geoms[handle.layer].box;
@@ -332,6 +361,16 @@ export class GraphView {
       this.draw();
       this.canvas.style.cursor = 'grabbing';
       this.host.status(viewText(v));
+    } else if (this.drag?.kind === 'legend-size') {
+      // a fonte muda ao vivo; o modelo só muda de vez (com desfazer) ao soltar
+      const d = this.drag, legend = allLayers(this.graph)[d.layer]?.legend;
+      if (!legend) return;
+      const n = legendResize(d.rect!, d.corner!, x - d.x0, y - d.y0, d.size0!);
+      const b = this.geoms[d.layer].box;
+      Object.assign(legend, { x: (n.x - b.x) / b.w, y: (n.y - b.y) / b.h, font: { ...d.saved!.font, size: n.size } });
+      this.draw();
+      this.canvas.style.cursor = cornerCursor(d.corner!);
+      this.host.status(`Fonte da legenda: ${localNumber(String(n.size))} px`);
     } else if (this.drag?.kind === 'text') {
       const r = this.noteRect(this.drag.id!);
       this.canvas.style.cursor = 'move';
@@ -378,6 +417,8 @@ export class GraphView {
         const extra = (z !== undefined && Number.isFinite(z) ? `   z = ${fmt(z)}` : '') + (g.x2 ? `   x₂ = ${fmt(g.x2.fromPx(x))}` : '') + (g.y2 ? `   y₂ = ${fmt(g.y2.fromPy(y))}` : '');
         this.host.status(`x = ${fmt(dx)}   y = ${fmt(dy)}${extra}${this.timeAt(g, x, y)}`);
       } else this.host.status('');
+      const corner = this.legendHandle(x, y);
+      if (corner) { this.canvas.style.cursor = cornerCursor(corner.corner); return; }
       const hit = this.hitTest(x, y);
       const handle = this.insetHandle(x, y);
       if (handle) { this.canvas.style.cursor = handle.kind === 'inset-move' ? 'move' : 'nwse-resize'; return; }
@@ -398,6 +439,17 @@ export class GraphView {
       if (!g || !t || (Math.abs(x - d.x0) < 2 && Math.abs(y - d.y0) < 2)) return;
       // a âncora anda o mesmo que o mouse, mantida dentro da página
       this.host.moveText(t.id, Math.max(0, Math.min(1, t.x + (x - d.x0) / g.width)), Math.max(0, Math.min(1, t.y + (y - d.y0) / g.height)));
+      return;
+    }
+    if (d.kind === 'legend-size') {
+      const legend = this.graph && allLayers(this.graph)[d.layer]?.legend;
+      if (!legend) return;
+      const now = { x: legend.x, y: legend.y, size: legend.font?.size };
+      // volta ao que era e entrega a mudança ao app, que a grava com desfazer
+      for (const k of Object.keys(legend) as (keyof Legend)[]) delete legend[k];
+      Object.assign(legend, d.saved);
+      if (now.size !== undefined && now.x !== null && now.y !== null && now.size !== d.size0) this.host.resizeLegend(d.layer, now.x, now.y, now.size);
+      else this.draw();
       return;
     }
     const geo = this.geoms[d.layer];
@@ -452,6 +504,8 @@ function distance(pts: Float64Array, x: number, y: number): number {
   }
   return best;
 }
+
+const cornerCursor = (c: Corner) => (c === 'nw' || c === 'se' ? 'nwse-resize' : 'nesw-resize');
 
 const viewText = (v: { azimuth: number; elevation: number }) => `azimute ${Math.round(v.azimuth)}°, elevação ${Math.round(v.elevation)}°`;
 

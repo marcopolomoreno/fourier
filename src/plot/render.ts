@@ -981,12 +981,30 @@ function decimate(pts: Float64Array, box: Rect): Float64Array {
 
 // ---------------------------------------------------------------- legenda
 
+export type Corner = 'nw' | 'ne' | 'sw' | 'se';
+
+/**
+ * Legenda redimensionada pelo canto `corner`, arrastado (dx, dy) px: o canto oposto fica no lugar e
+ * tudo cresce na mesma proporção (o bloco é medido pela fonte), então muda só o tamanho da fonte.
+ * O fator sai da projeção do arrasto na diagonal do bloco; a fonte fica entre 4 e 72 px, de meio em meio.
+ */
+export function legendResize(r: Rect, corner: Corner, dx: number, dy: number, size0: number): { x: number; y: number; size: number } {
+  const sx = corner === 'ne' || corner === 'se' ? 1 : -1, sy = corner === 'sw' || corner === 'se' ? 1 : -1;
+  const k0 = 1 + (sx * dx * r.w + sy * dy * r.h) / (r.w * r.w + r.h * r.h);
+  const size = Math.max(4, Math.min(72, Math.round(size0 * k0 * 2) / 2));
+  const k = size / size0;
+  return { x: sx > 0 ? r.x : r.x + r.w - k * r.w, y: sy > 0 ? r.y : r.y + r.h - k * r.h, size };
+}
+
 function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Resolver): Rect | null {
   const series = layer.series.filter((s) => s.visible && s.name && resolve(s));
   const bands = (layer.bands ?? []).filter((b) => b.visible && b.name && bandEdges(layer, b, resolve));
   const items: (Series | Band)[] = [...bands, ...series];
   if (items.length === 0) return null;
   const font = textFont(g, 'legend', layer.legend.font);
+  // símbolos na proporção da fonte própria da legenda (crescem junto quando ela é redimensionada)
+  const grow = font.size / textFont(g, 'legend').size;
+  const symbol = (s: Series) => Math.min(s.symbolSize * grow, font.size * 0.8);
   const row = font.size * 1.45;
   const sample = font.size * 2.2;
   const pad = font.size * 0.45;
@@ -1016,13 +1034,13 @@ function drawLegend(p: Painter, g: Graph, layer: Layer, box: Rect, resolve: Reso
       // colorida pelo tempo: a amostra percorre a paleta
       const color = (u: number) => hex(scale.table[Math.round(u * (scale.table.length - 1))]);
       if (s.kind !== 'scatter') for (let k = 0; k < 6; k++) p.polyline([x0 + (sample * k) / 6, cy, x0 + (sample * (k + 1)) / 6, cy], { color: color((k + 0.5) / 6), width: s.lineWidth });
-      if (s.kind !== 'line') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, Math.min(s.symbolSize, font.size * 0.8), color(0.5), s.symbolFill === 'solid');
+      if (s.kind !== 'line') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, symbol(s), color(0.5), s.symbolFill === 'solid');
       drawRich(p, s.name, x1 + pad, cy, font, BLACK, 'left', 'middle');
       return;
     }
     if (s.kind === 'bar') p.rect(x0 + sample * 0.2, cy - font.size * 0.4, sample * 0.6, font.size * 0.8, s.fillColor ?? lighten(s.color), { color: s.color, width: 0.8 });
     else if (s.kind !== 'scatter') p.polyline([x0, cy, x1, cy], { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth) });
-    if (s.kind === 'scatter' || s.kind === 'linesymbol') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, Math.min(s.symbolSize, font.size * 0.8), s.color, s.symbolFill === 'solid');
+    if (s.kind === 'scatter' || s.kind === 'linesymbol') drawSymbol(p, s.symbol, (x0 + x1) / 2, cy, symbol(s), s.color, s.symbolFill === 'solid');
     drawRich(p, s.name, x1 + pad, cy, font, BLACK, 'left', 'middle');
   });
   return { x, y, w, h };
