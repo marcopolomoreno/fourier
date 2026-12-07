@@ -2,7 +2,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { OpjError, opjKind, opjToProject, readOpj, richFromOpj, splitComment } from '../../src/core/opj';
-import type { GraphItem, ReportItem, Sheet } from '../../src/core/project';
+import { readForeign } from '../../src/core/opju';
+import { matrixToGrid } from '../../src/core/matrix';
+import type { GraphItem, MatrixItem, ReportItem, Sheet } from '../../src/core/project';
 
 // ---------------------------------------------------------------- arquivo sintético
 
@@ -398,6 +400,136 @@ describe('gráficos de .opj', () => {
 });
 
 // ---------------------------------------------------------------- arquivos reais (opcional)
+
+// ---------------------------------------------------------------- matrizes sintéticas
+
+/** Camada de uma janela de matriz: colunas em 0x2b, linhas em 0x52, nome da aba em 0xd2 e as coordenadas (anotações X1…Y2, em texto). */
+function matrixLayer(rows: number, cols: number, name: string, c: { x1: number; x2: number; y1: number; y2: number }): number[] {
+  const h = header(0x100, (v, b) => { v.setUint16(0x2b, cols, true); v.setUint16(0x52, rows, true); putStr(b, 0xd2, name); });
+  const coord = (n: string, x: number) => {
+    const ah = header(0x46 + 42, (_v, b) => putStr(b, 0x46, n));
+    return [...block(ah), ...block(enc.encode(`${x}\0`)), ...END, ...END];
+  };
+  return [...block(h), ...coord('X1', c.x1), ...coord('X2', c.x2), ...coord('Y1', c.y1), ...coord('Y2', c.y2), ...END, ...END, ...END, ...END, ...END, ...END];
+}
+
+function matrixWindow(name: string, label: string, layers: number[][]): number[] {
+  const h = header(0xc3 + enc.encode(label).length + 1, (_v, b) => { putStr(b, 0x02, name); putStr(b, 0xc3, label); });
+  return [...block(h), ...layers.flat(), ...END];
+}
+
+/**
+ * Matriz MBook1 com duas abas de 2 × 3. Aba 1: linha 1 = 1 2 3 em y = −1, linha 2 = 4 5 6 em y = 1,
+ * x de 0 a 10. Aba 2 (inteiros): coordenadas ao contrário (Y1 = 5 > Y2 = 1, X1 = 3 > X2 = 1).
+ */
+const matrixSample = (graph: number[] = [], dims = { r: 2, c: 3 }) => opj(
+  [
+    numericColumn('MBook1', [1, 2, 3, 4, 5, 6]),
+    typedColumn('MBook1@2', 0x6801, 4, 0, 6, (v, o, i) => v.setInt32(o, 10 * (i + 1), true)),
+  ],
+  [
+    matrixWindow('MBook1', 'Feixe', [
+      matrixLayer(dims.r, dims.c, 'Intensidade', { x1: 0, x2: 10, y1: -1, y2: 1 }),
+      matrixLayer(2, 3, 'Fundo', { x1: 3, x2: 1, y1: 5, y2: 1 }),
+    ]),
+    graph,
+  ],
+);
+
+describe('matrizes de .opj', () => {
+  test('lê valores, linhas, colunas, nome das abas e coordenadas', () => {
+    const f = readOpj(matrixSample());
+    expect(f.warnings).toEqual([]);
+    expect(f.matrices).toHaveLength(1);
+    const m = f.matrices[0];
+    expect([m.name, m.label]).toEqual(['MBook1', 'Feixe']);
+    expect(m.sheets[0]).toEqual({ name: 'Intensidade', values: [1, 2, 3, 4, 5, 6], rows: 2, cols: 3, x1: 0, x2: 10, y1: -1, y2: 1 });
+    expect(m.sheets[1]).toMatchObject({ name: 'Fundo', values: [10, 20, 30, 40, 50, 60], rows: 2, cols: 3, x1: 3, x2: 1, y1: 5, y2: 1 });
+  });
+
+  test('vira matriz do Fourier: a linha de maior y em cima, x crescente', () => {
+    const p = opjToProject(readOpj(matrixSample()), 'm.opj');
+    const mx = p.items.find((i): i is MatrixItem => i.kind === 'matrix')!;
+    expect(mx.name).toBe('Feixe');
+    const [a, b] = mx.sheets;
+    // Y1 < Y2: a linha 1 do arquivo (y = −1) fica embaixo
+    expect(a).toMatchObject({ name: 'Intensidade', rows: 2, cols: 3, x1: 0, x2: 10, y1: -1, y2: 1 });
+    expect([...a.values]).toEqual([4, 5, 6, 1, 2, 3]);
+    // cada valor continua no mesmo (x, y): no mapa, y = −1 tem 1 2 3
+    const g = matrixToGrid(a);
+    expect([...g.y]).toEqual([-1, 1]);
+    expect([...g.z]).toEqual([1, 2, 3, 4, 5, 6]);
+    // Y1 > Y2: a linha 1 (y = 5) já é a de cima; X1 > X2: as colunas se invertem
+    expect(b).toMatchObject({ name: 'Fundo', x1: 1, x2: 3, y1: 1, y2: 5 });
+    expect([...b.values]).toEqual([30, 20, 10, 60, 50, 40]);
+    const r = p.items.find((i): i is ReportItem => i.kind === 'report')!;
+    expect(r.tables.find((t) => t.title === 'Matrizes importadas')?.rows).toEqual([['Feixe › Intensidade', 2, 3], ['Feixe › Fundo', 2, 3]]);
+    expect(r.notes.join(' ')).not.toMatch(/não importadas/);
+  });
+
+  test('dimensões que não batem com os valores: um quadrado ou uma coluna, com aviso', () => {
+    const f = readOpj(matrixSample([], { r: 4, c: 4 }));
+    expect(f.matrices[0].sheets[0].rows).toBe(0);
+    const p = opjToProject(f, 'm.opj');
+    const mx = p.items.find((i): i is MatrixItem => i.kind === 'matrix')!;
+    expect([mx.sheets[0].rows, mx.sheets[0].cols]).toEqual([6, 1]);
+    expect(p.items.find((i): i is ReportItem => i.kind === 'report')!.notes.join(' ')).toMatch(/linhas e colunas de Feixe Intensidade/);
+  });
+
+  test('imagem e contorno de uma matriz viram o mapa de cor da camada, ligado à aba', () => {
+    const graph = graphWindow('Graph1', [{ rect: FRAME, x: [0, 10, 2], y: [-1, 1, 0.5], curves: [graphCurve(226, 1, 0)] }]);
+    const p = opjToProject(readOpj(matrixSample(graph)), 'm.opj');
+    const mx = p.items.find((i): i is MatrixItem => i.kind === 'matrix')!;
+    const l = p.items.find((i): i is GraphItem => i.kind === 'graph')!.graph.layers[0];
+    expect(l.series).toEqual([]);
+    expect(l.map).toMatchObject({ ref: { sheet: mx.id, x: '', y: '', z: '' }, matrix: { sheet: mx.sheets[0].id }, levels: 10 });
+    expect(l.xAxis).toMatchObject({ min: 0, max: 10 });
+    const image = graphWindow('Graph1', [{ rect: FRAME, x: [1, 3, 1], y: [1, 5, 1], curves: [graphCurve(220, 2, 0)] }]);
+    const p2 = opjToProject(readOpj(matrixSample(image)), 'm.opj');
+    const mx2 = p2.items.find((i): i is MatrixItem => i.kind === 'matrix')!;
+    const l2 = p2.items.find((i): i is GraphItem => i.kind === 'graph')!.graph.layers[0];
+    expect(l2.map).toMatchObject({ matrix: { sheet: mx2.sheets[1].id }, levels: 0, smooth: false });
+    expect(p2.items.find((i): i is ReportItem => i.kind === 'report')!.notes.join(' ')).not.toMatch(/ficaram de fora/);
+  });
+});
+
+/**
+ * Arquivos de teste do Altaxo com matrizes (fora do git; só para conferência local):
+ * `OPJ_ALTAXO=/caminho/TestFiles npm test`. Os valores esperados são os dos testes do Altaxo.
+ */
+const altaxo = process.env.OPJ_ALTAXO;
+
+describe.skipIf(!altaxo)('matrizes de arquivos reais (acervo do Altaxo)', () => {
+  const read = (n: string) => readForeign(new Uint8Array(readFileSync(join(altaxo!, n))));
+  test.each(['opj', 'opju'])('Matrix137x179.%s: dimensões, coordenadas e valores', (ext) => {
+    const f = read(`Matrix137x179.${ext}`);
+    expect(f.warnings).toEqual([]);
+    const s = f.matrices[0].sheets[0];
+    expect([f.matrices[0].name, s.cols, s.rows, s.x1, s.x2, s.y1, s.y2]).toEqual(['MBook1', 137, 179, 13, 21, 17, 37]);
+    const at = (r: number, c: number) => s.values[r * s.cols + c];
+    expect([at(0, 0), at(0, 1), at(0, 3), at(1, 0), at(3, 0)]).toEqual([0, 1, 3, 10, 30]);
+    // no Fourier a linha 1 do arquivo (y = 17) fica embaixo
+    const mx = opjToProject(f, 'm').items.find((i): i is MatrixItem => i.kind === 'matrix')!.sheets[0];
+    expect([mx.name, mx.y1, mx.y2]).toEqual(['MSheet1', 17, 37]);
+    expect(mx.values[(mx.rows - 1) * mx.cols + 1]).toBe(1);
+  });
+
+  test.each(['opj', 'opju'])('Matrix2x3OfDifferentTypes.%s: todos os tipos de número', (ext) => {
+    const f = read(`Matrix2x3OfDifferentTypes.${ext}`);
+    expect(f.matrices.map((m) => m.name).sort()).toEqual(['MByte', 'MChar', 'MComplex', 'MDouble', 'MLong', 'MReal', 'MShort', 'MULong', 'MUShort']);
+    for (const m of f.matrices) expect([m.sheets[0].rows, m.sheets[0].cols, ...m.sheets[0].values]).toEqual([3, 2, 11, 12, 21, 22, 31, 32]);
+  });
+
+  test.each(['opj', 'opju'])('Matrix71x29.%s e OneWorksheetOneMatrix.%s', (ext) => {
+    const a = read(`Matrix71x29.${ext}`).matrices[0].sheets[0];
+    expect([a.cols, a.rows, a.values[0], a.values[2], a.values[71], a.values[3 * 71]]).toEqual([71, 29, 1, 3, 10, 30]);
+    const f = read(`OneWorksheetOneMatrix.${ext}`);
+    const b = f.matrices[0].sheets[0];
+    expect([b.cols, b.rows, b.x1, b.x2, b.y1, b.y2]).toEqual([3, 5, 1, 3, 1, 5]);
+    expect(b.values).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+    expect(f.sheets).toHaveLength(1);
+  });
+});
 
 /** Pasta com projetos .opj de verdade (fora do git): `OPJ_AMOSTRAS=/caminho npm test`. */
 const dir = process.env.OPJ_AMOSTRAS;

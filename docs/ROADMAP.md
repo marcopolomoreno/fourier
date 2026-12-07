@@ -241,8 +241,21 @@ do outro programa está fora. Na interface, “projeto de outro programa”, sem
    Single, inteiras e complexas; `valueKind` em `core/opj.ts`). Uma coluna complexa vira duas, a
    parte real e a “(imag.)”; um tipo desconhecido vem como coluna vazia, com aviso. Testes com um `.opju`
    sintético gerado no próprio teste (`tests/unit/opju.test.ts`).
-   Falta: matrizes do `.opju`; conferir gráficos de versões mais novas (o acervo só tem planilhas).
-4. Matrizes (mapas), ligadas à Fase 4, etapa 2.
+   Falta: conferir gráficos de versões mais novas (o acervo só tem planilhas).
+4. Matrizes (feito em 2026-12-07, sem conferência em arquivo real): cada matriz do `.opj`/`.opju`
+   vira um item `matrix` do Fourier, uma aba por conjunto de dados (MBook1, MBook1@2…), com os
+   valores, as linhas e colunas (cabeçalho da camada: colunas em 0x2b, linhas em 0x52, como na
+   liborigin; só valem se baterem com o número de valores) e as coordenadas (anotações X1, X2, Y1,
+   Y2 da camada, em texto). No arquivo a linha 1 vem primeiro e fica em Y1; no Fourier a linha de
+   cima é a de maior y, então as linhas se invertem quando Y1 < Y2 (e as colunas quando X1 > X2),
+   cada valor no mesmo (x, y). Curvas de imagem (220) e contorno (226) de uma matriz viram o mapa
+   de cor da camada, apontando para a aba. Nenhum dos 137 projetos do usuário tem matriz; conferido
+   com os arquivos de matriz do acervo do Altaxo (Matrix137x179, Matrix71x29, Matrix2x3OfDifferentTypes
+   com todos os tipos de número, OneWorksheetOneMatrix; `.opj` e `.opju`, valores esperados dos
+   testes do Altaxo; `OPJ_ALTAXO=/pasta npm test`) e com o `origin8_test_tree_import.opj` do LabPlot
+   (duas matrizes, uma com duas abas). A janela do outro programa confirma: a linha 1 vai para Y1
+   (“Zeile in y abbilden: von 1 bis 5”). No `.opju`, o registro da camada é reconhecido por
+   linhas × colunas = número de valores, e o nome da aba não vem (fica MSheet1, MSheet2…).
 
 ## Fase 5: distribuição
 

@@ -29,8 +29,8 @@
  */
 import {
   assembleSheets, axisParameter, Block, clean, firstLine, graphAnnotation, graphCurve, graphLayer,
-  isUnsigned, opjKind, OpjError, placeDataset, readOpj, ROLE_CODE, same, stripStorage, trimEnd,
-  type OpjFile, type OpjGraph, type OpjWindow, type RawBook, type RawColumn,
+  isUnsigned, matrixAnnotation, matrixLayer, matrixSheetOf, opjKind, OpjError, placeDataset, readOpj,
+  ROLE_CODE, same, stripStorage, trimEnd, type OpjFile, type OpjGraph, type OpjMatrix, type RawBook, type RawColumn,
 } from './opj';
 
 const utf8 = new TextDecoder('utf-8');
@@ -449,7 +449,8 @@ interface Win {
   kind: 'book' | 'matrix' | 'graph' | 'skip';
   book?: RawBook;
   graph?: OpjGraph;
-  /** Aba (planilha) ou camada (gráfico) em leitura. */
+  matrix?: OpjMatrix;
+  /** Aba (planilha) ou camada (gráfico) em leitura; numa matriz, as abas já vistas. */
   layer: number;
   /** Blocos de parâmetros de eixo já lidos na camada. */
   axis: number;
@@ -464,10 +465,11 @@ interface Win {
 class OpjuParser {
   private readonly b: Uint8Array;
   private books: RawBook[] = [];
-  private matrices: OpjWindow[] = [];
+  private matrices: OpjMatrix[] = [];
   private graphs: OpjGraph[] = [];
   private warnings: string[] = [];
-  private datasets: (RawColumn | null)[] = [];
+  /** Nomes dos conjuntos de dados na ordem do arquivo; null = função. */
+  private datasets: (string | null)[] = [];
 
   constructor(bytes: Uint8Array) { this.b = bytes; }
 
@@ -590,10 +592,16 @@ class OpjuParser {
     return p;
   }
 
-  private column(h: Block, values: number[], text: string[], imag?: number[]): RawColumn | null {
+  /** Guarda os valores de uma coluna ou de uma aba de matriz; devolve o nome do conjunto de dados (null = função). */
+  private column(h: Block, values: number[], text: string[], imag?: number[]): string | null {
     const dataset = h.str(0x58, 25);
     const place = placeDataset(this.books, this.matrices, dataset, h.u16(0x16));
-    if (!place) return null;
+    if (!place) {
+      const ms = matrixSheetOf(this.matrices, dataset);
+      if (!ms) return null;
+      ms.values = values;
+      return dataset;
+    }
     const { book, colName, sheet } = place;
     const firstRow = h.i32(0x1d), lastRow = h.i32(0x21);
     const n = values.length;
@@ -605,7 +613,7 @@ class OpjuParser {
     if (text.some((t) => t !== '')) col.text = lo > 0 ? new Array(lo).fill('').concat(text.slice(lo, hi)) : text.slice(0, hi);
     trimEnd(col);
     book.columns.push(col);
-    return col;
+    return dataset;
   }
 
   // ------------------------------------------------------------ janelas
@@ -614,7 +622,7 @@ class OpjuParser {
     const v = expand(this.b.subarray(start));
     let win: Win | null = null;
     let pendingAnn: Block | null = null;
-    const ds = (i: number) => this.datasets[i - 1]?.dataset ?? null;
+    const ds = (i: number) => this.datasets[i - 1] ?? null;
     for (let i = 0; i < v.length;) {
       const r = v[i] === 0x80 ? record(v, i) : null;
       if (!r) { i++; continue; }
@@ -686,7 +694,26 @@ class OpjuParser {
           continue;
         }
       }
-      if (!win || win.kind === 'skip' || win.kind === 'matrix') { i++; continue; }
+      if (win?.kind === 'matrix') {
+        const m = win.matrix!;
+        // cabeçalho de camada (uma por aba): só vale se linhas × colunas bater com os valores
+        if (len >= 0x100 && len < 0x1a0 && win.layer < m.sheets.length && m.sheets[win.layer].values.length && matrixLayer(m, win.layer, h)) {
+          win.layer++;
+          i = next;
+          continue;
+        }
+        // coordenadas: anotações X1, X2, Y1 e Y2 da aba; o número vem no registro seguinte
+        const an = h.str(0x46, 41);
+        const r2 = len >= 0x60 && len < 0x100 && /^[XY][12]$/.test(an) ? record(v, next) : null;
+        if (r2) {
+          const [t2, n2] = recordTail(v, r2.fixedEnd);
+          const s = m.sheets[Math.max(0, win.layer - 1)];
+          if (matrixAnnotation(s, an, new Block(r2.data, utf8).str(0)) || matrixAnnotation(s, an, t2)) { i = n2; continue; }
+        }
+        i++;
+        continue;
+      }
+      if (!win || win.kind === 'skip') { i++; continue; }
 
       if (win.kind === 'graph') {
         const g = win.graph!;
@@ -738,7 +765,7 @@ class OpjuParser {
     const matrix = this.matrices.find((m) => same(m.name, name));
     if (matrix) {
       if (!matrix.label) matrix.label = shortLabel;
-      return { kind: 'matrix', layer: 0, axis: 0 };
+      return { kind: 'matrix', matrix, layer: 0, axis: 0 };
     }
     // a mesma janela aparece de novo (cópias guardadas dentro de outras partes): fica a primeira
     if (this.graphs.some((g) => same(g.name, name))) return { kind: 'skip', layer: 0, axis: 0 };

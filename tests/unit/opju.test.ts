@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { opjToProject } from '../../src/core/opj';
 import { lz4, readForeign, readOpju } from '../../src/core/opju';
-import type { GraphItem, ReportItem, Sheet } from '../../src/core/project';
+import type { GraphItem, MatrixItem, ReportItem, Sheet } from '../../src/core/project';
 
 // ---------------------------------------------------------------- codificadores sintéticos
 // Escrevem o formato como o outro programa escreve, para os testes não dependerem de arquivos
@@ -171,11 +171,11 @@ function layerRecord(): number[] {
   }));
 }
 
-function curveRecord(y: number, x: number): number[] {
+function curveRecord(y: number, x: number, type = 200): number[] {
   return record(bytes(0x1e0, (v, b) => {
     v.setUint16(0x04, y, true);
     v.setUint16(0x23, x, true);
-    b[0x4c] = 200;
+    b[0x4c] = type;
     b[0x11] = 1;
     v.setUint16(0x15, 1000, true);
   }));
@@ -259,5 +259,41 @@ describe('leitor de .opju', () => {
     const f = readOpju(full.subarray(0, full.length - 30));
     expect(f.sheets[0].columns.length).toBe(4);
     expect(() => readForeign(enc.encode('x y\n1 2\n'))).toThrow();
+  });
+});
+
+// ---------------------------------------------------------------- matrizes
+
+/** Camada da janela de matriz (colunas em 0x2b, linhas em 0x52, aba em 0xd2) e as anotações X1…Y2 (número no texto do 2º registro). */
+function matrixLayerRecords(rows: number, cols: number, name: string, c: Record<'X1' | 'X2' | 'Y1' | 'Y2', number>): number[] {
+  const out = record(bytes(0x169, (v, b) => { v.setUint16(0x2b, cols, true); v.setUint16(0x52, rows, true); putStr(b, 0xd2, name); }));
+  for (const [k, x] of Object.entries(c)) out.push(...record(bytes(0x70, (_, b) => putStr(b, 0x46, k))), ...record(bytes(0x30, (_, b) => { b[0x04] = 24; }), String(x)));
+  return out;
+}
+
+function matrixSample(): Uint8Array {
+  const pre = [...enc.encode('CPYUA 4.3268 195\n'), 1, 2, 3, 4, 5, 6, 7, ...enc.encode('PrvwOPJU'), 0, 0, 0, 0, 0, 0, 0, 0];
+  const global = [4, 0, 0, 0, 0x0a, 9, 9, 9, 9, 0x0a, 0, 0, 0, 0, 0x0a];
+  const data = [...numericDataset('MBook1', [1, 2, 3, 4, 5, 6]), 0x0a, 0x00];
+  const windows = [
+    ...windowHeader('MBook1', 'Matrix', 'Feixe'),
+    ...matrixLayerRecords(2, 3, 'Intensidade', { X1: 0, X2: 10, Y1: -1, Y2: 1 }),
+    ...windowHeader('Graph1', 'Contour'), ...layerRecord(), ...curveRecord(1, 0, 226),
+  ];
+  return Uint8Array.from([...pre, ...global, ...data, ...windows]);
+}
+
+describe('matrizes de .opju', () => {
+  test('lê valores, linhas, colunas e coordenadas; o contorno vira o mapa da matriz', () => {
+    const f = readOpju(matrixSample());
+    expect(f.warnings).toEqual([]);
+    expect(f.matrices[0]).toMatchObject({ name: 'MBook1', label: 'Feixe' });
+    expect(f.matrices[0].sheets[0]).toEqual({ name: 'Intensidade', values: [1, 2, 3, 4, 5, 6], rows: 2, cols: 3, x1: 0, x2: 10, y1: -1, y2: 1 });
+    expect(f.graphs[0].layers[0].curves.map((c) => [c.type, c.y])).toEqual([[226, 'MBook1']]);
+    const p = opjToProject(f, 'm.opju');
+    const mx = p.items.find((i): i is MatrixItem => i.kind === 'matrix')!;
+    expect([...mx.sheets[0].values]).toEqual([4, 5, 6, 1, 2, 3]);
+    const l = p.items.find((i): i is GraphItem => i.kind === 'graph')!.graph.layers[0];
+    expect(l.map).toMatchObject({ ref: { sheet: mx.id }, matrix: { sheet: mx.sheets[0].id } });
   });
 });

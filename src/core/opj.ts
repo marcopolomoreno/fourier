@@ -2,7 +2,7 @@
  * Leitor de projetos `.opj` de outro programa de análise de dados (formato binário antigo,
  * até ~2017). Lê as planilhas (colunas, papéis X/Y/erros/rótulo, valores numéricos e de texto,
  * nome longo, unidade e comentário) e os gráficos (camadas, eixos, curvas, legenda e textos).
- * Matrizes são só listadas (por ora).
+ * Matrizes: valores, linhas, colunas e coordenadas de cada aba.
  *
  * A estrutura do arquivo segue a da liborigin (OriginAnyParser.cpp, de Miquel Garriga e outros,
  * GPL-3): uma sequência de blocos `[tamanho uint32 LE]\n[dados]\n`, em listas terminadas por um
@@ -11,7 +11,8 @@
  *
  * Sem DOM: roda em Node (testes).
  */
-import { defaultSeries, newAxis, newGraph, newLayer, type Axis, type Graph, type Layer, type LineStyle, type Series, type SeriesKind, type SymbolShape, type TextNote } from '../plot/model';
+import { defaultSeries, newAxis, newColorMap, newGraph, newLayer, setLayerMap, type Axis, type Graph, type Layer, type LineStyle, type Series, type SeriesKind, type SymbolShape, type TextNote } from '../plot/model';
+import { MAX_MATRIX_CELLS, matrixTitle, type MatrixItem, type MatrixSheet } from './matrix';
 import { columnStyles, gridStyles, type GridStyles, type OpjCellStyle } from './opjgrid';
 import { nextColumnName, uid, uniqueName, type Column, type GraphItem, type Project, type ReportItem, type Role, type Sheet } from './project';
 
@@ -48,6 +49,16 @@ export interface OpjSheet {
 }
 
 export interface OpjWindow { name: string; label: string }
+
+/**
+ * Aba de uma matriz como o arquivo guarda: valores por linhas, a linha 1 primeiro; a linha 1 fica
+ * em `y1` e a coluna 1 em `x1` (as coordenadas X1, X2, Y1, Y2 da matriz). Linhas e colunas 0 e
+ * coordenadas NaN = não encontradas.
+ */
+export interface OpjMatrixSheet { name: string; values: number[]; rows: number; cols: number; x1: number; x2: number; y1: number; y2: number }
+
+/** Matriz: uma janela com uma aba por conjunto de dados (MBook1, MBook1@2…). */
+export interface OpjMatrix extends OpjWindow { sheets: OpjMatrixSheet[] }
 
 /** Retângulo em unidades da página do gráfico (1/600 de polegada). */
 export interface OpjRect { left: number; top: number; right: number; bottom: number }
@@ -88,7 +99,7 @@ export interface OpjAxis {
 export interface OpjCurve {
   /** Tipo do gráfico: 200 linha, 201 dispersão, 202 linha + símbolo, 203 colunas, 231/254 barras de erro… */
   type: number;
-  /** Conjuntos de dados de Y e de X (null se a curva usa uma matriz ou função). */
+  /** Conjuntos de dados de Y e de X (o nome da matriz, se a curva usa uma; null se usa uma função). */
   y: string | null;
   x: string | null;
   hidden: boolean;
@@ -135,7 +146,7 @@ export interface OpjFile {
   versionLine: string;
   sheets: OpjSheet[];
   graphs: OpjGraph[];
-  matrices: OpjWindow[];
+  matrices: OpjMatrix[];
   /** Avisos de leitura (partes ignoradas ou danificadas). */
   warnings: string[];
 }
@@ -273,13 +284,14 @@ class Parser {
   private r: Reader;
   private fileVersion = 0;
   private books: RawBook[] = [];
-  private matrices: OpjWindow[] = [];
+  private matrices: OpjMatrix[] = [];
   private graphs: OpjGraph[] = [];
   private warnings: string[] = [];
-  /** Conjuntos de dados na ordem do arquivo (as curvas se referem a eles pela posição); null = matriz ou função. */
-  private datasets: (RawColumn | null)[] = [];
+  /** Nomes dos conjuntos de dados na ordem do arquivo (as curvas se referem a eles pela posição); null = função. */
+  private datasets: (string | null)[] = [];
   /** Janela em leitura: pasta de planilhas, matriz ou gráfico. */
   private curBook: RawBook | null = null;
+  private curMatrix: OpjMatrix | null = null;
   private curGraph: OpjGraph | null = null;
   private curLayer = 0;
 
@@ -323,7 +335,8 @@ class Parser {
     return true;
   }
 
-  private column(h: Block, data: Uint8Array): RawColumn | null {
+  /** Lê um conjunto de dados (coluna ou aba de matriz) e devolve o nome dele (null = função). */
+  private column(h: Block, data: Uint8Array): string | null {
     const dataType = h.u16(0x16);
     let valueSize = this.fileVersion === 350 ? h.u8(0x36) : h.u8(0x3d);
     if (valueSize === 0) valueSize = 8;
@@ -331,7 +344,19 @@ class Parser {
     const firstRow = h.i32(0x1d);
     const lastRow = h.i32(0x21);
     const place = placeDataset(this.books, this.matrices, dataset, dataType);
-    if (!place) return null;
+    if (!place) {
+      const ms = matrixSheetOf(this.matrices, dataset);
+      if (!ms) return null;
+      const kind = valueKind(dataType, valueSize);
+      const d = new Block(data), n = Math.floor(data.length / valueSize);
+      const unsigned = isUnsigned(h.u8(0x3f));
+      ms.values = Array.from({ length: n }, (_, i) =>
+        kind === 'double' || kind === 'complex' ? clean(d.f64(i * valueSize))
+          : kind === 'single' ? clean(d.view.getFloat32(i * valueSize, true))
+            : kind === 'int' ? integer(d.view, i * valueSize, valueSize, unsigned) : NaN);
+      if (kind !== 'double' && kind !== 'single' && kind !== 'int' && kind !== 'complex') this.warnings.push(`a matriz ${dataset} tem um tipo de dados desconhecido e veio vazia`);
+      return dataset;
+    }
     const { book, colName, sheet } = place;
 
     const n = Math.floor(data.length / valueSize);
@@ -379,7 +404,7 @@ class Parser {
     if (col.text && col.text.every((t) => t === '')) delete col.text;
     trimEnd(col);
     book.columns.push(col);
-    return col;
+    return dataset;
   }
 
   // ------------------------------------------------------------ janelas
@@ -391,10 +416,10 @@ class Parser {
     const name = h.str(0x02, 25);
     const label = hsize > 0xc3 ? stripStorage(h.str(0xc3)) : '';
     this.curBook = this.books.find((b) => same(b.name, name)) ?? null;
-    const matrix = this.matrices.find((m) => same(m.name, name));
+    this.curMatrix = this.curBook ? null : this.matrices.find((m) => same(m.name, name)) ?? null;
     const shortLabel = same(firstLine(label), name) ? '' : firstLine(label);
     if (this.curBook) this.curBook.label = shortLabel;
-    else if (matrix) matrix.label = shortLabel;
+    else if (this.curMatrix) this.curMatrix.label = shortLabel;
     else {
       this.curGraph = {
         name, label: shortLabel, width: h.i16(0x23), height: h.i16(0x25), layers: [],
@@ -405,6 +430,7 @@ class Parser {
     this.curLayer = 0;
     while (this.layer()) this.curLayer++;
     this.curBook = null;
+    this.curMatrix = null;
     this.curGraph = null;
     return true;
   }
@@ -415,6 +441,7 @@ class Parser {
     const h = new Block(this.r.object(hsize));
     if (this.curBook && hsize > 0xd2) this.curBook.sheetNames[this.curLayer] = h.str(0xd2, 32);
     if (this.curGraph) this.curGraph.layers.push(graphLayer(h));
+    if (this.curMatrix) matrixLayer(this.curMatrix, this.curLayer, h);
     this.annotationList();
     while (this.curve()) { /* curvas (colunas, numa planilha) */ }
     for (let k = 0; k < 4; k++) {
@@ -455,6 +482,10 @@ class Parser {
     this.r.object(s3);
     const layer = this.curGraph?.layers[this.curLayer];
     if (layer) graphAnnotation(layer, h, d1, d2);
+    if (this.curMatrix) {
+      const ms = this.curMatrix.sheets[this.curLayer], an = h.str(0x46, 41);
+      if (!matrixAnnotation(ms, an, d1.str(0))) matrixAnnotation(ms, an, d2.str(0));
+    }
     if (this.curBook && d2.length && h.str(0x46, 41) === '__LayerGridStyle') {
       const g = gridStyles(d2.b);
       (this.curBook.grids ??= [])[this.curLayer] = g;
@@ -489,7 +520,7 @@ class Parser {
 
   /** Curva de um gráfico: colunas (pela posição do conjunto de dados), tipo, linha, símbolo e cores. */
   private graphCurve(h: Block): OpjCurve {
-    return graphCurve(h, (i) => this.datasets[i - 1]?.dataset ?? null);
+    return graphCurve(h, (i) => this.datasets[i - 1] ?? null);
   }
 
   /** Coluna da aba em leitura pelo nome (o arquivo guarda até 11 caracteres). */
@@ -506,15 +537,18 @@ class Parser {
 
 /**
  * Pasta, nome da coluna e aba de um conjunto de dados (Book1_A, Book1_A@2). Sem `_` é uma matriz
- * (anotada em `matrices`) ou uma função: devolve null.
+ * (anotada em `matrices`, com a aba que o conjunto de dados preenche) ou uma função: devolve null.
  */
-export function placeDataset(books: RawBook[], matrices: OpjWindow[], dataset: string, dataType: number): { book: RawBook; colName: string; sheet: number } | null {
+export function placeDataset(books: RawBook[], matrices: OpjMatrix[], dataset: string, dataType: number): { book: RawBook; colName: string; sheet: number } | null {
   const us = dataset.lastIndexOf('_');
   if (us < 0) {
     // matriz (a função não tem dados para importar)
     if (dataType !== 0x6081) {
-      const base = dataset.split('@')[0];
-      if (base && !matrices.some((m) => same(m.name, base))) matrices.push({ name: base, label: '' });
+      const [base, at] = dataset.split('@');
+      const k = Math.max(0, parseInt(at ?? '1', 10) - 1 || 0);
+      let m = matrices.find((x) => same(x.name, base));
+      if (base && !m) matrices.push(m = { name: base, label: '', sheets: [] });
+      if (m && k < 64) while (m.sheets.length <= k) m.sheets.push(newMatrixSheet());
     }
     return null;
   }
@@ -529,6 +563,38 @@ export function placeDataset(books: RawBook[], matrices: OpjWindow[], dataset: s
   let book = books.find((b) => same(b.name, bookName));
   if (!book) { book = { name: bookName, label: '', columns: [], sheetNames: [], order: [] }; books.push(book); }
   return { book, colName, sheet };
+}
+
+const newMatrixSheet = (): OpjMatrixSheet => ({ name: '', values: [], rows: 0, cols: 0, x1: NaN, x2: NaN, y1: NaN, y2: NaN });
+
+/** Aba da matriz que um conjunto de dados preenche (MBook1 = 1ª aba, MBook1@2 = 2ª), se houver. */
+export function matrixSheetOf(matrices: OpjMatrix[], dataset: string): OpjMatrixSheet | undefined {
+  const [base, at] = dataset.split('@');
+  return matrices.find((x) => same(x.name, base))?.sheets[Math.max(0, parseInt(at ?? '1', 10) - 1 || 0)];
+}
+
+/**
+ * Cabeçalho da camada de uma janela de matriz (uma camada por aba): colunas em 0x2b, linhas em
+ * 0x52 e nome da aba em 0xd2 (como na liborigin). As dimensões só valem se baterem com o número
+ * de valores, quando já se sabe.
+ */
+export function matrixLayer(m: OpjMatrix, layer: number, h: Block): boolean {
+  const s = m.sheets[layer];
+  if (!s) return false;
+  const cols = h.u16(0x2b), rows = h.u16(0x52);
+  const fits = rows > 0 && cols > 0 && (!s.values.length || rows * cols === s.values.length);
+  if (fits) { s.rows = rows; s.cols = cols; }
+  if (h.length > 0xd2 && !s.name) s.name = printable(h.str(0xd2, 32)).trim();
+  return fits;
+}
+
+/** Anotações X1, X2, Y1 e Y2 de uma matriz: as coordenadas, em texto. */
+export function matrixAnnotation(s: OpjMatrixSheet | undefined, name: string, text: string): boolean {
+  if (!s || !/^[XY][12]$/.test(name)) return false;
+  const v = Number(text.trim().replace(',', '.'));
+  if (!text.trim() || !Number.isFinite(v)) return false;
+  s[name.toLowerCase() as 'x1' | 'x2' | 'y1' | 'y2'] = v;
+  return true;
 }
 
 /** Coluna de uma aba pelo nome (o arquivo antigo guarda até 11 caracteres). */
@@ -795,19 +861,39 @@ export function opjToProject(f: OpjFile, fileName: string): Project {
     }
   }
 
+  // matrizes: uma aba por conjunto de dados; os mapas dos gráficos apontam para elas
+  const matrixRows: (string | number)[][] = [];
+  const byMatrix = new Map<string, MatrixData>();
+  const badMatrices: string[] = [];
+  for (const om of f.matrices) {
+    // nome longo repetido em várias matrizes ("MBook") ganha o nome curto junto
+    const twin = om.label && f.matrices.some((o) => o !== om && o.label === om.label);
+    const mx: MatrixItem = { kind: 'matrix', id: uid(p, 'm'), name: uniqueName(p, twin ? `${om.label} (${om.name})` : om.label || om.name), sheets: [] };
+    om.sheets.forEach((os, k) => {
+      const tab = toMatrixSheet(uid(p, 'n'), os, k);
+      if (!tab) return;
+      mx.sheets.push(tab);
+      byMatrix.set(k ? `${om.name}@${k + 1}`.toLowerCase() : om.name.toLowerCase(), { mx, tab });
+      if (!os.rows) badMatrices.push(mx.sheets.length > 1 || om.sheets.length > 1 ? `${mx.name} ${tab.name}` : mx.name);
+    });
+    if (!mx.sheets.length) continue;
+    p.items.push(mx);
+    for (const t of mx.sheets) matrixRows.push([om.sheets.length > 1 ? `${mx.name} › ${t.name}` : mx.name, t.rows, t.cols]);
+  }
+
   const graphRows: (string | number)[][] = [];
   let shapes = 0, lost = 0, turned = 0;
   const layouts: string[] = [];
   for (const og of f.graphs) {
     if (og.layout || og.layers.length === 0) { layouts.push(og.label || og.name); continue; }
-    const r = toGraph(p, og, byDataset);
+    const r = toGraph(p, og, byDataset, byMatrix);
     shapes += r.shapes;
     lost += r.lost;
     turned += r.turned;
     const item: GraphItem = { kind: 'graph', id: uid(p, 'g'), name: uniqueName(p, og.label || og.name), graph: r.graph };
     p.items.push(item);
     const all = [...r.graph.layers];
-    graphRows.push([item.name, all.length, all.reduce((n, l) => n + l.series.length, 0)]);
+    graphRows.push([item.name, all.length, all.reduce((n, l) => n + l.series.length + (l.map ? 1 : 0), 0)]);
   }
 
   const notes = [`Arquivo: ${fileName}.`];
@@ -816,13 +902,15 @@ export function opjToProject(f: OpjFile, fileName: string): Project {
   if (layouts.length) notes.push(`Páginas de montagem não importadas (${layouts.length}): ${layouts.join(', ')}.`);
   if (shapes) notes.push(`Linhas, setas, figuras e imagens desenhadas sobre os gráficos não foram importadas (${shapes}).`);
   if (turned) notes.push(`Textos girados, que o Fourier ainda não desenha, ficaram de fora (${turned}).`);
-  if (lost) notes.push(`Curvas que usam matrizes, funções ou tipos de gráfico que o Fourier não tem ficaram de fora (${lost}).`);
-  if (f.matrices.length) notes.push(`Matrizes ainda não importadas (${f.matrices.length}): ${f.matrices.map((m) => m.label || m.name).join(', ')}.`);
+  if (lost) notes.push(`Curvas que usam funções, matrizes em 3D ou tipos de gráfico que o Fourier não tem ficaram de fora (${lost}).`);
+  if (matrixRows.length) notes.push('As matrizes vieram com os valores e as coordenadas x e y; a linha de cima da matriz é a de maior y.');
+  if (badMatrices.length) notes.push(`Não foi possível ler as linhas e colunas de ${badMatrices.join(', ')}: os valores vieram numa coluna só (ou num quadrado, se couberem); ajuste em Matriz ▸ Dimensões.`);
   if (f.sheets.some((s) => s.columns.some((c) => c.formula))) notes.push('Colunas calculadas por fórmula vieram só com os valores.');
   for (const w of f.warnings) notes.push(`Aviso: ${w}.`);
   if (!f.sheets.length) notes.push('Nenhuma planilha com dados foi encontrada.');
   const tables = [];
   if (rows.length) tables.push({ title: 'Planilhas importadas', header: ['Planilha', 'Colunas', 'Linhas'], rows });
+  if (matrixRows.length) tables.push({ title: 'Matrizes importadas', header: ['Matriz', 'Linhas', 'Colunas'], rows: matrixRows });
   if (graphRows.length) tables.push({ title: 'Gráficos importados', header: ['Gráfico', 'Painéis', 'Curvas'], rows: graphRows });
   const report: ReportItem = { kind: 'report', id: uid(p, 'r'), name: uniqueName(p, 'Importação'), title: `Importação de ${fileName}`, notes, tables };
   p.items.push(report);
@@ -830,6 +918,41 @@ export function opjToProject(f: OpjFile, fileName: string): Project {
 }
 
 interface DataCol { sheet: Sheet; col: Column; raw: OpjColumn }
+interface MatrixData { mx: MatrixItem; tab: MatrixSheet }
+
+/**
+ * Aba de matriz do Fourier a partir da do arquivo. No arquivo a linha 1 vem primeiro e fica em Y1;
+ * no Fourier a linha de cima (a primeira) é a de maior y: com Y1 < Y2 as linhas se invertem. Do
+ * mesmo jeito, as colunas ficam com x crescente. Sem linhas e colunas conhecidas, uma coluna só
+ * (ou um quadrado, se o número de valores for um quadrado perfeito). null se não houver valores.
+ */
+export function toMatrixSheet(id: string, os: OpjMatrixSheet, k: number): MatrixSheet | null {
+  const n = Math.min(os.values.length, MAX_MATRIX_CELLS);
+  if (!n) return null;
+  let rows = os.rows, cols = os.cols;
+  if (!(rows > 0 && cols > 0 && rows * cols <= n)) {
+    const q = Math.round(Math.sqrt(n));
+    [rows, cols] = q * q === n && q > 1 ? [q, q] : [n, 1];
+  }
+  const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
+  const X1 = num(os.x1, 1), X2 = num(os.x2, cols), Y1 = num(os.y1, 1), Y2 = num(os.y2, rows);
+  const flipRows = Y2 > Y1, flipCols = X1 > X2;
+  const values = new Float64Array(rows * cols);
+  for (let r = 0; r < rows; r++) {
+    const src = flipRows ? rows - 1 - r : r;
+    for (let c = 0; c < cols; c++) values[r * cols + c] = os.values[src * cols + (flipCols ? cols - 1 - c : c)];
+  }
+  // uma linha (ou coluna) só: a coordenada não tem faixa, fica a do arquivo
+  return {
+    id, name: os.name || `MSheet${k + 1}`, rows, cols, values,
+    x1: Math.min(X1, X2), x2: cols > 1 ? Math.max(X1, X2) : Math.min(X1, X2),
+    y1: Math.min(Y1, Y2), y2: rows > 1 ? Math.max(Y1, Y2) : Math.min(Y1, Y2),
+    longName: '', units: '', xyUnits: '', comment: '',
+  };
+}
+
+/** Tipos de curva de matriz que viram o mapa de cor da camada: imagem e contorno (com faixas). */
+const MAP_TYPES: Record<number, number> = { 220: 0, 226: 10 };
 
 /** Pixels do Fourier (1 px = 0,75 pt) por unidade da página do outro programa (1/600 de polegada). */
 const PX = 72 / 600 / 0.75;
@@ -890,7 +1013,7 @@ function substitute(src: string, layer: OpjLayer, li: number, curveName: (layer:
 interface Target { layer: Layer; rect: OpjRect; li: number }
 
 /** Monta um gráfico do Fourier: camadas no mesmo retângulo com o X ligado viram o eixo Y da direita. */
-function toGraph(p: Project, og: OpjGraph, cols: Map<string, DataCol>): { graph: Graph; shapes: number; lost: number; turned: number } {
+function toGraph(p: Project, og: OpjGraph, cols: Map<string, DataCol>, matrices: Map<string, MatrixData> = new Map()): { graph: Graph; shapes: number; lost: number; turned: number } {
   const pw = og.width > 0 ? og.width : 6400, ph = og.height > 0 ? og.height : 4800;
   const g: Graph = newGraph('');
   g.layers = [];
@@ -952,6 +1075,17 @@ function toGraph(p: Project, og: OpjGraph, cols: Map<string, DataCol>): { graph:
           prev.errorBars = true;
         }
         seriesOf[li].push(prev);
+        continue;
+      }
+      const md = c.y ? matrices.get(c.y.toLowerCase()) : undefined;
+      if (md && c.type in MAP_TYPES && !layer.map && !onY2) {
+        // imagem ou contorno de uma matriz: o mapa de cor da camada
+        const map = { ...newColorMap({ sheet: md.mx.id, x: '', y: '', z: '' }), matrix: { sheet: md.tab.id }, palette: 'viridis' as const };
+        map.levels = MAP_TYPES[c.type];
+        map.smooth = c.type !== 220;
+        if (md.tab.longName) map.bar.title = matrixTitle(md.tab);
+        setLayerMap(layer, map);
+        seriesOf[li].push(null);
         continue;
       }
       const kind = KIND_OF[c.type];
