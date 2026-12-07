@@ -232,8 +232,8 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 
 /* ---------------- relatório ---------------- */
 .report-view { overflow: auto; padding: 18px; background: #f3f3f3; -webkit-user-select: text; user-select: text; }
-/* a folha cresce com a tabela mais larga (antes a tabela vazava para fora do fundo branco) */
-.rep-page { box-sizing: border-box; width: max-content; min-width: min(980px, 100%); margin: 0 auto; padding: 18px 26px 30px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .15); }
+/* a folha acompanha a janela (as notas quebram a linha) e só passa dela quando uma tabela não cabe */
+.rep-page { box-sizing: border-box; width: fit-content; min-width: min(980px, 100%); margin: 0 auto; padding: 18px 26px 30px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .15); }
 .rep-page h2 { margin: 0 0 8px; font-size: 17px; }
 .rep-note { margin: 3px 0; color: #444; max-width: 900px; }
 .rep-section { margin-top: 16px; }

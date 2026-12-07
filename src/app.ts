@@ -247,7 +247,7 @@ export class App {
     const size = it.kind === 'graph'
       ? { w: Math.round(it.graph.width * 1.1 + 40), h: Math.round(it.graph.height * 1.1 + 40) }
       : it.kind === 'sheet' ? { w: 600, h: 420 }
-      : { w: it.kind === 'report' && it.sideBySide ? 700 : 640, h: 460 };
+      : this.reportSize(it, it.sideBySide ? 700 : 640);
     const body = this.workspace.open(id, it.kind, it.name, size, at);
     if (it.kind === 'sheet') {
       // planilha + faixa de abas embaixo (uma aba por planilha do projeto, como numa pasta de trabalho)
@@ -279,6 +279,21 @@ export class App {
       body.classList.add('report-view');
       this.views.set(id, { kind: 'report', el: body });
     }
+  }
+
+  /** Tamanho da janela de um relatório sem barra de rolagem: a largura padrão (ou a da tabela mais larga) e a altura do conteúdo. */
+  private reportSize(r: ReportItem, w0: number): { w: number; h: number } {
+    const probe = document.createElement('div');
+    probe.className = 'report-view';
+    probe.style.cssText = `position:fixed;left:0;top:0;visibility:hidden;overflow:visible;width:${w0}px`;
+    renderReport(probe, r);
+    document.body.append(probe);
+    const page = probe.firstElementChild as HTMLElement;
+    const w = Math.max(w0, Math.ceil(page.getBoundingClientRect().width) + 36); // + o recuo cinza dos dois lados
+    probe.style.width = `${w}px`;
+    const h = Math.ceil(probe.getBoundingClientRect().height) + 2; // + a borda da janela
+    probe.remove();
+    return { w: w + 2, h: Math.max(160, h) };
   }
 
   /** Faixa de abas da janela de uma planilha: todas as planilhas do projeto; a da janela fica em destaque. */
