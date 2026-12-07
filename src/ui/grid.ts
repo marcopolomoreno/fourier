@@ -566,7 +566,7 @@ export class Grid {
       input.value = initial ?? (head === 'formula' ? col.formula : col[head]) ?? '';
       this.headCell = { key: head, c };
       input.classList.add('head');
-      if (head === 'formula') input.placeholder = 'ex.: 2*A + sin(B)';
+      if (head === 'formula') input.placeholder = 'ex.: 3*i - sqrt(A)';
     } else {
       y = this.headH + r * ROW_H;
       const v = cell(col, r);

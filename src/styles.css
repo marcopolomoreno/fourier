@@ -262,10 +262,22 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .dlg-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 14px; }
 .dlg-buttons button, .fit-params button { padding: 4px 16px; border: 1px solid #b5b5b5; border-radius: 6px; background: #fff; }
 .dlg-buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.form { display: flex; flex-direction: column; gap: 7px; }
-.form-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 4px 10px; }
-.form-row.check { display: flex; gap: 8px; padding-left: 160px; }
-.form-label { text-align: right; color: #333; }
+/* mesma largura mínima (o OK não fica menor que os outros) e resposta ao mouse */
+.dlg-buttons button { min-width: 84px; box-shadow: 0 1px 1px rgba(0, 0, 0, .06); }
+.dlg-buttons button:hover, .fit-params button:hover { background: #f3f3f3; border-color: #a3a3a3; }
+.dlg-buttons button:active, .fit-params button:active { background: #e4e4e4; }
+.dlg-buttons button.primary:hover { background: #2457b5; border-color: #2457b5; }
+.dlg-buttons button.primary:active { background: #1f4c9f; border-color: #1f4c9f; }
+.dlg-buttons button:focus-visible, .fit-params button:focus-visible { outline: 2px solid rgba(42, 98, 201, .45); outline-offset: 1px; }
+/* sem erro, a linha da mensagem não ocupa espaço acima dos botões */
+.dlg .form-error:empty { min-height: 0; margin: 0; }
+/* duas colunas comuns a todas as linhas (subgrid): rótulos do tamanho do maior, campos com largura mínima */
+.form { display: grid; grid-template-columns: max-content minmax(250px, 1fr); gap: 7px 10px; align-items: center; }
+.form > * { grid-column: 1 / -1; }
+.form-row { display: grid; grid-template-columns: subgrid; align-items: center; row-gap: 4px; }
+.form > .form-row.check { grid-column: 2; display: flex; align-items: center; gap: 8px; }
+.form-row > input[type=text], .form-row > select { box-sizing: border-box; width: 100%; min-width: 0; }
+.form-label { text-align: right; color: #333; white-space: nowrap; }
 .form-hint { grid-column: 2; font-size: 11px; color: var(--muted); margin-top: -2px; }
 .form input[type=text], .form select, .fit-params input[type=text], .tpl-row input {
   height: 26px; padding: 2px 7px; border: 1px solid #bdbdbd; border-radius: 5px; background: #fff; font: inherit;
@@ -276,22 +288,22 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
   resize: vertical; min-width: 300px; -webkit-user-select: text; user-select: text;
 }
 .form input.mono, .mono { font-family: Menlo, monospace; font-size: 12px; }
+.form-row > input.mono { min-width: 330px; }
 .form .color-well { justify-self: start; width: 60px; height: 26px; padding: 3px; border: 1px solid #bdbdbd; border-radius: 6px; background: #fff; }
 .color-well i { display: block; width: 100%; height: 100%; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15); }
 .form-heading { margin: 8px 0 0; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .form-note { margin: 2px 0; color: #555; font-size: 12px; line-height: 1.45; -webkit-user-select: text; user-select: text; }
 .form-error { margin: 2px 0; min-height: 1em; color: #b3261e; font-size: 12px; }
-.fit-params table { border-collapse: collapse; margin: 4px 0 6px 160px; }
+.fit-params table { border-collapse: collapse; margin: 4px 0 6px -8px; }
 .fit-params th { font-weight: 600; font-size: 12px; text-align: left; padding: 2px 8px; color: #444; }
 .fit-params td { padding: 2px 8px; }
 .fit-params td:first-child { font-family: "Times New Roman", serif; font-style: italic; font-size: 15px; }
 .fit-params input[type=text] { width: 130px; }
-.fit-params button { margin-left: 160px; }
-.fit-params .form-note { box-sizing: border-box; padding-left: 160px; }
 .fit-summary .rep-section { margin-top: 10px; }
-.form > .form-note.mono { padding-left: 160px; }
+.form > .form-note.mono, .form > .fit-params { grid-column: 2; }
 /* os textos de ajuda quebram na largura dos campos, em vez de alargar a janela */
 .dlg .form-note:not(.mono), .dlg .form-hint { width: 0; min-width: 100%; }
+.dlg .form-note { white-space: pre-line; }
 /* lista de modelos de gráfico: nome (editável) e ações */
 .tpl { min-width: 430px; }
 .tpl-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }

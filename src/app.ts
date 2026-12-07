@@ -1252,9 +1252,9 @@ export class App {
         if (!t) return null;
         const names = t.s.columns.map((c) => c.name + (c.longName && /^[A-Za-z_]\w*$/.test(c.longName) ? ` (${c.longName})` : '')).join(', ');
         return [
-          { kind: 'text', key: 'f', label: `${t.col.name} =`, value: t.col.formula ?? '', mono: true, placeholder: 'ex.: 2*A + sin(B), i/10' },
+          { kind: 'text', key: 'f', label: `${t.col.name} =`, value: t.col.formula ?? '', mono: true, placeholder: 'ex.: 3*i - sqrt(A)' },
           { kind: 'number', key: 'rows', label: 'Linhas', value: null, placeholder: 'as das colunas usadas', hint: 'para fórmulas só com i' },
-          { kind: 'note', label: `Colunas: ${names}. A variável i é o número da linha. Funções: sin, cos, tan, exp, ln, log, sqrt, abs, atan2, gauss(x,xc,σ), lorentz(x,xc,w), voigt(x,xc,wG,wL)…` },
+          { kind: 'note', label: `Colunas: ${names}\ni: número da linha (1, 2, 3…)\nFunções: sin, cos, tan, exp, ln, log, sqrt, abs, atan2, gauss(x,xc,σ), lorentz(x,xc,w), voigt(x,xc,wG,wL)…` },
         ];
       },
       validate: (v) => {
