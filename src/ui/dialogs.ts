@@ -179,6 +179,56 @@ export function dialogWindow(title: string, body: HTMLElement, buttons: WindowBu
   });
 }
 
+// ---------------------------------------------------------------- pergunta antes de descartar
+
+export type Unsaved = 'save' | 'discard' | 'cancel';
+
+let asking: Promise<Unsaved> | null = null;
+
+/**
+ * Alterações não salvas: Salvar (padrão; Enter), Não salvar ou Cancelar (Esc). Ao contrário das
+ * janelas de opções, esta bloqueia o app até a resposta, e não fecha a que estiver aberta.
+ */
+export function unsavedDialog(name: string): Promise<Unsaved> {
+  if (asking) return Promise.resolve('cancel'); // já há uma pergunta na tela
+  asking = new Promise<Unsaved>((resolve) => {
+    const box = el('dialog', 'ask');
+    const text = el('div', 'ask-text');
+    const title = el('h2', '', 'Salvar as alterações?');
+    title.id = 'ask-title';
+    box.setAttribute('aria-labelledby', title.id);
+    text.append(title, el('p', '', `“${name}” tem alterações que ainda não foram salvas. Se não salvar, elas serão perdidas.`));
+    const icon = el('span', 'ask-icon', '!');
+    icon.setAttribute('aria-hidden', 'true');
+    const main = el('div', 'ask-main');
+    main.append(icon, text);
+    const bar = el('div', 'ask-buttons');
+    const finish = (v: Unsaved) => {
+      asking = null;
+      box.close();
+      box.remove();
+      resolve(v);
+    };
+    const button = (label: string, value: Unsaved, cls: string) => {
+      const b = el('button', cls, label);
+      b.type = 'button';
+      b.addEventListener('click', () => finish(value));
+      bar.append(b);
+      return b;
+    };
+    button('Não salvar', 'discard', 'discard');
+    button('Cancelar', 'cancel', '');
+    const save = button('Salvar', 'save', 'primary');
+    box.addEventListener('cancel', (e) => { e.preventDefault(); finish('cancel'); }); // Esc
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // os atalhos do app esperam a resposta
+    box.append(main, bar);
+    document.body.append(box);
+    box.showModal();
+    save.focus();
+  });
+  return asking;
+}
+
 // ---------------------------------------------------------------- formulários
 
 /** Lê um número digitado aceitando vírgula decimal; vazio = null. */

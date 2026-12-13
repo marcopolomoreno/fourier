@@ -341,6 +341,20 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 /* os textos de ajuda quebram na largura dos campos, em vez de alargar a janela */
 .dlg .form-note:not(.mono), .dlg .form-hint { width: 0; min-width: 100%; }
 .dlg .form-note { white-space: pre-line; }
+/* pergunta que bloqueia o app (alterações não salvas) */
+.ask { box-sizing: border-box; width: min(440px, 92vw); padding: 0; border: 1px solid #bdbdbd; border-radius: 12px; background: #fbfbfb; color: var(--text); box-shadow: 0 18px 60px rgba(0, 0, 0, .35); }
+.ask::backdrop { background: rgba(20, 25, 35, .38); }
+.ask-main { display: flex; gap: 14px; padding: 20px 22px 16px; }
+.ask-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: #ffe9a8; color: #8a5a00; font-size: 20px; font-weight: 700; }
+.ask-text h2 { margin: 1px 0 6px; font-size: 16px; }
+.ask-text p { margin: 0; color: #555; line-height: 1.5; }
+.ask-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px; border-top: 1px solid #e3e3e3; background: #f4f5f7; border-radius: 0 0 11px 11px; }
+.ask-buttons button { min-width: 92px; padding: 5px 16px; border: 1px solid #b5b5b5; border-radius: 6px; background: #fff; box-shadow: 0 1px 1px rgba(0, 0, 0, .06); }
+.ask-buttons button:hover { background: #f0f0f0; border-color: #a3a3a3; }
+.ask-buttons button.discard { margin-right: auto; color: #9b1c1c; }
+.ask-buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ask-buttons button.primary:hover { background: #2457b5; border-color: #2457b5; }
+.ask-buttons button:focus-visible { outline: 2px solid rgba(42, 98, 201, .45); outline-offset: 2px; }
 /* lista de modelos de gráfico: nome (editável) e ações */
 .tpl { min-width: 430px; }
 .tpl-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }

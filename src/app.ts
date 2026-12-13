@@ -33,10 +33,10 @@ import { DEFAULT_SHEET_PDF, sheetToPdf } from './plot/sheetpdf';
 import { SvgPainter } from './plot/svg';
 import { applyDefaults, defaultTemplate } from './plot/template';
 import {
-  APP_NAME, askUnsaved, askYesNo, baseName, canSaveTo, closeWindow, copiesVector, copyImage, isMac, pickExport, pickImage, pickImport, pickOpenForeign, pickOpenProject, shortcut,
+  APP_NAME, askYesNo, baseName, canSaveTo, closeWindow, copiesVector, copyImage, isMac, pickExport, pickImage, pickImport, pickOpenForeign, pickOpenProject, shortcut,
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
-import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
+import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, unsavedDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
 import { currentHistogram, editHistogramCommand } from './ui/analysis';
 import { importImage, profileCommand } from './ui/imageimport';
 import { imageKind } from './core/image';
@@ -904,7 +904,7 @@ export class App {
 
   async confirmDiscard(): Promise<boolean> {
     if (!this.dirty) return true;
-    const r = await askUnsaved(`Salvar as alterações em “${this.fileName || 'Sem título'}”?`);
+    const r = await unsavedDialog(this.fileName || 'Sem título');
     if (r === 'cancel') return false;
     if (r === 'save') return this.save();
     return true;
