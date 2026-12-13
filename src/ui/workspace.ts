@@ -113,7 +113,7 @@ export class Workspace {
     bar.className = 'win-title';
     const icon = document.createElement('span');
     icon.className = 'win-icon';
-    icon.textContent = kind === 'sheet' ? '▦' : kind === 'matrix' ? '▩' : kind === 'graph' ? '◢' : '≣';
+    icon.textContent = kind === 'sheet' ? '▦' : kind === 'matrix' ? '▩' : kind === 'graph' ? '◢' : kind === 'note' ? '✎' : '≣';
     const name = document.createElement('span');
     name.className = 'win-name';
     name.textContent = title;

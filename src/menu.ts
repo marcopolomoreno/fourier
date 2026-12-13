@@ -18,6 +18,7 @@ const C = (id: string, text: string, run: (a: App) => void, accel?: string): Com
 export const COMMANDS: Record<string, Command[]> = {
   file: [
     C('new', 'Novo projeto', (a) => void a.newProjectCmd(), 'CmdOrCtrl+N'),
+    C('new-note', 'Nova janela de anotações', (a) => a.newNoteCmd()),
     C('open', 'Abrir projeto…', (a) => void a.open(), 'CmdOrCtrl+O'),
     C('open-foreign', 'Abrir projeto de outro programa (.opj, .opju)…', (a) => void a.openForeign()),
     C('import', 'Importar dados (.txt, .csv)…', (a) => void a.importData(), 'CmdOrCtrl+I'),
@@ -129,7 +130,7 @@ export const commandById = (id: string) => ALL.find((c) => c.id === id);
  * A ordem dos menus, a mesma no menu nativo do macOS e na barra da página; `-` é um separador.
  */
 export const MENUS: { title: string; ids: string[] }[] = [
-  { title: 'Arquivo', ids: ['new', 'open', 'open-foreign', '-', 'import', 'import-image', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', 'export-sheet-pdf', '-', 'reset-prefs'] },
+  { title: 'Arquivo', ids: ['new', 'new-note', '-', 'open', 'open-foreign', '-', 'import', 'import-image', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', 'export-sheet-pdf', '-', 'reset-prefs'] },
   { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'cell-bold', 'cell-color', 'cell-clear-style', '-', 'sparklines'] },
   { title: 'Matriz', ids: ['new-matrix', '-', 'matrix-dims', 'matrix-view', '-', 'matrix-transpose', 'matrix-flip-v', 'matrix-flip-h', '-', 'matrix-to-sheet', 'matrix-to-xyz', 'sheet-to-matrix'] },

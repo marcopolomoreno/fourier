@@ -77,8 +77,11 @@ export interface ReportTable { title?: string; header: string[]; rows: (string |
  */
 export interface ReportItem { kind: 'report'; id: string; name: string; title: string; notes: string[]; tables: ReportTable[]; source?: string; sideBySide?: boolean }
 
+/** Anotações: um bloco de notas de texto simples, numa janela como as outras. */
+export interface NoteItem { kind: 'note'; id: string; name: string; text: string; source?: string }
+
 export type { MatrixItem } from './matrix';
-export type Item = Sheet | GraphItem | ReportItem | MatrixItem;
+export type Item = Sheet | GraphItem | ReportItem | MatrixItem | NoteItem;
 
 /** Janela interna aberta: item e geometria (px, na área de trabalho). */
 export interface WindowState { id: string; x: number; y: number; w: number; h: number }
@@ -123,6 +126,10 @@ export function newSheet(p: Project, name = 'Planilha', ncols = 2): Sheet {
   const s: Sheet = { kind: 'sheet', id: uid(p, 's'), name: uniqueName(p, name), columns: [] };
   for (let i = 0; i < ncols; i++) s.columns.push(newColumn(p, s, i === 0 ? 'X' : 'Y'));
   return s;
+}
+
+export function newNote(p: Project, name = 'Anotações'): NoteItem {
+  return { kind: 'note', id: uid(p, 'a'), name: uniqueName(p, name), text: '' };
 }
 
 /** Matriz nova, com uma aba vazia. */

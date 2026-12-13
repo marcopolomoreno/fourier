@@ -14,7 +14,7 @@ import {
   type MatrixItem, type MatrixSheet,
 } from './core/matrix';
 import {
-  bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newMatrix, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
+  bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newMatrix, newNote, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
 import { fitState, linkedFits, recalculateFits } from './core/fit/link';
@@ -44,6 +44,7 @@ import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfield
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
 import { Grid, formatValue } from './ui/grid';
 import { MatrixView } from './ui/matrixview';
+import { NoteView } from './ui/noteview';
 import { GraphBar } from './ui/graphbar';
 import { GraphView, type GraphHit } from './ui/graphview';
 import { renderReport } from './ui/report';
@@ -61,7 +62,8 @@ type View =
   | { kind: 'sheet'; grid: Grid; tabs: HTMLElement }
   | { kind: 'graph'; view: GraphView }
   | { kind: 'report'; el: HTMLElement }
-  | { kind: 'matrix'; view: MatrixView };
+  | { kind: 'matrix'; view: MatrixView }
+  | { kind: 'note'; view: NoteView };
 
 export class App {
   project: Project = newProject();
@@ -188,6 +190,7 @@ export class App {
       else if (v.kind === 'graph' && it.kind === 'graph') { v.view.show(it.graph, this.resolver()); v.view.setFitState(fitState(this.project, linkedFits(it))); }
       else if (v.kind === 'report' && it.kind === 'report') { renderReport(v.el, it); const icon = this.fitIcon(it.id); if (icon) v.el.firstElementChild?.prepend(icon); }
       else if (v.kind === 'matrix' && it.kind === 'matrix') v.view.setMatrix(it);
+      else if (v.kind === 'note' && it.kind === 'note') v.view.setText(it.text);
     }
     this.updateChrome();
     syncDialog();
@@ -218,6 +221,7 @@ export class App {
     this.refresh();
     if (id) this.workspace.reveal(id);
     if (this.item?.kind === 'sheet') this.grid.focus();
+    else if (this.item?.kind === 'note') this.noteView?.focus();
     else this.matrixView?.focus();
   }
 
@@ -270,6 +274,7 @@ export class App {
       ? { w: Math.round(it.graph.width * 1.1 + 40), h: Math.round(it.graph.height * 1.1 + 40) }
       : it.kind === 'sheet' ? { w: 600, h: 420 }
       : it.kind === 'matrix' ? { w: 640, h: 460 }
+      : it.kind === 'note' ? { w: 420, h: 320 }
       : this.reportSize(it, it.sideBySide ? 700 : 640);
     const body = this.workspace.open(id, it.kind, it.name, size, at);
     if (it.kind === 'sheet') {
@@ -313,6 +318,10 @@ export class App {
           error: (m) => void showError(m),
         }),
       });
+    } else if (it.kind === 'note') {
+      const view = new NoteView(body, { type: (text) => this.typeNote(id, text), leave: () => { this.noteStep = undefined; } });
+      view.setText(it.text);
+      this.views.set(id, { kind: 'note', view });
     } else {
       body.classList.add('report-view');
       this.views.set(id, { kind: 'report', el: body });
@@ -574,7 +583,7 @@ export class App {
 
   private renderExplorer(): void {
     const frag = document.createDocumentFragment();
-    const icon = { sheet: '▦', matrix: '▩', graph: '◢', report: '≣' } as const;
+    const icon = { sheet: '▦', matrix: '▩', graph: '◢', report: '≣', note: '✎' } as const;
     const rows = explorerRows(this.project);
     // ao passar a outro item ativo, ele não fica escondido dentro de um item recolhido; recolher
     // depois, com ele ativo, é escolha do usuário e vale
@@ -612,7 +621,7 @@ export class App {
       row.append(caret, ic, nm);
       row.title = folder
         ? `Pasta de planilhas: as abas de uma janela${opened ? '' : ' (janela fechada: clique para abrir)'}`
-        : `${{ sheet: 'Planilha', matrix: 'Matriz', graph: 'Gráfico', report: 'Relatório' }[it!.kind]}${opened ? '' : ' (janela fechada: clique para abrir)'}`;
+        : `${{ sheet: 'Planilha', matrix: 'Matriz', graph: 'Gráfico', report: 'Relatório', note: 'Anotações' }[it!.kind]}${opened ? '' : ' (janela fechada: clique para abrir)'}`;
       // pasta: abre a aba que já está na janela (ou a primeira); item: ele mesmo
       const target = () => (folder ? folder.members.find((m) => this.workspace.has(m)) ?? folder.members[0] : id);
       row.addEventListener('mousedown', (e) => {
@@ -1415,6 +1424,33 @@ export class App {
     this.beginChange();
     for (const c of sel.cols) clearCellStyles(c, sel.r0, sel.r1);
     this.changed();
+  }
+
+  // ============================================================ anotações
+
+  /** Passo de desfazer da digitação em andamento: um por vez que se escreve, não um por letra. */
+  private noteStep: object | undefined;
+
+  private get noteView(): NoteView | undefined { const v = this.current ? this.views.get(this.current) : undefined; return v?.kind === 'note' ? v.view : undefined; }
+
+  /** Abre um bloco de notas novo, pronto para escrever. */
+  newNoteCmd(): void {
+    this.beginChange();
+    this.add(newNote(this.project));
+    this.changed();
+    this.noteView?.focus();
+  }
+
+  private typeNote(id: string, text: string): void {
+    const note = findItem(this.project, id, 'note');
+    if (!note || note.text === text) return;
+    if (!this.noteStep || this.undoStack[this.undoStack.length - 1] !== this.noteStep) {
+      this.beginChange();
+      this.noteStep = this.undoStack[this.undoStack.length - 1];
+    }
+    note.text = text;
+    this.dirty = true;
+    this.updateChrome(); // título e rascunho; as outras janelas não dependem do texto
   }
 
   // ============================================================ recálculo dos ajustes

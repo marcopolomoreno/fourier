@@ -106,6 +106,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .ex-graph .ex-icon { color: #c2410c; }
 .ex-report .ex-icon { color: #4b7a2a; }
 .ex-matrix .ex-icon { color: #0f766e; }
+.ex-note .ex-icon { color: #7c3aed; }
 .ex-folder .ex-icon { position: relative; height: 16px; }
 .ex-folder .ex-icon::before { content: ''; position: absolute; left: 1px; top: 5px; width: 14px; height: 9px; border-radius: 2px; background: #d9a21b; }
 .ex-folder .ex-icon::after { content: ''; position: absolute; left: 1px; top: 3px; width: 6px; height: 3px; border-radius: 2px 2px 0 0; background: #d9a21b; }
@@ -154,6 +155,9 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .win-graph .win-icon { color: #c2410c; }
 .win-report .win-icon { color: #4b7a2a; }
 .win-matrix .win-icon { color: #0f766e; }
+.win-note .win-icon { color: #7c3aed; }
+/* anotações: a janela inteira é o campo de texto */
+.note-text { display: block; box-sizing: border-box; width: 100%; height: 100%; padding: 10px 12px; border: 0; outline: none; resize: none; background: #fffef7; color: #222; font: 13px/1.55 Menlo, Consolas, monospace; overscroll-behavior: contain; -webkit-user-select: text; user-select: text; }
 .win-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .win-btn { width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; position: relative; }
 .win-btn:hover { background: rgba(0, 0, 0, .1); }

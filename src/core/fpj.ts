@@ -36,6 +36,7 @@ export function parseProject(text: string): Project {
       it.sheets = raw.map((m, k) => matrixSheetFromJson(m, `${it.id}.${k}`));
       if (!it.sheets.length) throw new Error(`a matriz ${it.name ?? i + 1} do projeto está vazia`);
     }
+    if (it.kind === 'note' && typeof it.text !== 'string') it.text = '';
     if (it.kind === 'sheet') for (const c of it.columns) c.values = c.values.map((v) => (v === null ? NaN : v));
     if (it.kind === 'graph') {
       for (const l of [...it.graph.layers, ...(it.graph.insets ?? [])]) {
