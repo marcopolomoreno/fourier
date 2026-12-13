@@ -121,6 +121,15 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .ex-name .ex-edit { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-weight: inherit; font-style: normal; color: var(--text, inherit); padding: 0 3px; margin: -1px 0; border: 1px solid var(--accent); border-radius: 3px; outline: none; background: #fff; }
 .ex-item.closed .ex-name { color: var(--muted); font-style: italic; }
 #content { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+/* janelas que passam da borda de baixo ou da direita fazem a área rolar */
+#content.workspace { overflow: auto; }
+#content.workspace.maxed { overflow: hidden; }
+/* com uma janela de opções aberta, a área maximizada também rola até o fim dela */
+#content.workspace.maxed:has(> .dlg) { overflow: auto; }
+/* as camadas de dentro da área (janelas, opções) ficam abaixo dos menus do app */
+#content { isolation: isolate; }
+/* no fim da rolagem de dentro de uma janela, a área não anda junto */
+.win-body, .grid-scroll, .report-view { overscroll-behavior: contain; }
 #empty-view { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #555; }
 #empty-view p { margin: 4px; }
 #status {
@@ -155,14 +164,15 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .win-btn.win-close:hover::before, .win-btn.win-close:hover::after { background: #fff; }
 .win-body { flex: 1; min-height: 0; position: relative; border-radius: 0 0 5px 5px; overflow: hidden; }
 .win-rs { position: absolute; z-index: 10; }
+/* as da direita e de baixo não passam da janela: passando, a área ganharia rolagem à toa */
 .win-rs.n { top: -3px; left: 6px; right: 6px; height: 6px; cursor: ns-resize; }
-.win-rs.s { bottom: -3px; left: 6px; right: 6px; height: 6px; cursor: ns-resize; }
-.win-rs.e { right: -3px; top: 6px; bottom: 6px; width: 6px; cursor: ew-resize; }
+.win-rs.s { bottom: -1px; left: 6px; right: 6px; height: 5px; cursor: ns-resize; }
+.win-rs.e { right: -1px; top: 6px; bottom: 6px; width: 5px; cursor: ew-resize; }
 .win-rs.w { left: -3px; top: 6px; bottom: 6px; width: 6px; cursor: ew-resize; }
-.win-rs.ne { right: -3px; top: -3px; width: 10px; height: 10px; cursor: nesw-resize; }
-.win-rs.sw { left: -3px; bottom: -3px; width: 10px; height: 10px; cursor: nesw-resize; }
+.win-rs.ne { right: -1px; top: -3px; width: 10px; height: 10px; cursor: nesw-resize; }
+.win-rs.sw { left: -3px; bottom: -1px; width: 10px; height: 10px; cursor: nesw-resize; }
 .win-rs.nw { left: -3px; top: -3px; width: 10px; height: 10px; cursor: nwse-resize; }
-.win-rs.se { right: -3px; bottom: -3px; width: 10px; height: 10px; cursor: nwse-resize; }
+.win-rs.se { right: -1px; bottom: -1px; width: 10px; height: 10px; cursor: nwse-resize; }
 /* maximizadas: todas ocupam a área; a ativa fica na frente */
 .workspace.maxed .win { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; border: 0; border-radius: 0; box-shadow: none; }
 .workspace.maxed .win-title, .workspace.maxed .win-body { border-radius: 0; }
@@ -269,7 +279,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 
 /* ---------------- diálogos ---------------- */
 .dlg {
-  position: fixed; z-index: 50; display: flex; flex-direction: column; width: max-content; min-width: 380px; max-width: min(760px, 94vw); max-height: 84vh;
+  position: absolute; z-index: 10000; display: flex; flex-direction: column; width: max-content; min-width: 380px; max-width: min(760px, 96%);
   background: #fbfbfb; border-radius: 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, .32); border: 1px solid #bdbdbd; outline: none;
 }
 .dlg-title { display: flex; align-items: center; gap: 12px; padding: 10px 12px 8px 18px; border-bottom: 1px solid #e3e3e3; cursor: move; touch-action: none; }

@@ -1,6 +1,7 @@
 /**
  * Área de trabalho com janelas internas: cada planilha, gráfico ou relatório aberto ganha uma
- * janela com barra de título, que se arrasta, redimensiona, maximiza e fecha. A geometria fica
+ * janela com barra de título, que se arrasta, redimensiona, maximiza e fecha. Uma janela que passa
+ * da borda de baixo ou da direita faz a área ganhar barras de rolagem. A geometria fica
  * em coordenadas da área (px). O conteúdo de cada janela é de quem a abriu (o App).
  */
 import type { Layout, WindowState } from '../core/project';
@@ -56,11 +57,24 @@ export function cascadeRects(n: number, cell: { x: number; y: number; w: number;
   });
 }
 
+/**
+ * Segura o tamanho atual da área durante um arrasto: se ela encolhesse, a rolagem andaria sozinha.
+ * Devolve como soltar.
+ */
+export function holdScrollArea(root: HTMLElement): () => void {
+  const hold = document.createElement('div');
+  hold.style.cssText = `position:absolute;left:${root.scrollLeft + root.clientWidth - 1}px;top:${root.scrollTop + root.clientHeight - 1}px;width:1px;height:1px`;
+  root.append(hold);
+  return () => hold.remove();
+}
+
 export class Workspace {
   private wins = new Map<string, Win>();
   /** Ordem de empilhamento, de baixo para cima (a última é a da frente). */
   private order: string[] = [];
   private maxed = false;
+  /** Rolagem de antes de maximizar, para voltar a ela. */
+  private scrolledAt = { x: 0, y: 0 };
   /** Onde ficavam as janelas fechadas (reabrem no mesmo lugar). */
   private closedAt = new Map<string, WindowState>();
 
@@ -89,7 +103,9 @@ export class Workspace {
     else {
       const k = this.order.length % 8;
       const w = Math.min(size.w, W - 20), h = Math.min(size.h + TITLE_H, H - 20);
-      st = { id, x: Math.min(10 + k * CASCADE_STEP, Math.max(0, W - w)), y: Math.min(10 + k * CASCADE_STEP, Math.max(0, H - h)), w, h };
+      // no que está à vista, mesmo com a área rolada
+      const { scrollLeft: sx, scrollTop: sy } = this.root;
+      st = { id, x: sx + Math.min(10 + k * CASCADE_STEP, Math.max(0, W - w)), y: sy + Math.min(10 + k * CASCADE_STEP, Math.max(0, H - h)), w, h };
     }
     const el = document.createElement('div');
     el.className = `win win-${kind}`;
@@ -171,13 +187,34 @@ export class Workspace {
   }
 
   toggleMax(on = !this.maxed): void {
+    const was = this.maxed;
+    if (on && !was) this.scrolledAt = { x: this.root.scrollLeft, y: this.root.scrollTop };
     this.maxed = on;
     this.root.classList.toggle('maxed', on);
+    if (on) this.scrollTo(0, 0);
+    else if (was) this.scrollTo(this.scrolledAt.x, this.scrolledAt.y);
+  }
+
+  private scrollTo(x: number, y: number): void {
+    this.root.scrollLeft = x;
+    this.root.scrollTop = y;
+  }
+
+  /** Rola a área até a barra de título da janela, se ela estiver fora de vista. */
+  reveal(id: string): void {
+    const w = this.wins.get(id);
+    if (!w || this.maxed) return;
+    const { W, H } = this.area();
+    const { scrollLeft: sx, scrollTop: sy } = this.root;
+    const x = w.st.x + w.st.w < sx + 60 || w.st.x > sx + W - 60 ? Math.max(0, w.st.x - 10) : sx;
+    const y = w.st.y < sy || w.st.y > sy + H - TITLE_H ? Math.max(0, w.st.y - 10) : sy;
+    this.scrollTo(x, y);
   }
 
   /** Lado a lado, na ordem dada (a da janela ativa não muda). */
   tile(ids = this.ids()): void {
     this.toggleMax(false);
+    this.scrollTo(0, 0);
     const { W, H } = this.area();
     const list = ids.filter((id) => this.wins.has(id));
     tileRects(list.length, W, H).forEach((r, k) => { const w = this.wins.get(list[k])!; Object.assign(w.st, r); this.apply(w); });
@@ -189,6 +226,7 @@ export class Workspace {
    */
   cascade(groups: string[][] = [this.ids()]): void {
     this.toggleMax(false);
+    this.scrollTo(0, 0);
     const { W, H } = this.area();
     const active = this.top();
     const lists = groups
@@ -241,12 +279,14 @@ export class Workspace {
       const x0 = e.clientX, y0 = e.clientY;
       const s0 = { ...w.st };
       const { W, H } = this.area();
+      const { scrollLeft: sx, scrollTop: sy } = this.root;
+      const release = holdScrollArea(this.root);
       const move = (ev: PointerEvent) => {
         const dx = ev.clientX - x0, dy = ev.clientY - y0;
         const st = w.st;
         if (mode === 'move') {
-          st.x = Math.round(Math.min(W - 60, Math.max(60 - s0.w, s0.x + dx)));
-          st.y = Math.round(Math.min(H - TITLE_H, Math.max(0, s0.y + dy)));
+          st.x = Math.round(Math.min(sx + W - 60, Math.max(60 - s0.w, s0.x + dx)));
+          st.y = Math.round(Math.min(sy + H - TITLE_H, Math.max(0, s0.y + dy)));
         } else {
           if (mode.includes('e')) st.w = Math.max(MIN_W, s0.w + dx);
           if (mode.includes('s')) st.h = Math.max(MIN_H, s0.h + dy);
@@ -261,6 +301,7 @@ export class Workspace {
         this.apply(w);
       };
       const up = () => {
+        release();
         h.removeEventListener('pointermove', move);
         h.removeEventListener('pointerup', up);
         h.removeEventListener('pointercancel', up);

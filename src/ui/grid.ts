@@ -109,7 +109,7 @@ export class Grid {
     window.addEventListener('mousedown', (e) => {
       const t = e.target as Element | null;
       if (!t || this.root.contains(t) || !this.root.isConnected) return;
-      if (t.closest('.workspace') && !t.closest('.sheet-tabs')) this.deselect();
+      if (t.closest('.workspace') && !t.closest('.sheet-tabs, .dlg')) this.deselect();
     }, { signal, capture: true });
     root.addEventListener('copy', (e) => this.onCopy(e, false));
     root.addEventListener('cut', (e) => this.onCopy(e, true));

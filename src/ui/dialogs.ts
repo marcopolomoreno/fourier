@@ -1,12 +1,14 @@
 /**
  * Janelas de opções, montadas a partir de uma lista de campos, e menus de contexto. Elas flutuam
- * sobre o app sem bloqueá-lo: arrastam-se pela barra de título e há uma de cada vez (abrir outra
- * fecha a anterior, sem aplicar).
+ * na área de trabalho sem bloquear o app: arrastam-se pela barra de título e há uma de cada vez
+ * (abrir outra fecha a anterior, sem aplicar). A janela não rola por dentro: passando da borda, é a
+ * área de trabalho que ganha a rolagem, como com as janelas internas.
  */
 
 import { closeColorPicker, colorWell } from './colorpicker';
 import { rawValue, formShape, rawValues, touchedKeys, type Raw } from './formstate';
 import { recallFields, recallPosition, rememberPosition, rememberValues } from './prefs';
+import { holdScrollArea } from './workspace';
 
 export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
@@ -69,31 +71,42 @@ export function syncDialog(): void {
   if (w?.sync && !w.sync() && current === w) w.cancel();
 }
 
+/** Quanto fica à vista para o lado e para baixo ao arrastar. */
 const EDGE = 80, TITLE = 40;
 
-/** Põe a janela no último lugar em que o usuário a deixou (ou no alto, ao centro), inteira na tela. */
-function place(box: HTMLElement): void {
-  const w = box.offsetWidth, h = box.offsetHeight;
-  const at = recallPosition() ?? { x: (window.innerWidth - w) / 2, y: window.innerHeight * 0.08 };
-  box.style.left = `${Math.round(Math.max(0, Math.min(at.x, window.innerWidth - w)))}px`;
-  box.style.top = `${Math.round(Math.max(0, Math.min(at.y, window.innerHeight - h)))}px`;
+const between = (v: number, min: number, max: number): number => Math.round(Math.max(min, Math.min(v, max)));
+
+/**
+ * Põe a janela no último lugar em que o usuário a deixou (ou no alto, ao centro) do que está à
+ * vista na área de trabalho. O lugar lembrado é em relação à parte visível, não à rolada.
+ */
+function place(box: HTMLElement, area: HTMLElement): void {
+  const w = box.offsetWidth, h = box.offsetHeight, W = area.clientWidth, H = area.clientHeight;
+  const at = recallPosition() ?? { x: (W - w) / 2, y: 12 };
+  box.style.left = `${area.scrollLeft + between(at.x, 0, W - w)}px`;
+  box.style.top = `${area.scrollTop + between(at.y, 0, H - h)}px`;
 }
 
-function draggable(box: HTMLElement, handle: HTMLElement): void {
+/** Leva a janela a (x, y), sem deixar o título sair do que está à vista. */
+function moveTo(box: HTMLElement, area: HTMLElement, x: number, y: number): void {
+  box.style.left = `${between(x, EDGE - box.offsetWidth, area.scrollLeft + area.clientWidth - EDGE)}px`;
+  box.style.top = `${between(y, 0, area.scrollTop + area.clientHeight - TITLE)}px`;
+}
+
+function draggable(box: HTMLElement, handle: HTMLElement, area: HTMLElement): void {
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.ctrlKey || (e.target as HTMLElement).closest('button')) return;
     e.preventDefault(); // o foco continua no campo
     handle.setPointerCapture(e.pointerId);
     const dx = e.clientX - box.offsetLeft, dy = e.clientY - box.offsetTop;
-    const move = (ev: PointerEvent) => {
-      box.style.left = `${Math.round(Math.max(EDGE - box.offsetWidth, Math.min(window.innerWidth - EDGE, ev.clientX - dx)))}px`;
-      box.style.top = `${Math.round(Math.max(0, Math.min(window.innerHeight - TITLE, ev.clientY - dy)))}px`;
-    };
+    const release = holdScrollArea(area);
+    const move = (ev: PointerEvent) => moveTo(box, area, ev.clientX - dx, ev.clientY - dy);
     const up = () => {
+      release();
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', up);
       handle.removeEventListener('pointercancel', up);
-      rememberPosition({ x: box.offsetLeft, y: box.offsetTop });
+      rememberPosition({ x: box.offsetLeft - area.scrollLeft, y: box.offsetTop - area.scrollTop });
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', up);
@@ -154,14 +167,12 @@ export function dialogWindow(title: string, body: HTMLElement, buttons: WindowBu
     });
     // Esc com o foco em lugar nenhum (depois de um clique no gráfico) também fecha
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target === document.body) press('cancel'); }, { signal: life.signal });
-    window.addEventListener('resize', () => {
-      box.style.left = `${Math.max(EDGE - box.offsetWidth, Math.min(box.offsetLeft, window.innerWidth - EDGE))}px`;
-      box.style.top = `${Math.max(0, Math.min(box.offsetTop, window.innerHeight - TITLE))}px`;
-    }, { signal: life.signal });
+    const area = document.querySelector<HTMLElement>('.workspace') ?? document.body;
+    window.addEventListener('resize', () => moveTo(box, area, box.offsetLeft, box.offsetTop), { signal: life.signal });
     current = win;
-    document.body.append(box);
-    place(box);
-    draggable(box, head);
+    area.append(box);
+    place(box, area);
+    draggable(box, head, area);
     const first = opts.focusButtons ? null : main.querySelector<HTMLElement>('input:not([type=checkbox]), select, textarea');
     (first ?? bar.querySelector<HTMLElement>('button.primary') ?? box).focus({ preventScroll: true });
     if (first instanceof HTMLInputElement) first.select();

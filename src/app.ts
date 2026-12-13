@@ -212,6 +212,7 @@ export class App {
   select(id: string | null): void {
     this.current = id;
     this.refresh();
+    if (id) this.workspace.reveal(id);
     if (this.item?.kind === 'sheet') this.grid.focus();
     else this.matrixView?.focus();
   }
