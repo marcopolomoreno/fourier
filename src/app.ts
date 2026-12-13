@@ -41,6 +41,7 @@ import { currentHistogram, editHistogramCommand } from './ui/analysis';
 import { importImage, profileCommand } from './ui/imageimport';
 import { convolutionCommand, derivativeCommand, integralCommand } from './ui/operations';
 import { errorBarsCommand } from './ui/errorbars';
+import { selectionStyle, setSelectionColor, setSelectionSize, stepSelectionSize, toggleSelectionBold, type Selection, type SelectionStyle } from './plot/selection';
 import { errorsOf, relinkErrors } from './core/errorbars';
 import { imageKind } from './core/image';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
@@ -303,13 +304,13 @@ export class App {
           maskRect: (li, hits, unmask) => this.maskRect(li, hits, unmask),
           maskPoint: (li, near) => this.maskPoint(li, near),
           fitMenu: (x, y) => this.fitMenu(this.fitsOf(findItem(this.project, id)), x, y),
-          pick: (sid) => this.pickCurve(sid),
+          select: (sel) => this.selectInGraph(id, sel),
           menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
           status: (m) => this.status(m),
         }),
       });
       const v = this.views.get(id);
-      if (v?.kind === 'graph') { v.view.setReader(this.dataReader); v.view.setMasking(this.masking); }
+      if (v?.kind === 'graph') { v.view.setReader(this.dataReader); v.view.setMasking(this.masking); v.view.setSelection(this.selections.get(id) ?? null); }
     } else if (it.kind === 'matrix') {
       this.views.set(id, {
         kind: 'matrix',
@@ -482,8 +483,15 @@ export class App {
       graph: () => this.graphItem?.graph ?? null,
       curve: () => this.currentCurve()?.id ?? null,
       pick: (id) => this.pickCurve(id),
-      color: (color, merge) => this.setCurveColor(color, merge),
+      color: (color, merge) => (this.currentSelection() ? this.editSelection((g, sel) => setSelectionColor(g, sel, color), merge) : this.setCurveColor(color, merge)),
       fontSize: (size) => this.setFontSize(size),
+      selection: () => {
+        const c = this.currentSelection();
+        return c && { ...c.style, key: JSON.stringify(c.sel), seriesId: c.sel.kind === 'series' ? c.sel.seriesId : null };
+      },
+      selectionSize: (size) => this.editSelection((g, sel) => setSelectionSize(g, sel, size)),
+      selectionStep: (by) => this.editSelection((g, sel) => stepSelectionSize(g, sel, by)),
+      selectionBold: () => this.editSelection(toggleSelectionBold),
       status: (m) => this.status(m),
       sheet: () => !!this.sheet,
       cells: () => this.cellsState(),
@@ -504,8 +512,50 @@ export class App {
   pickCurve(seriesId: string): void {
     const gi = this.graphItem;
     if (!gi) return;
-    this.pickedCurve.set(gi.id, seriesId);
+    const layer = allLayers(gi.graph).findIndex((l) => l.series.some((s) => s.id === seriesId));
+    if (layer >= 0) this.selectInGraph(gi.id, { kind: 'series', layer, seriesId });
+  }
+
+  /** O que está selecionado em cada gráfico (só da tela; não vai para o arquivo). */
+  private selections = new Map<string, Selection>();
+
+  /** Um clique no gráfico `gid`: passa a valer na barra de ferramentas; null = nada selecionado. */
+  private selectInGraph(gid: string, sel: Selection | null): void {
+    const g = this.graphById(gid);
+    if (!g) return;
+    const style = sel && selectionStyle(g, sel);
+    if (sel && style) {
+      this.selections.set(gid, sel);
+      if (sel.kind === 'series') this.pickedCurve.set(gid, sel.seriesId);
+    } else this.selections.delete(gid);
+    const v = this.views.get(gid);
+    if (v?.kind === 'graph') v.view.setSelection(this.selections.get(gid) ?? null);
     this.graphBar?.sync();
+    if (style) this.status(`Selecionado: ${style.label}. Mude na barra de ferramentas; duplo clique abre as opções; Esc tira a seleção.`);
+  }
+
+  /** A seleção do gráfico ativo, se o que foi selecionado ainda existe. */
+  private currentSelection(): { sel: Selection; style: SelectionStyle } | null {
+    const gi = this.graphItem;
+    const sel = gi && this.selections.get(gi.id);
+    const style = sel && selectionStyle(gi.graph, sel);
+    return sel && style ? { sel, style } : null;
+  }
+
+  /** Muda o que está selecionado, num passo de desfazer (`merge`: continua o passo da cor). */
+  private editSelection(change: (g: Graph, sel: Selection) => void, merge = false): void {
+    const gi = this.graphItem, c = this.currentSelection();
+    if (!gi || !c) return;
+    // ensaio numa cópia: sem mudança (limite de tamanho, mesma cor), não há o que desfazer
+    const trial = structuredClone(gi.graph);
+    change(trial, c.sel);
+    if (JSON.stringify(trial) === JSON.stringify(gi.graph)) { this.graphBar?.sync(); return; }
+    if (!merge || !this.colorStep || this.undoStack[this.undoStack.length - 1] !== this.colorStep) {
+      this.beginChange();
+      this.colorStep = merge ? this.undoStack[this.undoStack.length - 1] : undefined;
+    }
+    change(gi.graph, c.sel);
+    this.changed();
   }
 
   /** `merge`: continua a mesma escolha (o seletor do sistema muda a cor várias vezes). */

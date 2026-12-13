@@ -31,6 +31,10 @@ export interface Axis {
   /** Fonte própria dos números e do título deste eixo (ausente = a da página). */
   tickFont?: TextStyle;
   titleFont?: TextStyle;
+  /** Cores da linha com os ticks, dos números e do título (ausente = preto). */
+  color?: string;
+  tickColor?: string;
+  titleColor?: string;
 }
 
 export type SeriesKind = 'scatter' | 'line' | 'linesymbol' | 'bar';

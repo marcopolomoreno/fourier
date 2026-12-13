@@ -428,3 +428,8 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .image-preview { margin-top: 8px; }
 .image-preview canvas { display: block; max-width: 100%; border: 1px solid #c8c8c8; image-rendering: pixelated; }
 .image-preview .form-note { margin-top: 4px; }
+
+/* ---------------- seleção no gráfico (só na tela) ---------------- */
+.sel-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.sel-box { position: absolute; border: 1px dashed var(--accent); }
+.sel-handle { position: absolute; width: 7px; height: 7px; margin: -4px 0 0 -4px; background: #fff; border: 1.5px solid var(--accent); box-sizing: border-box; }

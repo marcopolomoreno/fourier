@@ -1,6 +1,7 @@
 /**
  * Tela do gráfico: desenha num canvas (ajustado à área disponível) e trata o mouse: zoom por
- * retângulo, arrastar a legenda (e mudar o tamanho dela pelos cantos), duplo clique para editar eixos, curvas e legenda.
+ * retângulo, arrastar a legenda (e mudar o tamanho dela pelos cantos), um clique para selecionar
+ * (curva, eixo, números, título, legenda ou texto) e duplo clique para editar.
  * Com a máscara ligada, o retângulo e o clique marcam pontos em vez de dar zoom.
  */
 import { CanvasPainter } from '../plot/canvas';
@@ -8,6 +9,7 @@ import type { Painter } from '../plot/painter';
 import { allLayers, textFont, type Graph, type Legend } from '../plot/model';
 import { dragView } from '../plot/projection';
 import { legendResize, noteLayout, renderGraph, type Corner, type LayerGeom, type Rect, type Resolver } from '../plot/render';
+import { axisPartAt, selectionMarks, type Selection } from '../plot/selection';
 import { localNumber } from './prefs';
 import { fitButton, setFitButton } from './fitbutton';
 import type { FitState } from '../core/fit/link';
@@ -40,8 +42,8 @@ export interface GraphViewHost {
   maskPoint(layer: number, near: { seriesId: string; index: number }[]): void;
   /** Clique no ícone de recálculo dos ajustes (coordenadas da tela). */
   fitMenu(x: number, y: number): void;
-  /** Clique (sem arrastar) numa curva: ela passa a ser a curva escolhida na barra de ferramentas. */
-  pick(seriesId: string): void;
+  /** Clique (sem arrastar): o que passa a estar selecionado; null = nada. */
+  select(sel: Selection | null): void;
   /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
   /** `data`: as coordenadas do clique nos eixos do painel (null fora dos painéis e no 3D). */
   menu(x: number, y: number, hit: GraphHit, at: { fx: number; fy: number; data: { x: number; y: number } | null }): void;
@@ -62,7 +64,7 @@ export class GraphView {
   private drag: null | {
     kind: 'zoom' | 'mask' | 'legend' | 'legend-size' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string;
     /** Máscara: Shift apertado no começo (desmascarar). */ shift?: boolean;
-    /** Curva sob o mouse ao apertar. */ series?: string; x0: number; y0: number; ox?: number; oy?: number;
+    x0: number; y0: number; ox?: number; oy?: number;
     /** Legenda: canto puxado, retângulo e fonte de partida, e como ela estava (para desfazer o desenho ao vivo). */
     corner?: Corner; rect?: Rect; size0?: number; saved?: Legend;
   } = null;
@@ -73,6 +75,11 @@ export class GraphView {
   private masking = false;
   private dot: HTMLElement;
   private tip: HTMLElement;
+  private selected: Selection | null = null;
+  /** Contornos e alças da seleção: só na tela, não vão para as figuras. */
+  private marks = document.createElement('div');
+  /** Onde o botão desceu, para distinguir o clique do arrasto. */
+  private press: [number, number] | null = null;
   /** Ícone de recálculo, no canto da página; é da tela, não vai para as figuras. */
   private fit = fitButton();
 
@@ -94,11 +101,18 @@ export class GraphView {
     this.dot.hidden = this.tip.hidden = true;
     this.fit.hidden = true;
     this.fit.addEventListener('click', () => { const r = this.fit.getBoundingClientRect(); this.host.fitMenu(r.left, r.bottom); });
-    this.page.append(this.canvas, this.band, this.dot, this.tip, this.fit);
+    this.marks.className = 'sel-layer';
+    this.page.append(this.canvas, this.marks, this.band, this.dot, this.tip, this.fit);
     root.append(this.page);
     this.resize.observe(root);
     const signal = this.life.signal;
     this.canvas.addEventListener('mousedown', (e) => this.onDown(e));
+    // clique fora da página, ou Esc: nada selecionado
+    root.addEventListener('mousedown', (e) => { if (e.target === root) this.host.select(null); });
+    window.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key === 'Escape' && this.selected && !t?.closest?.('input, select, textarea, dialog, .dlg')) this.host.select(null);
+    }, { signal });
     window.addEventListener('mousemove', (e) => this.onMove(e), { signal });
     window.addEventListener('mouseup', (e) => this.onUp(e), { signal });
     this.canvas.addEventListener('dblclick', (e) => {
@@ -243,6 +257,33 @@ export class GraphView {
     this.painter = p;
     this.geoms = renderGraph(this.masking && g.hideMasked ? { ...g, hideMasked: false } : g, p, this.resolve);
     this.hideReader();
+    this.drawMarks();
+  }
+
+  /** Destaca o que está selecionado (null: nada). */
+  setSelection(sel: Selection | null): void {
+    this.selected = sel;
+    this.drawMarks();
+  }
+
+  private drawMarks(): void {
+    const sel = this.selected;
+    const found = sel ? selectionMarks(this.geoms, sel, sel.kind === 'text' ? this.noteRect(sel.id) : null) : { boxes: [], handles: [] };
+    const k = this.scale;
+    const mark = (cls: string, style: Partial<CSSStyleDeclaration>) => { const d = document.createElement('div'); d.className = cls; Object.assign(d.style, style); return d; };
+    this.marks.replaceChildren(
+      ...found.boxes.map((r) => mark('sel-box', { left: `${r.x * k}px`, top: `${r.y * k}px`, width: `${r.w * k}px`, height: `${r.h * k}px` })),
+      ...found.handles.map(([x, y]) => mark('sel-handle', { left: `${x * k}px`, top: `${y * k}px` })),
+    );
+  }
+
+  /** O que um clique em (x, y) seleciona. */
+  private selectionAt(x: number, y: number): Selection | null {
+    const hit = this.hitTest(x, y);
+    if (hit.kind === 'text') return hit;
+    if (hit.kind === 'legend') return hit;
+    if (hit.kind === 'series' || hit.kind === 'timebar') return { kind: 'series', layer: hit.layer, seriesId: hit.seriesId };
+    return hit.kind === 'colorbar' ? null : axisPartAt(this.geoms, x, y);
   }
 
   /** Coordenadas do mouse no sistema do gráfico (px da página). */
@@ -341,6 +382,7 @@ export class GraphView {
   private onDown(e: MouseEvent): void {
     if (e.button !== 0) return;
     const [x, y] = this.local(e);
+    this.press = [x, y];
     const corner = this.legendHandle(x, y);
     const layer = corner && this.graph ? allLayers(this.graph)[corner.layer] : undefined;
     if (corner && layer) {
@@ -368,13 +410,13 @@ export class GraphView {
       e.preventDefault();
     } else if ((hit.kind === 'plot' || hit.kind === 'series') && this.geoms[hit.layer].view3d) {
       const v = this.geoms[hit.layer].view3d!;
-      this.drag = { kind: 'rotate', layer: hit.layer, series: hit.kind === 'series' ? hit.seriesId : undefined, x0: x, y0: y, ox: v.azimuth, oy: v.elevation };
+      this.drag = { kind: 'rotate', layer: hit.layer, x0: x, y0: y, ox: v.azimuth, oy: v.elevation };
       e.preventDefault();
     } else if (this.masking && (hit.kind === 'plot' || hit.kind === 'series')) {
       this.drag = { kind: 'mask', layer: hit.layer, x0: x, y0: y, shift: e.shiftKey };
       e.preventDefault();
     } else if (hit.kind === 'plot' || hit.kind === 'series') {
-      this.drag = { kind: 'zoom', layer: hit.layer, series: hit.kind === 'series' ? hit.seriesId : undefined, x0: x, y0: y };
+      this.drag = { kind: 'zoom', layer: hit.layer, x0: x, y0: y };
       e.preventDefault();
     }
   }
@@ -464,11 +506,19 @@ export class GraphView {
       const handle = this.insetHandle(x, y);
       if (handle) { this.canvas.style.cursor = handle.kind === 'inset-move' ? 'move' : 'nwse-resize'; return; }
       if (this.masking && (hit.kind === 'plot' || hit.kind === 'series') && !this.geoms[hit.layer].view3d) { this.canvas.style.cursor = 'crosshair'; return; }
+      // sobre o título, os números ou a linha de um eixo, o clique seleciona
+      if ((hit.kind === 'plot' || hit.kind === 'none') && axisPartAt(this.geoms, x, y)) { this.canvas.style.cursor = 'pointer'; return; }
       this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' || hit.kind === 'colorbar' || hit.kind === 'timebar' ? 'pointer' : hit.kind === 'plot' ? (this.geoms[hit.layer].view3d ? 'grab' : 'crosshair') : 'default';
     }
   }
 
   private onUp(e: MouseEvent): void {
+    const press = this.press;
+    this.press = null;
+    if (press && !this.masking) {
+      const [ux, uy] = this.local(e);
+      if (Math.abs(ux - press[0]) <= 2 && Math.abs(uy - press[1]) <= 2) this.host.select(this.selectionAt(press[0], press[1]));
+    }
     const d = this.drag;
     if (!d) return;
     this.drag = null;
@@ -476,7 +526,6 @@ export class GraphView {
     this.band.classList.remove('mask');
     this.canvas.style.cursor = '';
     const [x, y] = this.local(e);
-    if (d.series && Math.abs(x - d.x0) <= 2 && Math.abs(y - d.y0) <= 2) this.host.pick(d.series);
     if (d.kind === 'text') {
       const g = this.graph, t = g?.texts?.find((n) => n.id === d.id);
       if (!g || !t || (Math.abs(x - d.x0) < 2 && Math.abs(y - d.y0) < 2)) return;

@@ -65,6 +65,7 @@ src/
              emf.ts (EMF vetorial: o gráfico copiado no Windows, para colar no Office)
              png.ts (imagem dos mapas de cor no SVG)  trajectory.ts (trajetórias)
              projection.ts + render3d.ts (vista 3D)  draw.ts (texto rico e símbolos)
+             selection.ts (seleção com um clique: eixos, números, títulos, curvas, legenda e textos)
              template.ts (modelos de gráfico: extrair, preencher, aplicar; arquivo .fpt)
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts
              noteview.ts (janela de anotações)  operations.ts (janelas de derivada, integral e convolução)

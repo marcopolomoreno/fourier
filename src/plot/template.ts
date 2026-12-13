@@ -280,6 +280,7 @@ function copyAxisFonts(to: Axis, from: Axis): void {
 function copyAxis(to: Axis, from: Axis, keep: TemplateKeep): void {
   const rescaled = to.scale !== from.scale;
   Object.assign(to, { scale: from.scale, ticks: from.ticks, minor: from.minor, grid: from.grid });
+  for (const key of ['color', 'tickColor', 'titleColor'] as const) carry(to, from, key);
   copyAxisFonts(to, from);
   if (keep.titles && from.title) to.title = from.title;
   if (keep.limits) Object.assign(to, { min: from.min, max: from.max, step: from.step });

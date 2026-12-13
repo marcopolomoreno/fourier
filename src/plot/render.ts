@@ -37,7 +37,12 @@ export interface Resolver {
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
+/** Parte clicável de um eixo: a linha com os ticks, os números ou o título. */
+export interface AxisPart { kind: 'axis' | 'ticks' | 'title'; axis: 'x' | 'y' | 'x2' | 'y2'; rect: Rect }
+
 export interface LayerGeom {
+  /** Partes dos eixos 2D, para selecionar com um clique. */
+  parts?: AxisPart[];
   layerId: string;
   box: Rect;
   xRange: [number, number];
@@ -771,9 +776,19 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
 
   // moldura e ticks nos quatro lados (o da direita e o do topo repetem os da esquerda e de baixo,
   // a não ser que a camada tenha eixo extra)
-  p.rect(box.x, box.y, box.w, box.h, null, axisStroke);
-  const tickStroke: Stroke = { color: BLACK, width: g.axisWidth };
-  const minorStroke: Stroke = { color: BLACK, width: Math.max(0.75, g.axisWidth * 0.75) };
+  const topName = sec.x2 ? 'x2' : 'x', rightName = sec.y2 ? 'y2' : 'y';
+  const xColor = xAxis.color ?? BLACK, yColor = yAxis.color ?? BLACK;
+  const topColor = sec.x2?.ax.color ?? xColor, rightColor = sec.y2?.ax.color ?? yColor;
+  if ([xColor, yColor, topColor, rightColor].every((c) => c === BLACK)) p.rect(box.x, box.y, box.w, box.h, null, axisStroke);
+  else {
+    const x1 = box.x + box.w, y1 = box.y + box.h;
+    p.polyline([box.x, box.y, x1, box.y], { ...axisStroke, color: topColor });
+    p.polyline([x1, box.y, x1, y1], { ...axisStroke, color: rightColor });
+    p.polyline([box.x, box.y, box.x, y1], { ...axisStroke, color: yColor });
+    p.polyline([box.x, y1, x1, y1], { ...axisStroke, color: xColor });
+  }
+  const tickStroke = (color: string): Stroke => ({ color, width: g.axisWidth });
+  const minorStroke = (color: string): Stroke => ({ color, width: Math.max(0.75, g.axisWidth * 0.75) });
   const side = (vals: number[], pos: (v: number) => number, len: number, dir: Axis['ticks'], at: 'bottom' | 'top' | 'left' | 'right', st: Stroke) => {
     const inn = dir === 'out' ? 0 : len, out = dir === 'in' ? 0 : len;
     const segs: number[] = [];
@@ -794,36 +809,59 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   };
   const topAx: Axis = sec.x2?.ax ?? xAxis, topT = x2t ?? xt, topPos = sec.x2 ? mx2.to : mx.to;
   const rightAx: Axis = sec.y2?.ax ?? yAxis, rightT = st2.y2 ?? yt, rightPos = sec.y2 ? my2.to : my.to;
-  side(xt.major, mx.to, TICK, xAxis.ticks, 'bottom', tickStroke);
-  side(xt.minor, mx.to, MINOR, xAxis.ticks, 'bottom', minorStroke);
+  side(xt.major, mx.to, TICK, xAxis.ticks, 'bottom', tickStroke(xColor));
+  side(xt.minor, mx.to, MINOR, xAxis.ticks, 'bottom', minorStroke(xColor));
   // num mapa, sem eixo extra, o topo e a direita ficam sem ticks (para fora, iriam contra a barra)
   const mirrorTop = !map || !!sec.x2, mirrorRight = !map || !!sec.y2;
   if (mirrorTop) {
-    side(topT.major, topPos, TICK, topAx.ticks, 'top', tickStroke);
-    side(topT.minor, topPos, MINOR, topAx.ticks, 'top', minorStroke);
+    side(topT.major, topPos, TICK, topAx.ticks, 'top', tickStroke(topColor));
+    side(topT.minor, topPos, MINOR, topAx.ticks, 'top', minorStroke(topColor));
   }
-  side(yt.major, my.to, TICK, yAxis.ticks, 'left', tickStroke);
-  side(yt.minor, my.to, MINOR, yAxis.ticks, 'left', minorStroke);
+  side(yt.major, my.to, TICK, yAxis.ticks, 'left', tickStroke(yColor));
+  side(yt.minor, my.to, MINOR, yAxis.ticks, 'left', minorStroke(yColor));
   if (mirrorRight) {
-    side(rightT.major, rightPos, TICK, rightAx.ticks, 'right', tickStroke);
-    side(rightT.minor, rightPos, MINOR, rightAx.ticks, 'right', minorStroke);
+    side(rightT.major, rightPos, TICK, rightAx.ticks, 'right', tickStroke(rightColor));
+    side(rightT.minor, rightPos, MINOR, rightAx.ticks, 'right', minorStroke(rightColor));
   }
+
+  // as partes clicáveis: as linhas dos quatro lados e, abaixo, os números e os títulos desenhados
+  const parts: AxisPart[] = [];
+  const part = (kind: AxisPart['kind'], axis: AxisPart['axis'], x: number, y: number, w: number, h: number) => parts.push({ kind, axis, rect: { x, y, w, h } });
+  const reach = 4;
+  part('axis', 'x', box.x, box.y + box.h - reach, box.w, 2 * reach);
+  part('axis', topName, box.x, box.y - reach, box.w, 2 * reach);
+  part('axis', 'y', box.x - reach, box.y, 2 * reach, box.h);
+  part('axis', rightName, box.x + box.w - reach, box.y, 2 * reach, box.h);
 
   // números dos eixos
   const xl = labelsOf(g, xt, xlog);
   const labelTop = box.y + box.h + gap + outX;
-  if (showX) xt.major.forEach((v, i) => drawRich(p, xl[i], mx.to(v), labelTop, xFont.ticks, BLACK, 'center', 'top'));
+  if (showX) {
+    let lo = Infinity, hi = -Infinity;
+    xt.major.forEach((v, i) => {
+      const x = mx.to(v), w = drawRich(p, xl[i], x, labelTop, xFont.ticks, xAxis.tickColor ?? BLACK, 'center', 'top');
+      if (Number.isFinite(x)) { lo = Math.min(lo, x - w / 2); hi = Math.max(hi, x + w / 2); }
+    });
+    if (hi > lo) part('ticks', 'x', lo, labelTop, hi - lo, xFont.ticks.size * 1.15);
+  }
   const yl = labelsOf(g, yt, ylog);
   let yLabelW = 0;
   yt.major.forEach((v, i) => {
     if (o.trimTop && my.to(v) < box.y + yFont.ticks.size * 0.5) return;
-    yLabelW = Math.max(yLabelW, drawRich(p, yl[i], box.x - gap - outY, my.to(v), yFont.ticks, BLACK, 'right', 'middle')); });
+    yLabelW = Math.max(yLabelW, drawRich(p, yl[i], box.x - gap - outY, my.to(v), yFont.ticks, yAxis.tickColor ?? BLACK, 'right', 'middle')); });
+  if (yLabelW) part('ticks', 'y', box.x - gap - outY - yLabelW, box.y - yFont.ticks.size / 2, yLabelW, box.h + yFont.ticks.size);
 
   // títulos
   const xTitleY = showX ? labelTop + xFont.ticks.size * 1.05 + gap : box.y + box.h;
-  if (showX && xAxis.title) drawRich(p, xAxis.title, box.x + box.w / 2, xTitleY, xFont.title, BLACK, 'center', 'top');
+  if (showX && xAxis.title) {
+    const w = drawRich(p, xAxis.title, box.x + box.w / 2, xTitleY, xFont.title, xAxis.titleColor ?? BLACK, 'center', 'top');
+    part('title', 'x', box.x + box.w / 2 - w / 2, xTitleY, w, xFont.title.size * 1.25);
+  }
   const yTitleX = box.x - gap - outY - yLabelW - gap - yFont.title.size * 0.25;
-  if (yAxis.title) drawRich(p, yAxis.title, yTitleX, box.y + box.h / 2, yFont.title, BLACK, 'center', 'baseline', -Math.PI / 2);
+  if (yAxis.title) {
+    const w = drawRich(p, yAxis.title, yTitleX, box.y + box.h / 2, yFont.title, yAxis.titleColor ?? BLACK, 'center', 'baseline', -Math.PI / 2);
+    part('title', 'y', yTitleX - yFont.title.size, box.y + box.h / 2 - w / 2, yFont.title.size * 1.25, w);
+  }
 
   // eixo X do topo: números acima da moldura e o título acima deles
   let x2geo: LayerGeom['x2'];
@@ -831,9 +869,13 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     const outT = sec.x2.ax.ticks !== 'in' ? TICK : 0;
     const base = box.y - gap - outT;
     const tl = labelsOf(g, x2t, x2log);
-    x2t.major.forEach((v, i) => { const x = mx2.to(v); if (Number.isFinite(x) && x >= box.x - 0.5 && x <= box.x + box.w + 0.5) drawRich(p, tl[i], x, base, x2Font.ticks, BLACK, 'center', 'baseline'); });
+    x2t.major.forEach((v, i) => { const x = mx2.to(v); if (Number.isFinite(x) && x >= box.x - 0.5 && x <= box.x + box.w + 0.5) drawRich(p, tl[i], x, base, x2Font.ticks, sec.x2!.ax.tickColor ?? BLACK, 'center', 'baseline'); });
+    part('ticks', 'x2', box.x, base - x2Font.ticks.size, box.w, x2Font.ticks.size * 1.2);
     const titleBase = base - x2Font.ticks.size * 1.05 - gap;
-    if (sec.x2.ax.title) drawRich(p, sec.x2.ax.title, box.x + box.w / 2, titleBase, x2Font.title, BLACK, 'center', 'baseline');
+    if (sec.x2.ax.title) {
+      const w = drawRich(p, sec.x2.ax.title, box.x + box.w / 2, titleBase, x2Font.title, sec.x2.ax.titleColor ?? BLACK, 'center', 'baseline');
+      part('title', 'x2', box.x + box.w / 2 - w / 2, titleBase - x2Font.title.size, w, x2Font.title.size * 1.25);
+    }
     const y0 = sec.x2.ax.title ? titleBase - x2Font.title.size : base - x2Font.ticks.size;
     x2geo = {
       range: sec.x2.r, linked: !!sec.x2.f, fromPx: mx2.from,
@@ -849,10 +891,14 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     let w2 = 0;
     st2.y2.major.forEach((v, i) => {
       if (o.trimTop && my2.to(v) < box.y + y2Font.ticks.size * 0.5) return;
-      w2 = Math.max(w2, drawRich(p, rl[i], xl0, my2.to(v), y2Font.ticks, BLACK, 'left', 'middle'));
+      w2 = Math.max(w2, drawRich(p, rl[i], xl0, my2.to(v), y2Font.ticks, sec.y2!.ax.tickColor ?? BLACK, 'left', 'middle'));
     });
+    if (w2) part('ticks', 'y2', xl0, box.y - y2Font.ticks.size / 2, w2, box.h + y2Font.ticks.size);
     const titleX = xl0 + w2 + gap + y2Font.title.size * 0.25;
-    if (sec.y2.ax.title) drawRich(p, sec.y2.ax.title, titleX, box.y + box.h / 2, y2Font.title, BLACK, 'center', 'baseline', Math.PI / 2);
+    if (sec.y2.ax.title) {
+      const w = drawRich(p, sec.y2.ax.title, titleX, box.y + box.h / 2, y2Font.title, sec.y2.ax.titleColor ?? BLACK, 'center', 'baseline', Math.PI / 2);
+      part('title', 'y2', titleX - y2Font.title.size * 0.25, box.y + box.h / 2 - w / 2, y2Font.title.size * 1.25, w);
+    }
     const x1 = sec.y2.ax.title ? titleX + y2Font.title.size : xl0 + w2;
     y2geo = {
       range: sec.y2.r, fromPy: my2.from,
@@ -877,7 +923,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
     layerId: layer.id, box, xRange: xr, yRange: yr, toPx, fromPx,
     xAxisRect: { x: box.x, y: box.y + box.h - TICK, w: box.w, h: (showX ? xTitleY + (xAxis.title ? xFont.title.size : xFont.ticks.size) * 1.3 : box.y + box.h + TICK) - (box.y + box.h - TICK) },
     yAxisRect: { x: yTitleX - yFont.title.size, y: box.y, w: box.x + TICK - (yTitleX - yFont.title.size), h: box.h },
-    legendRect, seriesPx, x2: x2geo, y2: y2geo, barRect,
+    legendRect, seriesPx, x2: x2geo, y2: y2geo, barRect, parts,
     ...(seriesBars.size ? { seriesBars } : {}),
     ...(seriesT.size ? { seriesT, timeBars } : {}),
     ...(map ? { zAt: (px: number, py: number) => valueAt(map, ...fromPx(px, py), layer.map!.smooth) } : {}),
