@@ -14,7 +14,7 @@ export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
   | { kind: 'area'; key: string; label: string; value: string; rows?: number; hint?: string }
   | { kind: 'number'; key: string; label: string; value: number | null; placeholder?: string; hint?: string; hideWhen?: Condition }
-  | { kind: 'select'; key: string; label: string; value: string; options: [string, string][] }
+  | { kind: 'select'; key: string; label: string; value: string; options: [string, string][]; hideWhen?: Condition }
   | { kind: 'check'; key: string; label: string; value: boolean }
   | { kind: 'color'; key: string; label: string; value: string }
   | { kind: 'heading'; label: string }
@@ -23,9 +23,9 @@ export type Field =
 export type Values = Record<string, string | number | boolean | null>;
 
 /** O campo some enquanto o campo `key` vale `is` (a quantidade, quando a escolha dispensa uma). */
-export interface Condition { key: string; is: string }
+export interface Condition { key: string; is: string | string[] }
 
-const isHidden = (f: Field, v: Values): boolean => f.kind === 'number' && !!f.hideWhen && v[f.hideWhen.key] === f.hideWhen.is;
+const isHidden = (f: Field, v: Values): boolean => 'hideWhen' in f && !!f.hideWhen && [f.hideWhen.is].flat().includes(String(v[f.hideWhen.key]));
 
 /** Campos que o diálogo lembra de uma vez para outra (ver prefs.ts): `id` do diálogo e as chaves. */
 export interface Remember { id: string; keys: string[] }
@@ -302,7 +302,7 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
   const refresh = () => {
     const v = values();
     // só os que têm `hideWhen`: os outros são escondidos por quem montou o formulário
-    for (const [f, row] of rows) if (f.kind === 'number' && f.hideWhen) row.hidden = isHidden(f, v);
+    for (const [f, row] of rows) if ('hideWhen' in f && f.hideWhen) row.hidden = isHidden(f, v);
   };
   root.addEventListener('change', refresh);
   refresh();

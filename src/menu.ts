@@ -8,6 +8,7 @@ import { dialogWindow } from './ui/dialogs';
 import { menuBar, type BarMenu } from './ui/menubar';
 import { matchesShortcut } from './ui/shortcuts';
 import { correlationCommand, descriptiveCommand, editHistogramCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
+import { errorBarsCommand } from './ui/errorbars';
 import { convolutionCommand, derivativeCommand, integralCommand } from './ui/operations';
 import { profileCommand } from './ui/imageimport';
 import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
@@ -49,6 +50,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('role-y', 'Definir como Y', (a) => a.setRole('Y')),
     C('role-yerr', 'Definir como erro em Y', (a) => a.setRole('yErr')),
     C('role-xerr', 'Definir como erro em X', (a) => a.setRole('xErr')),
+    C('err-calc', 'Calcular barras de erro…', (a) => void errorBarsCommand(a)),
     C('role-l', 'Definir como rótulo', (a) => a.setRole('L')),
     C('formula', 'Valores por fórmula…', (a) => void a.columnFormula(), 'CmdOrCtrl+Shift+F'),
     C('recalc', 'Recalcular fórmulas', (a) => a.recalculate()),
@@ -102,6 +104,7 @@ export const COMMANDS: Record<string, Command[]> = {
     C('fit-poly', 'Ajuste polinomial…', (a) => void fitCommand(a, 'poly')),
     C('fit-nl', 'Ajuste não linear…', (a) => void fitCommand(a, 'gauss'), 'CmdOrCtrl+Shift+L'),
     C('fit-recalc', 'Recalcular ajustes', (a) => a.recalculateNow()),
+    C('err-bars', 'Barras de erro…', (a) => void errorBarsCommand(a)),
     C('deriv', 'Derivada…', (a) => void derivativeCommand(a)),
     C('integ', 'Integral…', (a) => void integralCommand(a)),
     C('conv', 'Convolução…', (a) => void convolutionCommand(a)),
@@ -136,9 +139,9 @@ export const commandById = (id: string) => ALL.find((c) => c.id === id);
 export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Arquivo', ids: ['new', 'new-note', '-', 'open', 'open-foreign', '-', 'import', 'import-image', '-', 'save', 'saveas', '-', 'export-png', 'export-svg', 'export-pdf', 'export-sheet-pdf', '-', 'reset-prefs'] },
   { title: 'Editar', ids: ['undo', 'redo', '-', 'decimal'] },
-  { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'cell-bold', 'cell-color', 'cell-clear-style', '-', 'sparklines'] },
+  { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', 'err-calc', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'cell-bold', 'cell-color', 'cell-clear-style', '-', 'sparklines'] },
   { title: 'Matriz', ids: ['new-matrix', '-', 'matrix-dims', 'matrix-view', '-', 'matrix-transpose', 'matrix-flip-v', 'matrix-flip-h', '-', 'matrix-to-sheet', 'matrix-to-xyz', 'sheet-to-matrix'] },
-  { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
+  { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', 'err-bars', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
   { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', 'fit-recalc', '-', 'deriv', 'integ', 'conv', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft', '-', 'profile', '-', 'mask', 'unmask-all', 'mask-show'] },
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
 ];

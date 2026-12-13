@@ -40,6 +40,8 @@ import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncD
 import { currentHistogram, editHistogramCommand } from './ui/analysis';
 import { importImage, profileCommand } from './ui/imageimport';
 import { convolutionCommand, derivativeCommand, integralCommand } from './ui/operations';
+import { errorBarsCommand } from './ui/errorbars';
+import { errorsOf, relinkErrors } from './core/errorbars';
 import { imageKind } from './core/image';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
@@ -1237,7 +1239,9 @@ export class App {
     const cols = this.grid.selectedColumns();
     if (cols.length === 0) return;
     this.beginChange();
+    const sheet = this.sheet!, errors = errorsOf(sheet);
     for (const c of cols) c.role = role;
+    relinkErrors(this.project, sheet, errors);
     this.changed();
   }
 
@@ -1288,12 +1292,14 @@ export class App {
         return null;
       },
       apply: (v) => {
-        const col = at.find()!.col;
+        const { s, col } = at.find()!;
+        const errors = errorsOf(s);
         col.name = String(v.name).trim();
         col.longName = String(v.longName).trim();
         col.units = String(v.units).trim();
         col.role = v.role as Role;
         col.comment = String(v.comment).trim();
+        relinkErrors(this.project, s, errors);
       },
     });
   }
@@ -1617,6 +1623,7 @@ export class App {
       { label: 'Definir como erro em X (xErr)', action: () => this.setRole('xErr') },
       { label: 'Definir como rótulo', action: () => this.setRole('L') },
       { label: 'Desconsiderar', action: () => this.setRole('N') },
+      { label: 'Barras de erro…', action: () => void errorBarsCommand(this) },
       { separator: true, label: '' },
       { label: 'Valores por fórmula…', action: () => void this.columnFormula() },
       { label: 'Derivada…', action: () => void derivativeCommand(this) },
@@ -2485,6 +2492,7 @@ export class App {
     if (hit.kind === 'series' || hit.kind === 'timebar') {
       items.push({ label: 'Propriedades da curva…', action: () => void this.seriesDialog(hit.layer, hit.seriesId) });
       const se = this.layerOf(hit.layer)?.series.find((q) => q.id === hit.seriesId);
+      if (se?.ref && !this.layerOf(hit.layer)?.view3d) items.push({ label: 'Barras de erro…', action: () => void errorBarsCommand(this, hit.seriesId) });
       if (se?.ref) items.push({ label: 'Trajetória…', action: () => void this.trajectoryDialog(hit.layer, hit.seriesId) });
       if (se?.trajectory && !this.layerOf(hit.layer)?.view3d) items.push({ label: 'Tirar a trajetória', action: () => this.removeTrajectory(hit.layer, hit.seriesId) });
       items.push({ label: 'Remover curva', action: () => this.removeSeries(hit.layer, hit.seriesId) });
@@ -3103,7 +3111,7 @@ export class App {
         const colors = PALETTE.map((c) => c);
         const three = !!l.view3d;
         // numa vista 3D não há painéis, eixos extras, deslocamento, rótulo, erros nem barras
-        const flat = ['panel', 'yax', 'xax', 'yOffset', 'lblPos', 'lblText', 'errorBars', 'fill'];
+        const flat = ['panel', 'yax', 'xax', 'yOffset', 'lblPos', 'lblText', 'errorBars', 'errorWidth', 'errorCap', 'errorColor', 'fill'];
         const fields: Field[] = [
           { kind: 'text', key: 'name', label: 'Nome (legenda)', value: s.name },
           ...(allLayers(g).length > 1 ? [{ kind: 'select', key: 'panel', label: 'Painel', value: String(t.li), options: allLayers(g).map((_, i): [string, string] => [String(i), isInset(g, i) ? `Inserido ${i - g.layers.length + 1}` : `Painel ${i + 1}`]) } as Field] : []),
@@ -3121,14 +3129,22 @@ export class App {
           { kind: 'select', key: 'symbol', label: 'Forma', value: s.symbol, options: Object.entries(SYMBOL_LABEL) },
           { kind: 'number', key: 'symbolSize', label: 'Tamanho', value: s.symbolSize },
           { kind: 'select', key: 'symbolFill', label: 'Preenchimento', value: s.symbolFill, options: [['solid', 'Cheio'], ['hollow', 'Vazado']] },
+          { kind: 'heading', label: 'Barras de erro' },
           { kind: 'check', key: 'errorBars', label: 'Mostrar barras de erro', value: s.errorBars },
+          { kind: 'number', key: 'errorWidth', label: 'Espessura', value: s.errorWidth ?? null, placeholder: 'automática' },
+          { kind: 'number', key: 'errorCap', label: 'Meia largura da tampa', value: s.errorCap ?? null, placeholder: 'automática', hint: '0 = sem tampas' },
+          { kind: 'color', key: 'errorColor', label: 'Cor', value: s.errorColor ?? (/^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#000000') },
           { kind: 'heading', label: 'Colunas (barras)' },
           { kind: 'color', key: 'fill', label: 'Preenchimento', value: s.fillColor ?? lighten(s.color) },
           ...(s.ref && currentHistogram(this, s.ref.sheet) ? [{ kind: 'note', label: 'Largura e número de intervalos: duplo clique nas barras (ou botão direito › Alterar histograma…).' } as Field] : []),
         ];
-        return !three ? fields : fields.filter((f) => !('key' in f && flat.includes(f.key)) && !(f.kind === 'heading' && f.label === 'Colunas (barras)'));
+        return !three ? fields : fields.filter((f) => !('key' in f && flat.includes(f.key)) && !(f.kind === 'heading' && (f.label === 'Colunas (barras)' || f.label === 'Barras de erro')));
       },
-      validate: (v) => ((v.lineWidth as number) > 0 && (v.symbolSize as number) > 0 ? null : 'Espessura e tamanho devem ser positivos.'),
+      validate: (v) => {
+        if (!((v.lineWidth as number) > 0 && (v.symbolSize as number) > 0)) return 'Espessura e tamanho devem ser positivos.';
+        if (v.errorWidth !== undefined && v.errorWidth !== null && !((v.errorWidth as number) > 0)) return 'A espessura das barras de erro deve ser positiva.';
+        return v.errorCap !== undefined && v.errorCap !== null && (v.errorCap as number) < 0 ? 'A largura da tampa não pode ser negativa.' : null;
+      },
       apply: (answer, touched) => {
         const { g, l, li: now, s } = at()!;
         // os campos escondidos ficam como estavam
@@ -3141,6 +3157,10 @@ export class App {
           name: String(v.name), kind: v.kind, lineStyle: v.lineStyle, lineWidth: v.lineWidth,
           symbol: v.symbol, symbolSize: v.symbolSize, symbolFill: v.symbolFill, errorBars: v.errorBars,
         });
+        // campos vazios (ou escondidos, na vista 3D): automático
+        if (v.errorWidth !== undefined) { if (v.errorWidth === null) delete s.errorWidth; else s.errorWidth = v.errorWidth as number; }
+        if (v.errorCap !== undefined) { if (v.errorCap === null) delete s.errorCap; else s.errorCap = v.errorCap as number; }
+        if (touched.has('errorColor')) { if (v.errorColor === s.color) delete s.errorColor; else s.errorColor = String(v.errorColor); }
         if (v.yOffset) s.yOffset = v.yOffset as number; else delete s.yOffset;
         if (v.lblPos === 'none') delete s.label;
         else s.label = { pos: v.lblPos as 'end' | 'start', ...(String(v.lblText).trim() ? { text: String(v.lblText).trim() } : {}) };

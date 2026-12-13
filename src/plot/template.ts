@@ -314,7 +314,7 @@ function copyAxes(l: Layer, from: Layer, keep: TemplateKeep): void {
 function copyStyle(s: Series, from: Series, sameColor: boolean): void {
   Object.assign(s, {
     kind: from.kind, lineWidth: from.lineWidth, lineStyle: from.lineStyle,
-    symbol: from.symbol, symbolSize: from.symbolSize, symbolFill: from.symbolFill, errorBars: from.errorBars,
+    symbol: from.symbol, symbolSize: from.symbolSize, symbolFill: from.symbolFill, errorBars: from.errorBars, errorWidth: from.errorWidth, errorCap: from.errorCap, errorColor: from.errorColor,
   });
   if (sameColor) { s.color = from.color; carry(s, from, 'fillColor'); }
   carry(s, from, 'yOffset');

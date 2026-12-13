@@ -65,6 +65,10 @@ export interface Series {
   symbolSize: number;
   symbolFill: 'solid' | 'hollow';
   errorBars: boolean;
+  /** Aparência das barras de erro; ausentes = automáticas, na cor da curva. `errorCap`: meia largura da tampa. */
+  errorWidth?: number;
+  errorCap?: number;
+  errorColor?: string;
   visible: boolean;
   /** Preenchimento das barras; ausente = a cor da curva clareada. */
   fillColor?: string;

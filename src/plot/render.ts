@@ -922,7 +922,7 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
   }
   if (s.errorBars && (d.yErr || d.xErr)) {
     const kept: number[] = [], grey: number[] = [];
-    const cap = Math.max(3, s.symbolSize * 0.45);
+    const cap = s.errorCap ?? Math.max(3, s.symbolSize * 0.45);
     for (let i = 0; i < n; i++) {
       const px = pts[2 * i], py = pts[2 * i + 1];
       if (!Number.isFinite(px)) continue;
@@ -939,9 +939,9 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
         segs.push(a, py, b, py, NaN, NaN, a, py - cap, a, py + cap, NaN, NaN, b, py - cap, b, py + cap, NaN, NaN);
       }
     }
-    const width = Math.max(1, s.lineWidth * 0.8);
+    const width = s.errorWidth ?? Math.max(1, s.lineWidth * 0.8);
     if (grey.length) p.polyline(grey, { color: MASKED_COLOR, width });
-    if (kept.length) p.polyline(kept, { color: s.color, width });
+    if (kept.length) p.polyline(kept, { color: s.errorColor ?? s.color, width });
   }
   if (s.kind === 'scatter' || s.kind === 'linesymbol') {
     for (let i = 0; i < n; i++) {
