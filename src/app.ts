@@ -17,6 +17,8 @@ import {
   bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newMatrix, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
+import { fitState, linkedFits, recalculateFits } from './core/fit/link';
+import { fitButton, setFitButton } from './ui/fitbutton';
 import { maskCells, maskedCount, maskWouldChange, rowMask } from './core/mask';
 import { CanvasPainter } from './plot/canvas';
 import {
@@ -134,8 +136,10 @@ export class App {
 
   changed(): void {
     for (const it of this.project.items) if (it.kind === 'sheet') refreshFormulas(it);
+    const { errors } = recalculateFits(this.project);
     this.dirty = true;
     this.refresh();
+    if (errors.length) this.status(`Ajuste não recalculado — ${errors[0]}`);
   }
 
   undo(): void {
@@ -181,8 +185,8 @@ export class App {
       const v = this.views.get(id)!;
       ws.setTitle(id, it.name);
       if (v.kind === 'sheet' && it.kind === 'sheet') { v.grid.setSheet(it); this.renderTabs(id, v.tabs); }
-      else if (v.kind === 'graph' && it.kind === 'graph') v.view.show(it.graph, this.resolver());
-      else if (v.kind === 'report' && it.kind === 'report') renderReport(v.el, it);
+      else if (v.kind === 'graph' && it.kind === 'graph') { v.view.show(it.graph, this.resolver()); v.view.setFitState(fitState(this.project, linkedFits(it))); }
+      else if (v.kind === 'report' && it.kind === 'report') { renderReport(v.el, it); const icon = this.fitIcon(it.id); if (icon) v.el.firstElementChild?.prepend(icon); }
       else if (v.kind === 'matrix' && it.kind === 'matrix') v.view.setMatrix(it);
     }
     this.updateChrome();
@@ -290,6 +294,7 @@ export class App {
           edit: (hit) => this.editHit(hit),
           maskRect: (li, hits, unmask) => this.maskRect(li, hits, unmask),
           maskPoint: (li, near) => this.maskPoint(li, near),
+          fitMenu: (x, y) => this.fitMenu(this.fitsOf(findItem(this.project, id)), x, y),
           pick: (sid) => this.pickCurve(sid),
           menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
           status: (m) => this.status(m),
@@ -852,6 +857,8 @@ export class App {
     const copy = structuredClone(it);
     copy.id = uid(this.project, it.kind[0]);
     copy.name = uniqueName(this.project, it.name);
+    // os ajustes da cópia se refazem só nela: o relatório e a planilha de resultados são do original
+    if (copy.kind === 'graph') for (const s of linkedFits(copy)) { delete s.fit.report; delete s.fit.resultSheet; }
     if (copy.kind === 'sheet' && it.kind === 'sheet') {
       if (as === 'tab') it.book = copy.book = bookOf(it);
       else { delete copy.book; delete copy.bookName; }
@@ -1408,6 +1415,54 @@ export class App {
     this.beginChange();
     for (const c of sel.cols) clearCellStyles(c, sel.r0, sel.r1);
     this.changed();
+  }
+
+  // ============================================================ recálculo dos ajustes
+
+  /** Os ajustes ligados de um gráfico ou de um relatório (os que ele mostra). */
+  private fitsOf(it: Item | undefined): ReturnType<typeof linkedFits> {
+    if (it?.kind === 'graph') return linkedFits(it);
+    if (it?.kind !== 'report') return [];
+    return this.project.items.flatMap((g) => (g.kind === 'graph' ? linkedFits(g).filter((s) => s.fit.report === it.id) : []));
+  }
+
+  /** Refaz agora os ajustes do gráfico ou do relatório ativo. */
+  recalculateNow(fits = this.fitsOf(this.item)): void {
+    if (!fits.length) return this.status('Aqui não há ajuste ligado a dados. Faça o ajuste de novo para ligá-lo.');
+    this.beginChange();
+    const { done, errors } = recalculateFits(this.project, new Set<Series>(fits));
+    this.changed();
+    this.status(errors.length ? `Ajuste não recalculado — ${errors[0]}` : done === 1 ? 'Ajuste recalculado' : `${done} ajustes recalculados`);
+  }
+
+  private setAutoFit(fits: ReturnType<typeof linkedFits>, auto: boolean): void {
+    this.beginChange();
+    for (const s of fits) s.fit.auto = auto;
+    this.changed();
+    this.status(auto ? 'Recálculo automático ligado' : 'Recálculo automático desligado');
+  }
+
+  /** Menu do ícone de recálculo (no gráfico e no relatório). */
+  private fitMenu(fits: ReturnType<typeof linkedFits>, x: number, y: number): void {
+    if (!fits.length) return;
+    const auto = fits.every((s) => s.fit.auto);
+    const failed = fits.find((s) => s.fit.error);
+    contextMenu(x, y, [
+      ...(failed ? [{ label: `Último erro: ${failed.fit.error}`, action: () => this.status(`${failed.name}: ${failed.fit.error}`) }, { separator: true, label: '' }] : []),
+      { label: 'Recalcular agora', action: () => this.recalculateNow(fits) },
+      { label: 'Recalcular automaticamente', checked: auto, action: () => this.setAutoFit(fits, !auto) },
+    ]);
+  }
+
+  /** O ícone de recálculo de um relatório de ajuste, o mesmo do gráfico; null se ele não está ligado a dados. */
+  fitIcon(report: string): HTMLButtonElement | null {
+    const fits = () => this.fitsOf(findItem(this.project, report));
+    const state = fitState(this.project, fits());
+    if (!state) return null;
+    const b = fitButton();
+    setFitButton(b, state);
+    b.addEventListener('click', () => { const box = b.getBoundingClientRect(); this.fitMenu(fits(), box.left, box.bottom); });
+    return b;
   }
 
   // ============================================================ máscara
@@ -2435,6 +2490,12 @@ export class App {
       );
       contextMenu(x, y, items);
       return;
+    }
+    if (this.graphItem && linkedFits(this.graphItem).length) {
+      items.push(
+        { label: 'Recalcular ajustes', action: () => this.recalculateNow() },
+        { separator: true, label: '' },
+      );
     }
     if (this.graphItem && allLayers(this.graphItem.graph).some((l) => l.series.some((s) => this.curveColumns(s)))) {
       items.push(

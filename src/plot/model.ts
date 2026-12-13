@@ -4,6 +4,7 @@
  */
 
 import type { PaletteName } from '../core/colormap';
+import type { FitLink } from '../core/fit/link';
 import type { Font } from './painter';
 
 export type ScaleType = 'linear' | 'log';
@@ -77,6 +78,8 @@ export interface Series {
   onX2?: boolean;
   /** Curva desenhada como trajetória (x(t), y(t)), ligada na ordem das linhas. */
   trajectory?: Trajectory;
+  /** Curva de ajuste ligada aos dados: é refeita quando eles mudam. */
+  fit?: FitLink;
 }
 
 /** Cor ao longo de uma trajetória segundo o tempo. */

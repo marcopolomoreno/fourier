@@ -256,6 +256,14 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
   font: 11px/1.35 Menlo, monospace; white-space: pre; pointer-events: none;
 }
 .zoom-band { position: absolute; border: 1px dashed #2a62c9; background: rgba(42, 98, 201, .08); pointer-events: none; }
+/* ícone de recálculo dos ajustes: verde em dia, amarelo desatualizado, vermelho com erro */
+.fit-state { width: 22px; height: 22px; padding: 2px; border: 1px solid #b9bec7; border-radius: 5px; background: #fff; color: #2e7d32; cursor: pointer; }
+.fit-state svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fit-state.manual { color: #6b7280; }
+.fit-state.stale { color: #8a5a00; background: #ffe9a8; border-color: #c99a1c; }
+.fit-state.error { color: #9b1c1c; background: #fbdcdc; border-color: #c0392b; }
+.graph-page > .fit-state { position: absolute; left: 4px; top: 4px; }
+.rep-page > .fit-state { float: right; }
 .zoom-band.mask { border-color: #b02a2a; background: rgba(176, 42, 42, .12); }
 
 /* ---------------- relatório ---------------- */
@@ -328,6 +336,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .fit-params td:first-child { font-family: "Times New Roman", serif; font-style: italic; font-size: 15px; }
 .fit-params input[type=text] { width: 130px; }
 .fit-summary .rep-section { margin-top: 10px; }
+.fit-summary > .fit-state { float: right; margin-left: 10px; }
 .form > .form-note.mono, .form > .fit-params { grid-column: 2; }
 /* os textos de ajuda quebram na largura dos campos, em vez de alargar a janela */
 .dlg .form-note:not(.mono), .dlg .form-hint { width: 0; min-width: 100%; }

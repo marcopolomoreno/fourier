@@ -55,6 +55,7 @@ src/
              matrix.ts (matrizes: abas, coordenadas, grade do mapa, transpor, conversões)
              image.ts (imagens: leitores de PNG e TIFF, intensidade, falsa cor, perfis)
              fit/linear.ts  fit/nonlinear.ts (LM)  fit/models.ts (funções prontas)
+             fit/link.ts (ajuste ligado aos dados: refeito quando eles mudam)
              project.ts (modelo)  fpj.ts (salvar/abrir)
              opj.ts (projetos .opj de outro programa: leitor de blocos, planilhas, matrizes, gráficos, texto rico)
              opju.ts (projetos .opju: fichas, FPC, LZ4; reaproveita o opj.ts)

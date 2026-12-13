@@ -10,8 +10,9 @@ import { nonlinearFit } from '../core/fit/nonlinear';
 import { searchStart } from '../core/fit/start';
 import type { FitResult } from '../core/fit/result';
 import { cleanData } from '../core/fit/result';
+import { fitPoints, fitReport, maskedNote, sampleFit, signatureOf, type FitData, type FitLink, type FitSpec } from '../core/fit/link';
 import { hideRows, keptValues, maskedCount, rowMask } from '../core/mask';
-import { columnTitle, findColumn, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
+import { columnTitle, findColumn, findItem, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
 import { computeHistogram, fitHistogram, histogramInfo, HIST_FIT_NOTE, HIST_N, HIST_X, HIST_Y, type HistInfo, type HistNorm, type HistSettings, type HistTable } from '../core/histogram';
 import { binsByWidth, crossCorrelation, descriptive, descriptiveTables, pearson, MAX_BINS, type CorrNormalization } from '../core/stats';
 import { allLayers, defaultSeries, isStacked, newGraph, newLayer, pruneBands, type Layer, type Series } from '../plot/model';
@@ -30,6 +31,8 @@ interface Source {
   allY?: ArrayLike<number>;
   /** Quantos pontos a máscara tirou. */
   masked?: number;
+  /** As colunas dos pontos, para o ajuste se refazer quando elas mudarem (curvas sem planilha não têm). */
+  data?: FitData;
   xTitle: string;
   yTitle: string;
   /** Letra e nome longo da coluna X, que a função do usuário aceita no lugar de x. */
@@ -51,7 +54,9 @@ function sources(app: App): Source[] {
         if (!res(s)) continue;
         // os dados são lidos na hora de calcular: com a janela aberta ainda dá para editar a planilha
         const d = () => app.resolver()(s)!;
+        const ref = s.ref && findItem(app.project, s.ref.sheet, 'sheet') ? s.ref : null;
         out.push({
+          data: ref ? { sheet: ref.sheet, x: ref.x, y: ref.y, yErr: ref.yErr ?? null, xErr: ref.xErr ?? null, rows: null } : undefined,
           label: s.name || 'curva', xTitle: l.xAxis.title, yTitle: l.yAxis.title,
           xColumn: s.ref?.x ? findColumn(app.project, s.ref.sheet, s.ref.x) : undefined,
           get x() { return d().x; }, get y() { return hideRows(d().y, d().masked); }, get yErr() { return d().yErr ?? null; },
@@ -79,6 +84,7 @@ function sources(app: App): Source[] {
     const cut = <T>(v: ArrayLike<T>): ArrayLike<T> => (rows ? Array.from(v).slice(rows[0], rows[1] + 1) : v);
     const mask = () => rowMask(y.values.length, x, y, x && errFor(sh, y, 'xErr'), e);
     out.push({
+      data: { sheet: sh.id, x: x?.id ?? null, y: y.id, yErr: e?.id ?? null, xErr: (x && errFor(sh, y, 'xErr')?.id) || null, rows },
       label: y.longName || y.name,
       get x() { return cut(x ? x.values : y.values.map((_, i) => i + 1)); }, get y() { return cut(hideRows(y.values, mask())); }, get yErr() { return e ? cut(e.values) : null; },
       get allY() { return cut(y.values); }, get masked() { const m = mask(); return countMasked(cut(y.values), m && cut(m)); },
@@ -115,7 +121,7 @@ function columnNames(c: Column | undefined): string[] {
 type ModelChoice = 'line' | 'poly' | 'user' | string;
 
 /** Escolhas do ajuste que valem de uma vez para outra (o modelo vem do comando; limites e ordem são dos dados). */
-const FIT_KEYS = ['origin', 'weight', 'scale', 'resid', 'sheet'];
+const FIT_KEYS = ['origin', 'weight', 'scale', 'resid', 'sheet', 'auto'];
 
 export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promise<void> {
   const srcs = needSources(app, 'fazer um ajuste');
@@ -133,6 +139,7 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     { kind: 'check', key: 'scale', label: 'Escalar os erros por √χ²red', value: true },
     { kind: 'check', key: 'resid', label: 'Painel de resíduos embaixo do gráfico', value: true },
     { kind: 'check', key: 'sheet', label: 'Gravar dados, ajuste e resíduos numa planilha', value: false },
+    { kind: 'check', key: 'auto', label: 'Recalcular sozinho quando os dados mudarem', value: true },
   );
   const { root, values, inputs } = buildFields(recallFields('fit', fields, FIT_KEYS));
   const formula = document.createElement('p');
@@ -285,28 +292,17 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
   const variable = (model as UserModel | null)?.variable;
   if (values().model === 'user' && variable && variable !== 'x') notes.push(`Variável independente: ${variable} (coluna X).`);
   if (searched) notes.push('Valores iniciais procurados automaticamente.');
-  const out = src().masked;
-  if (out) notes.push(`${maskedCount(out, 'ponto')} fora do ajuste.`);
-  applyFit(app, src(), result, { toSheet: !!values().sheet, residuals: !!values().resid, errs, notes });
-}
-
-function fitTables(f: FitResult): ReportTable[] {
-  const t: ReportTable[] = [{
-    title: 'Parâmetros',
-    header: ['Parâmetro', 'Valor', 'Erro padrão', ''],
-    rows: f.params.map((p) => [p.name, p.value, p.fixed ? 0 : p.error, p.fixed ? 'fixo' : '']),
-  }];
-  if (f.derived.length) t.push({ title: 'Grandezas derivadas', header: ['Grandeza', 'Valor', 'Erro padrão'], rows: f.derived.map((p) => [p.name, p.value, p.error]) });
-  const stats: (string | number)[][] = [
-    ['Pontos', f.n], ['Graus de liberdade', f.dof],
-    [f.weighted ? 'χ² (soma ponderada dos resíduos²)' : 'Soma dos resíduos²', f.chi2],
-    ['χ² reduzido', f.chi2red], ['R²', f.r2], ['R² ajustado', f.adjR2],
-  ];
-  if (f.pearsonR !== undefined) stats.push(['r de Pearson', f.pearsonR]);
-  if (f.fValue !== undefined) stats.push(['F', f.fValue], ['valor-p (F)', f.pValue!]);
-  if (f.iterations !== undefined) stats.push(['Iterações', f.iterations]);
-  t.push({ title: 'Qualidade do ajuste', header: ['Estatística', 'Valor'], rows: stats });
-  return t;
+  const v = values();
+  const m = v.model as string;
+  const nonlinear = m !== 'line' && m !== 'poly';
+  const spec: FitSpec = {
+    model: m, xmin: v.xmin as number | null, xmax: v.xmax as number | null, weight: !!v.weight, scaleErrors: !!v.scale,
+    ...(m === 'line' ? { origin: !!v.origin } : {}),
+    ...(m === 'poly' ? { order: v.order as number } : {}),
+    ...(m === 'user' ? { expr: String(v.expr) } : {}),
+    ...(nonlinear ? { fixed: fixedParams() } : {}),
+  };
+  applyFit(app, src(), result, { toSheet: !!v.sheet, residuals: !!v.resid, errs, notes, link: { spec, auto: !!v.auto } });
 }
 
 interface ApplyOpts {
@@ -316,16 +312,8 @@ interface ApplyOpts {
   notes?: string[];
   /** false quando quem chama já abriu o passo de desfazer. */
   snapshot?: boolean;
-}
-
-/** A curva ajustada, amostrada na faixa dos dados usados. */
-function sampleFit(f: FitResult, xlog: boolean): { x: number[]; y: number[] } {
-  let x0 = Infinity, x1 = -Infinity;
-  for (const v of f.x) { x0 = Math.min(x0, v); x1 = Math.max(x1, v); }
-  const N = 600;
-  const logx = xlog && x0 > 0;
-  const x = Array.from({ length: N }, (_, i) => (logx ? x0 * Math.pow(x1 / x0, i / (N - 1)) : x0 + ((x1 - x0) * i) / (N - 1)));
-  return { x, y: x.map((v) => f.evaluate(v)) };
+  /** Como refazer o ajuste quando os dados mudarem. */
+  link?: { spec: FitSpec; auto: boolean };
 }
 
 function newFitSeries(app: App, f: FitResult, data: { x: number[]; y: number[] }, dataColor: string): Series {
@@ -334,17 +322,6 @@ function newFitSeries(app: App, f: FitResult, data: { x: number[]; y: number[] }
   s.lineWidth = 2;
   s.data = data;
   return s;
-}
-
-function fitReport(f: FitResult, label: string, extra: string[] = []): { title: string; notes: string[]; tables: ReportTable[] } {
-  const notes = [
-    f.formula,
-    f.weighted ? 'Ajuste ponderado pelos erros em Y (w = 1/σ²).' : 'Ajuste sem pesos.',
-    f.scaledErrors ? 'Erros padrão multiplicados por √χ²red.' : 'Erros padrão sem escala por √χ²red.',
-    ...extra,
-  ];
-  if (f.message) notes.push(`Atenção: ${f.message}.`);
-  return { title: `Ajuste ${f.model.toLowerCase()} — ${label}`, notes, tables: fitTables(f) };
 }
 
 /** Desenha a curva, cria o relatório e mostra o resumo; devolve os identificadores dos dois. */
@@ -371,38 +348,75 @@ function applyFit(app: App, s: Source, f: FitResult, o: ApplyOpts): { series: st
   const fitSeries = newFitSeries(app, f, curve, s.graph?.color ?? '#000000');
   layer.series.push(fitSeries);
   layer.legend.show = true;
-  if (o.residuals) addResiduals(app, target, layerIdx, s, f, o.errs ?? null);
+  const residuals = o.residuals ? addResiduals(app, target, layerIdx, s, f, o.errs ?? null) : undefined;
   app.current = target.id;
 
-  const content = fitReport(f, s.label, o.notes);
+  const content = fitReport(f, s.label, [...(o.notes ?? []), ...maskedNote(s.masked ?? 0)]);
   const report = app.addReport({ ...content, source: target.id }, 'Ajuste');
+  let resultSheet: string | undefined;
   if (o.toSheet) {
-    app.addResultSheet(`Ajuste ${s.label}`, [
+    resultSheet = app.addResultSheet(`Ajuste ${s.label}`, [
       { longName: 'x', role: 'X', values: Array.from(f.x) },
       { longName: 'y', role: 'Y', values: Array.from(f.y) },
       { longName: 'Ajuste', role: 'Y', values: Array.from(f.fitted) },
       { longName: 'Resíduo', role: 'Y', values: Array.from(f.residuals) },
-    ], target.id);
+    ], target.id).id;
+  }
+  if (o.link && s.data) {
+    const nonlinear = o.link.spec.model !== 'line' && o.link.spec.model !== 'poly';
+    fitSeries.fit = linkFit(app, {
+      ...s.data, ...o.link.spec, auto: o.link.auto, label: s.label, notes: o.notes ?? [], report: report.id,
+      ...(nonlinear ? { params: f.params.map((q) => q.value) } : {}),
+      ...(residuals ? { residuals } : {}),
+      ...(resultSheet ? { resultSheet } : {}),
+      signature: '',
+    });
   }
   app.changed();
-  // resumo na tela
+  showFitResult(app, f.model, report.id);
+  return { series: fitSeries.id, report: report.id };
+}
+
+/**
+ * Resumo na tela do ajuste feito. A janela mostra o relatório como ele está: se o ajuste for refeito
+ * (máscara, dados), ela acompanha, e fecha se o relatório for desfeito.
+ */
+function showFitResult(app: App, model: string, reportId: string): void {
   const box = document.createElement('div');
   box.className = 'fit-summary';
-  const p = document.createElement('p');
-  p.className = 'form-note mono';
-  p.textContent = f.formula;
-  box.append(p);
-  if (f.message) { const w = document.createElement('p'); w.className = 'form-error'; w.textContent = `Atenção: ${f.message}.`; box.append(w); }
-  for (const t of content.tables) box.append(tableElement(t));
-  void dialogWindow(`Resultado: ${f.model}`, box, [{ label: 'OK', value: 'ok', primary: true }]);
-  return { series: fitSeries.id, report: report.id };
+  let shown = '';
+  const fill = (): boolean => {
+    const r = findItem(app.project, reportId, 'report');
+    if (!r) return false;
+    const icon = app.fitIcon(reportId);
+    const now = JSON.stringify([r.notes, r.tables, icon?.className]);
+    if (now === shown) return true;
+    shown = now;
+    const line = (cls: string, text: string) => {
+      const p = document.createElement('p');
+      p.className = cls;
+      p.textContent = text;
+      return p;
+    };
+    const [formula, ...notes] = r.notes;
+    box.replaceChildren(
+      ...(icon ? [icon] : []),
+      line('form-note mono', formula ?? ''),
+      ...notes.filter((n) => n.startsWith('Atenção:')).map((n) => line('form-error', n)),
+      ...notes.filter((n) => n.endsWith('fora do ajuste.')).map((n) => line('form-note', n)),
+      ...r.tables.map((t) => tableElement(t)),
+    );
+    return true;
+  };
+  if (!fill()) return;
+  void dialogWindow(`Resultado: ${model}`, box, [{ label: 'OK', value: 'ok', primary: true }], { sync: fill });
 }
 
 /**
  * Painel de resíduos embaixo dos dados, com o X comum. Se já houver um (outro ajuste no mesmo
  * gráfico), a nova curva de resíduos entra nele. Gráficos com camadas livres não são mexidos.
  */
-function addResiduals(app: App, gi: GraphItem, layerIdx: number, s: Source, f: FitResult, errs: number[] | null): void {
+function addResiduals(app: App, gi: GraphItem, layerIdx: number, s: Source, f: FitResult, errs: number[] | null): string | undefined {
   const g = gi.graph;
   let rl = g.layers.find((l) => l.role === 'residuals');
   if (!rl) {
@@ -427,6 +441,16 @@ function addResiduals(app: App, gi: GraphItem, layerIdx: number, s: Source, f: F
   rs.data = { x: Array.from(f.x), y: Array.from(f.residuals), yErr: errs && errs.length === f.x.length ? errs : null };
   rl.series.push(rs);
   if (!isStacked(g)) g.stack = null;
+  return rs.id;
+}
+
+/** Marca o ajuste como em dia com os pontos de agora. */
+function linkFit(app: App, link: FitLink): FitLink {
+  const d = fitPoints(app.project, link);
+  if (d) link.signature = signatureOf(d);
+  delete link.error;
+  delete link.failed;
+  return link;
 }
 
 function uniqueGraphName(app: App): string {
@@ -604,8 +628,13 @@ export async function histogramCommand(app: App): Promise<void> {
   if (v.fit) {
     try {
       const f = fitHistogram(h);
-      const src: Source = { label: name, x: h.centers, y: h.heights, yErr: null, xTitle: layer.xAxis.title, yTitle: layer.yAxis.title, graph: { item: gi, layer: 0, color: '#000000', xlog: false } };
-      const made = applyFit(app, src, f, { toSheet: false, residuals: false, snapshot: false, notes: histNotes(h, data) });
+      const src: Source = {
+        label: name, x: h.centers, y: h.heights, yErr: null, xTitle: layer.xAxis.title, yTitle: layer.yAxis.title, graph: { item: gi, layer: 0, color: '#000000', xlog: false },
+        data: { sheet: out.id, x: out.columns[0].id, y: out.columns[1].id, yErr: null, xErr: null, rows: null },
+      };
+      // como em fitHistogram: gaussiana com a linha de base presa em zero
+      const spec: FitSpec = { model: 'gauss', fixed: [true, false, false, false], xmin: null, xmax: null, weight: false, scaleErrors: true };
+      const made = applyFit(app, src, f, { toSheet: false, residuals: false, snapshot: false, notes: histNotes(h, data), link: { spec, auto: true } });
       Object.assign(info, { fitSeries: made.series, fitReport: made.report });
       return;
     } catch (e) { void showError(`Ajuste gaussiano: ${(e as Error).message}`); }
@@ -724,9 +753,12 @@ function redoHistogram(app: App, sheet: Sheet, col: Column, info: HistInfo, h: H
       host.layer.legend.show = true;
       info.fitSeries = s.id;
     }
-    const content = fitReport(f, label, histNotes(h, keptValues(col).filter(Number.isFinite)));
+    const notes = histNotes(h, keptValues(col).filter(Number.isFinite));
+    const content = fitReport(f, label, notes);
     if (report?.kind === 'report') Object.assign(report, content);
     else info.fitReport = app.addReport({ ...content, source: host.item.id }, 'Ajuste').id;
+    const link = host.layer.series.find((q) => q.id === info.fitSeries)?.fit;
+    if (link) linkFit(app, Object.assign(link, { notes, label, report: info.fitReport, params: f.params.map((q) => q.value) }));
   } else if (dropFit) {
     if (drawn) { drawn.layer.series = drawn.layer.series.filter((s) => s.id !== info.fitSeries); pruneBands(drawn.layer); }
     if (report) app.project.items = app.project.items.filter((i) => i !== report);

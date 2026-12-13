@@ -9,6 +9,8 @@ import { allLayers, textFont, type Graph, type Legend } from '../plot/model';
 import { dragView } from '../plot/projection';
 import { legendResize, noteLayout, renderGraph, type Corner, type LayerGeom, type Rect, type Resolver } from '../plot/render';
 import { localNumber } from './prefs';
+import { fitButton, setFitButton } from './fitbutton';
+import type { FitState } from '../core/fit/link';
 
 export type GraphHit =
   | { kind: 'series'; layer: number; seriesId: string }
@@ -36,6 +38,8 @@ export interface GraphViewHost {
   maskRect(layer: number, hits: Map<string, number[]>, unmask: boolean): void;
   /** Máscara: os pontos sob o clique, do mais próximo ao mais distante. */
   maskPoint(layer: number, near: { seriesId: string; index: number }[]): void;
+  /** Clique no ícone de recálculo dos ajustes (coordenadas da tela). */
+  fitMenu(x: number, y: number): void;
   /** Clique (sem arrastar) numa curva: ela passa a ser a curva escolhida na barra de ferramentas. */
   pick(seriesId: string): void;
   /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
@@ -69,6 +73,8 @@ export class GraphView {
   private masking = false;
   private dot: HTMLElement;
   private tip: HTMLElement;
+  /** Ícone de recálculo, no canto da página; é da tela, não vai para as figuras. */
+  private fit = fitButton();
 
   private life = new AbortController();
   private resize = new ResizeObserver(() => this.draw());
@@ -86,7 +92,9 @@ export class GraphView {
     this.tip = document.createElement('div');
     this.tip.className = 'reader-tip';
     this.dot.hidden = this.tip.hidden = true;
-    this.page.append(this.canvas, this.band, this.dot, this.tip);
+    this.fit.hidden = true;
+    this.fit.addEventListener('click', () => { const r = this.fit.getBoundingClientRect(); this.host.fitMenu(r.left, r.bottom); });
+    this.page.append(this.canvas, this.band, this.dot, this.tip, this.fit);
     root.append(this.page);
     this.resize.observe(root);
     const signal = this.life.signal;
@@ -119,6 +127,12 @@ export class GraphView {
   setReader(on: boolean): void {
     this.reader = on;
     if (!on) this.hideReader();
+  }
+
+  /** Mostra o ícone de recálculo no estado dado; null = o gráfico não tem ajuste ligado. */
+  setFitState(state: FitState | null): void {
+    this.fit.hidden = !state;
+    if (state) setFitButton(this.fit, state);
   }
 
   /** Liga a máscara. Enquanto ligada, os pontos escondidos aparecem, para poder desmascará-los. */
