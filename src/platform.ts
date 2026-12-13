@@ -4,7 +4,7 @@
  */
 import { invoke, isTauri, type InvokeArgs } from '@tauri-apps/api/core';
 import { shortcutText, type Where } from './ui/shortcuts';
-import { addFile, canWriteTo, chooseFile, downloadPath, pickOpenWeb, pickSaveWeb, readWeb, writeWeb } from './webfiles';
+import { addFile, canWriteTo, chooseFile, chooseFiles, downloadPath, pickOpenWeb, pickSaveWeb, readWeb, writeWeb } from './webfiles';
 
 export const inTauri = isTauri();
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -91,7 +91,7 @@ export async function pickOpenForeign(): Promise<string | null> {
 }
 
 export async function pickImport(): Promise<string[]> {
-  if (!inTauri) { const r = await chooseFile('.txt,.csv,.dat,.tsv,.prn,.asc,.fpj,.fpt,.opj,.opju,text/plain,image/*,.tif,.tiff'); return r ? [r] : []; }
+  if (!inTauri) return chooseFiles('.txt,.csv,.dat,.tsv,.prn,.asc,.fpj,.fpt,.opj,.opju,text/plain,image/*,.tif,.tiff');
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: true, directory: false, filters: DATA_FILTER });
   return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];

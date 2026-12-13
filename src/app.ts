@@ -1078,7 +1078,8 @@ export class App {
     const texts: { path: string; bytes: Uint8Array }[] = [];
     let foreign: string | null = null;
     const images: { path: string; bytes: Uint8Array }[] = [];
-    for (const path of paths) {
+    // em ordem de nome, com os números contando como números (2 antes de 10)
+    for (const path of [...paths].sort((a, b) => baseName(a).localeCompare(baseName(b), 'pt', { numeric: true }))) {
       try {
         const bytes = await readBytes(path);
         if (opjKind(bytes)) foreign ??= path;

@@ -52,16 +52,21 @@ export async function addFile(file: File): Promise<string> {
 }
 
 /** Seletor de arquivo comum: serve em todos os navegadores, mas só para ler. */
-export function chooseFile(accept: string): Promise<string | null> {
+export async function chooseFile(accept: string): Promise<string | null> {
+  return (await chooseFiles(accept, false))[0] ?? null;
+}
+
+/** O mesmo seletor, deixando marcar vários de uma vez. Vazio se cancelar. */
+export function chooseFiles(accept: string, multiple = true): Promise<string[]> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.multiple = multiple;
     input.addEventListener('change', () => {
-      const f = input.files?.[0];
-      if (f) addFile(f).then(resolve, reject); else resolve(null);
+      Promise.all(Array.from(input.files ?? [], addFile)).then(resolve, reject);
     }, { once: true });
-    input.addEventListener('cancel', () => resolve(null), { once: true });
+    input.addEventListener('cancel', () => resolve([]), { once: true });
     input.click();
   });
 }
