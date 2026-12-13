@@ -107,6 +107,9 @@ export const COMMANDS: Record<string, Command[]> = {
     C('acorr', 'Autocorrelação…', (a) => void correlationCommand(a, true)),
     C('fft', 'FFT…', (a) => void fftCommand(a)),
     C('profile', 'Perfil (corte) do mapa de cor…', (a) => void profileCommand(a)),
+    C('mask', 'Máscara (deixar dados fora das análises)', (a) => a.maskCommand()),
+    C('unmask-all', 'Desmascarar tudo', (a) => a.unmaskAll()),
+    C('mask-show', 'Mostrar ou esconder os pontos mascarados do gráfico', (a) => a.toggleShowMasked()),
   ],
   window: [
     C('win-tile', 'Lado a lado', (a) => a.tileWindows()),
@@ -130,7 +133,7 @@ export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'cell-bold', 'cell-color', 'cell-clear-style', '-', 'sparklines'] },
   { title: 'Matriz', ids: ['new-matrix', '-', 'matrix-dims', 'matrix-view', '-', 'matrix-transpose', 'matrix-flip-v', 'matrix-flip-h', '-', 'matrix-to-sheet', 'matrix-to-xyz', 'sheet-to-matrix'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
-  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft', '-', 'profile'] },
+  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft', '-', 'profile', '-', 'mask', 'unmask-all', 'mask-show'] },
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
 ];
 

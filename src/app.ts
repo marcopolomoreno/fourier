@@ -17,6 +17,7 @@ import {
   bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newMatrix, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
+import { maskCells, maskedCount, maskWouldChange, rowMask } from './core/mask';
 import { CanvasPainter } from './plot/canvas';
 import {
   addPanel, allLayers, recolorSeries, resizeFonts, MIN_FONT, MAX_FONT, BAND_LABEL, defaultSeries, KIND_LABEL, LINE_LABEL, lighten, newAxis, newBand, DEFAULT_VIEW, newColorMap, setLayer3d, newGraph, newInset, newTextNote, isInset, PALETTE, panelSpec, pruneBands, setLayerMap, SYMBOL_LABEL, usesX2, usesY2, xOwner,
@@ -200,6 +201,7 @@ export class App {
         : `<p>Projeto vazio.</p><p>Importe um arquivo de dados (${shortcut('CmdOrCtrl+I')}) ou crie uma planilha.</p>`;
     }
     document.body.dataset.view = it?.kind ?? 'none';
+    document.querySelector('#toolbar [data-cmd="mask"]')?.classList.toggle('on', this.masking && it?.kind === 'graph');
     this.graphBar?.sync();
     const name = this.path ? baseName(this.path) : this.importedFrom ? `${baseName(this.importedFrom)} (importado)` : this.draftName ? `${this.draftName} (rascunho)` : 'Sem título';
     void setTitle(`${name}${this.dirty ? ' — editado' : ''} — ${APP_NAME}`);
@@ -285,13 +287,15 @@ export class App {
           moveText: (id, fx, fy) => this.moveText(id, fx, fy),
           rotate: (li, az, el) => this.rotateView(li, az, el),
           edit: (hit) => this.editHit(hit),
+          maskRect: (li, hits, unmask) => this.maskRect(li, hits, unmask),
+          maskPoint: (li, near) => this.maskPoint(li, near),
           pick: (sid) => this.pickCurve(sid),
           menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
           status: (m) => this.status(m),
         }),
       });
       const v = this.views.get(id);
-      if (v?.kind === 'graph') v.view.setReader(this.dataReader);
+      if (v?.kind === 'graph') { v.view.setReader(this.dataReader); v.view.setMasking(this.masking); }
     } else if (it.kind === 'matrix') {
       this.views.set(id, {
         kind: 'matrix',
@@ -1405,6 +1409,112 @@ export class App {
     this.changed();
   }
 
+  // ============================================================ máscara
+
+  /** Ferramenta de máscara dos gráficos: ligada, o retângulo e o clique marcam pontos. */
+  private masking = false;
+
+  /** O botão Máscara: na planilha, mascara ou desmascara as células; no gráfico, liga a ferramenta. */
+  maskCommand(): void {
+    if (this.graphItem) return this.toggleMaskTool();
+    if (!this.sheet) return this.status('A máscara vale para planilhas e gráficos');
+    const sel = this.grid.selectedCells();
+    if (!sel) return this.status('Selecione as células a mascarar');
+    this.maskSelection(sel.cols.some((c) => maskWouldChange(c, sel.r0, sel.r1, true)));
+  }
+
+  private toggleMaskTool(): void {
+    this.masking = !this.masking;
+    for (const v of this.views.values()) if (v.kind === 'graph') v.view.setMasking(this.masking);
+    this.updateChrome();
+    this.status(this.masking ? 'Máscara ligada: arraste um retângulo sobre os pontos (com Shift, desmascara) ou clique num ponto' : 'Máscara desligada');
+  }
+
+  /** Mascara (`on`) ou desmascara as células selecionadas da planilha. */
+  maskSelection(on: boolean): void {
+    const sel = this.sheet ? this.grid.selectedCells() : null;
+    if (!sel) return this.status('Selecione células');
+    if (!sel.cols.some((c) => maskWouldChange(c, sel.r0, sel.r1, on))) return this.status(on ? 'As células selecionadas já estão mascaradas' : 'Não há células mascaradas na seleção');
+    this.beginChange();
+    for (const c of sel.cols) maskCells(c, sel.r0, sel.r1, on);
+    this.changed();
+    // sem tirar a seleção, um ajuste em seguida usaria só as linhas que acabaram de sair da conta
+    if (on) this.grid.deselect();
+    this.status(on ? 'Células mascaradas: ficam fora dos ajustes e da estatística' : 'Células desmascaradas');
+  }
+
+  /** As colunas de uma curva ligada a uma planilha: a Y e todas as que definem o ponto. */
+  private curveColumns(s: Series): { y: Column; all: Column[] } | null {
+    const r = s.ref;
+    const sheet = r && findItem(this.project, r.sheet, 'sheet');
+    if (!r || !sheet) return null;
+    const col = (id: string | null | undefined) => sheet.columns.find((c) => c.id === id);
+    const y = col(r.y);
+    if (!y) return null;
+    return { y, all: [col(r.x), y, col(r.xErr), col(r.yErr)].filter((c): c is Column => !!c) };
+  }
+
+  /** Mascara (na coluna Y) ou desmascara (em todas as da curva) os pontos `points`. */
+  private maskCurve(s: Series, points: number[], on: boolean): void {
+    const cols = this.curveColumns(s);
+    if (!cols) return;
+    const rows = points.filter((i) => cols.all.some((c) => c.masked?.[i]) !== on);
+    if (!rows.length) return this.status(on ? 'Nenhum ponto novo para mascarar' : 'Nenhum ponto mascarado ali');
+    this.beginChange();
+    for (const i of rows) for (const c of on ? [cols.y] : cols.all) maskCells(c, i, i, on);
+    this.pickCurve(s.id);
+    this.changed();
+    const n = rows.length;
+    this.status(on ? `${maskedCount(n, 'ponto')} em “${s.name}”` : `${n} ${n === 1 ? 'ponto desmascarado' : 'pontos desmascarados'} em “${s.name}”`);
+  }
+
+  private maskableCurves(li: number): Series[] {
+    const curves = this.layerOf(li)?.series.filter((s) => s.visible && this.curveColumns(s)) ?? [];
+    if (!curves.length) this.status('Estas curvas não vêm de uma planilha; mascare os dados de origem');
+    return curves;
+  }
+
+  /** Retângulo: vale a curva escolhida na barra (ou a primeira do painel que venha de uma planilha). */
+  private maskRect(li: number, hits: Map<string, number[]>, unmask: boolean): void {
+    const curves = this.maskableCurves(li);
+    const picked = this.currentCurve()?.id;
+    const s = curves.find((c) => c.id === picked) ?? curves[0];
+    if (s) this.maskCurve(s, hits.get(s.id) ?? [], !unmask);
+  }
+
+  /** Clique: o ponto mais próximo alterna. */
+  private maskPoint(li: number, near: { seriesId: string; index: number }[]): void {
+    const curves = this.maskableCurves(li);
+    for (const hit of near) {
+      const s = curves.find((c) => c.id === hit.seriesId);
+      if (!s) continue;
+      const on = !this.curveColumns(s)!.all.some((c) => c.masked?.[hit.index]);
+      return this.maskCurve(s, [hit.index], on);
+    }
+  }
+
+  /** Desmascara a planilha ativa ou todos os dados das curvas do gráfico ativo. */
+  unmaskAll(): void {
+    const g = this.graphItem?.graph;
+    const cols = g ? allLayers(g).flatMap((l) => l.series).flatMap((s) => this.curveColumns(s)?.all ?? []) : this.sheet?.columns ?? [];
+    if (!cols.some((c) => c.masked)) return this.status('Não há dados mascarados aqui');
+    this.beginChange();
+    for (const c of cols) delete c.masked;
+    this.changed();
+    this.status('Máscara retirada');
+  }
+
+  /** Pontos mascarados no gráfico: em cinza ou escondidos (vale também na figura exportada). */
+  toggleShowMasked(): void {
+    const g = this.graphItem?.graph;
+    if (!g) return this.status('Abra um gráfico');
+    this.beginChange();
+    if (g.hideMasked) delete g.hideMasked;
+    else g.hideMasked = true;
+    this.changed();
+    this.status(g.hideMasked ? 'Pontos mascarados escondidos neste gráfico' : 'Pontos mascarados em cinza');
+  }
+
   private columnMenu(x: number, y: number): void {
     const items: MenuItem[] = [
       { label: 'Definir como X', action: () => this.setRole('X') },
@@ -1420,6 +1530,8 @@ export class App {
       { label: 'Negrito', action: () => this.cellBold() },
       { label: 'Cor das células…', action: () => void this.cellColor() },
       { label: 'Remover cor e negrito', action: () => this.clearCellStyle() },
+      { label: 'Mascarar', action: () => this.maskSelection(true) },
+      { label: 'Desmascarar', action: () => this.maskSelection(false) },
       { label: this.sheet && showsSparklines(this.sheet) ? 'Remover minigráficos' : 'Mostrar minigráficos', action: () => this.toggleSparklines() },
       { label: 'Separador decimal…', action: () => void this.decimalDialog() },
       { separator: true, label: '' },
@@ -1444,6 +1556,9 @@ export class App {
       { label: 'Copiar', action: () => document.execCommand('copy') },
       { label: 'Colar', action: () => void this.pasteFromClipboard() },
       { label: 'Limpar', action: () => this.grid.clearSelection() },
+      { separator: true, label: '' },
+      { label: 'Mascarar', action: () => this.maskSelection(true) },
+      { label: 'Desmascarar', action: () => this.maskSelection(false) },
       { separator: true, label: '' },
       { label: 'Negrito', action: () => this.cellBold() },
       { label: 'Cor das células…', action: () => void this.cellColor() },
@@ -1476,7 +1591,8 @@ export class App {
       if (!sheet || !y) return null;
       const xc = col(r.x);
       const x = xc ? xc.values : y.values.map((_, i) => i + 1);
-      return { x, y: y.values, yErr: col(r.yErr)?.values ?? null, xErr: col(r.xErr)?.values ?? null, t: col(s.trajectory?.t)?.values ?? null, z: col(r.z)?.values ?? null };
+      const masked = rowMask(y.values.length, xc, y, col(r.xErr), col(r.yErr));
+      return { x, y: y.values, yErr: col(r.yErr)?.values ?? null, xErr: col(r.xErr)?.values ?? null, t: col(s.trajectory?.t)?.values ?? null, z: col(r.z)?.values ?? null, masked };
     };
     // o mesmo objeto para o mesmo mapa: o desenho monta a grade uma vez só
     const maps = new Map<string, MapData | null>();
@@ -2318,6 +2434,14 @@ export class App {
       );
       contextMenu(x, y, items);
       return;
+    }
+    if (this.graphItem && allLayers(this.graphItem.graph).some((l) => l.series.some((s) => this.curveColumns(s)))) {
+      items.push(
+        { label: 'Máscara de pontos', checked: this.masking, action: () => this.toggleMaskTool() },
+        { label: 'Mostrar pontos mascarados', checked: !this.graphItem.graph.hideMasked, action: () => this.toggleShowMasked() },
+        { label: 'Desmascarar tudo', action: () => this.unmaskAll() },
+        { separator: true, label: '' },
+      );
     }
     items.push(
       { label: 'Reescalar (automático)', action: () => this.rescale() },

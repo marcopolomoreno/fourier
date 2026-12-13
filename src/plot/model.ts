@@ -270,6 +270,8 @@ export interface Graph {
   axisWidth: number;
   /** Vírgula como separador decimal nos números dos eixos. */
   decimalComma: boolean;
+  /** Os pontos mascarados na planilha somem do gráfico, em vez de saírem em cinza. */
+  hideMasked?: boolean;
   layers: Layer[];
   /** Gráficos inseridos, desenhados por cima dos painéis; o índice deles segue o dos painéis (`allLayers`). */
   insets?: Layer[];

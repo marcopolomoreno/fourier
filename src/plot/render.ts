@@ -4,6 +4,7 @@
  */
 import { buildGrid, colorRange, colorTable, gridExtent, sampleIndices, valueAt, type MapGrid, type RGB } from '../core/colormap';
 import { compile } from '../core/expr';
+import { hideRows } from '../core/mask';
 import { cellOf, fontSizes, textFont, type Band, type ColorMap, lighten, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Axis, type Graph, type Layer, type PanelLabels, type PanelSpec, type Series, type TextNote, type TopAxis } from './model';
 import { dashFor, type Font, type Painter, type Stroke } from './painter';
 import { drawRich, drawSymbol, richWidth } from './draw';
@@ -20,6 +21,8 @@ export interface SeriesData {
   t?: ArrayLike<number> | null;
   /** Terceira coordenada (vistas 3D). */
   z?: ArrayLike<number> | null;
+  /** Pontos mascarados na planilha: saem em cinza. */
+  masked?: ArrayLike<boolean> | null;
 }
 
 /** Colunas de um mapa de cor. */
@@ -77,6 +80,21 @@ function withOffsets(resolve: Resolver): Resolver {
   out.map = resolve.map;
   return out;
 }
+
+/** Gráfico que esconde os pontos mascarados: eles viram vazios (saem também da extensão dos eixos). */
+function withoutMasked(resolve: Resolver): Resolver {
+  const out: Resolver = (s) => {
+    const d = resolve(s);
+    if (!d?.masked) return d;
+    return { ...d, y: hideRows(d.y, d.masked), masked: null };
+  };
+  out.map = resolve.map;
+  return out;
+}
+
+/** Cor dos pontos mascarados. */
+export const MASKED_COLOR = '#b4b4b4';
+const MASKED_FILL = '#ececec';
 
 // ---------------------------------------------------------------- mapa de cor
 
@@ -188,7 +206,7 @@ function drawColorBar(p: Painter, g: Graph, c: Bar, box: Rect, x: number): Rect 
 }
 
 export function renderGraph(g: Graph, painter: Painter, rawResolve: Resolver): LayerGeom[] {
-  const resolve = withOffsets(rawResolve);
+  const resolve = withOffsets(g.hideMasked ? withoutMasked(rawResolve) : rawResolve);
   painter.rect(0, 0, g.width, g.height, '#fff', null);
   const spec = panelSpec(g);
   const main = spec ? renderGrid(g, painter, resolve, spec) : g.layers.map((layer, li) => renderLayer(g, layer, painter, resolve, { label: panelLabel(g, li) }));
@@ -891,17 +909,24 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
   }
   const t = s.trajectory ? timesOf(d) : null;
   const scale = t ? seriesScale(s, t) : null;
+  const masked = d.masked;
+  // a linha com as cores da curva pula os pontos mascarados; os trechos que os tocam saem em cinza
+  const only = (keep: (i: number) => boolean) => pts.map((v, k) => (keep(k >> 1) ? v : NaN));
+  const line = masked ? only((i) => !masked[i]) : pts;
+  const stroke = (color: string): Stroke => ({ color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth), cap: s.lineStyle === 'dot' ? 'round' : 'butt' });
   if (s.kind === 'bar') drawBars(p, s, d, tx, ty, xlog, ylog, box, bars);
-  else if (s.kind !== 'scatter' && t && scale) drawTimeLine(p, pts, t, scale, s.lineWidth);
   else if (s.kind !== 'scatter') {
-    p.polyline(decimate(pts, box), { color: s.color, width: s.lineWidth, dash: dashFor(s.lineStyle, s.lineWidth), cap: s.lineStyle === 'dot' ? 'round' : 'butt' });
+    if (masked) p.polyline(decimate(only((i) => !!(masked[i - 1] || masked[i] || masked[i + 1])), box), stroke(MASKED_COLOR));
+    if (t && scale) drawTimeLine(p, line, t, scale, s.lineWidth);
+    else p.polyline(decimate(line, box), stroke(s.color));
   }
   if (s.errorBars && (d.yErr || d.xErr)) {
-    const segs: number[] = [];
+    const kept: number[] = [], grey: number[] = [];
     const cap = Math.max(3, s.symbolSize * 0.45);
     for (let i = 0; i < n; i++) {
       const px = pts[2 * i], py = pts[2 * i + 1];
       if (!Number.isFinite(px)) continue;
+      const segs = masked?.[i] ? grey : kept;
       const ey = d.yErr?.[i], ex = d.xErr?.[i];
       if (ey !== undefined && Number.isFinite(ey) && ey !== 0) {
         const y0 = d.y[i] - Math.abs(ey), y1 = d.y[i] + Math.abs(ey);
@@ -914,13 +939,16 @@ function drawSeries(p: Painter, s: Series, d: SeriesData, tx: (v: number) => num
         segs.push(a, py, b, py, NaN, NaN, a, py - cap, a, py + cap, NaN, NaN, b, py - cap, b, py + cap, NaN, NaN);
       }
     }
-    if (segs.length) p.polyline(segs, { color: s.color, width: Math.max(1, s.lineWidth * 0.8) });
+    const width = Math.max(1, s.lineWidth * 0.8);
+    if (grey.length) p.polyline(grey, { color: MASKED_COLOR, width });
+    if (kept.length) p.polyline(kept, { color: s.color, width });
   }
   if (s.kind === 'scatter' || s.kind === 'linesymbol') {
     for (let i = 0; i < n; i++) {
       const px = pts[2 * i], py = pts[2 * i + 1];
       if (!Number.isFinite(px) || px < box.x - 20 || px > box.x + box.w + 20 || py < box.y - 20 || py > box.y + box.h + 20) continue;
-      drawSymbol(p, s.symbol, px, py, s.symbolSize, scale ? timeColor(scale, t![i]) : s.color, s.symbolFill === 'solid');
+      const color = masked?.[i] ? MASKED_COLOR : scale ? timeColor(scale, t![i]) : s.color;
+      drawSymbol(p, s.symbol, px, py, s.symbolSize, color, s.symbolFill === 'solid');
     }
   }
   if (t) drawTrajectoryMarks(p, s, pts, t, scale, box);
@@ -947,7 +975,8 @@ function drawBars(p: Painter, s: Series, d: SeriesData, tx: (v: number) => numbe
     if (!Number.isFinite(x) || !Number.isFinite(y) || (ylog && y <= 0) || (xlog && x - w / 2 <= 0)) continue;
     const x0 = tx(x - w / 2), x1 = tx(x + w / 2), yt = ty(y);
     const r = { x: Math.min(x0, x1), y: Math.min(yt, base), w: Math.abs(x1 - x0), h: Math.abs(base - yt) };
-    p.rect(r.x, r.y, r.w, r.h, fill, stroke);
+    if (d.masked?.[i]) p.rect(r.x, r.y, r.w, r.h, MASKED_FILL, { ...stroke, color: MASKED_COLOR });
+    else p.rect(r.x, r.y, r.w, r.h, fill, stroke);
     drawn.push(r);
   }
 }

@@ -4,6 +4,7 @@
  * colar (TSV, como o Excel; aceita vírgula decimal).
  */
 import { parseNumber } from '../core/importer';
+import { maskCells } from '../core/mask';
 import { writeNumber, type NumberFormat } from '../core/numformat';
 import { localNumber } from './prefs';
 import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, showsSparklines, xFor, type Column, type Project, type Sheet } from '../core/project';
@@ -269,6 +270,7 @@ export class Grid {
         const d = this.div(`g-cell${inSel ? ' sel' : ''}${isAnchor ? ' anchor' : ''}${c.text?.[r] && Number.isNaN(v) ? ' txt' : ''}`, text, ROW_HEAD_W + j * COL_W, y, COL_W, ROW_H);
         d.dataset.row = String(r);
         d.dataset.col = String(j);
+        if (c.masked?.[r]) d.classList.add('masked');
         const st = c.styles?.[r];
         if (st?.color) d.style.color = st.color;
         if (st?.bold) d.style.fontWeight = '700';
@@ -696,6 +698,8 @@ export class Grid {
     for (let c = n.c0; c <= n.c1; c++) {
       const col = s.columns[c];
       for (let r = r0; r <= r1 && r < Math.max(col.values.length, col.text?.length ?? 0); r++) setCell(col, r, NaN, '');
+      // célula apagada deixa de estar mascarada: o que for digitado nela entra nas análises
+      maskCells(col, r0, r1, false);
       trim(col);
       if (this.sel.cols) delete col.formula;
     }

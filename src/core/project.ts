@@ -30,6 +30,8 @@ export interface Column {
   format?: NumberFormat;
   /** Estilo de células soltas, pelo índice da linha (só as que têm algum); vai para o PDF. */
   styles?: Record<number, CellStyle>;
+  /** Células mascaradas, pelo índice da linha: ficam na planilha, mas fora das análises (ver mask.ts). */
+  masked?: Record<number, boolean>;
 }
 
 /** Estilo de uma célula: cor do texto (#rrggbb) e negrito. */

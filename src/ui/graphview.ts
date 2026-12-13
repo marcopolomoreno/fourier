@@ -1,6 +1,7 @@
 /**
  * Tela do gráfico: desenha num canvas (ajustado à área disponível) e trata o mouse: zoom por
  * retângulo, arrastar a legenda (e mudar o tamanho dela pelos cantos), duplo clique para editar eixos, curvas e legenda.
+ * Com a máscara ligada, o retângulo e o clique marcam pontos em vez de dar zoom.
  */
 import { CanvasPainter } from '../plot/canvas';
 import type { Painter } from '../plot/painter';
@@ -31,6 +32,10 @@ export interface GraphViewHost {
   /** Nova vista da camada 3D `layer` (graus). */
   rotate(layer: number, azimuth: number, elevation: number): void;
   edit(hit: GraphHit): void;
+  /** Máscara: os pontos (índices) de cada curva dentro do retângulo; `unmask` com Shift. */
+  maskRect(layer: number, hits: Map<string, number[]>, unmask: boolean): void;
+  /** Máscara: os pontos sob o clique, do mais próximo ao mais distante. */
+  maskPoint(layer: number, near: { seriesId: string; index: number }[]): void;
   /** Clique (sem arrastar) numa curva: ela passa a ser a curva escolhida na barra de ferramentas. */
   pick(seriesId: string): void;
   /** `at`: o ponto clicado, em fração da página (para pôr um texto ali). */
@@ -51,7 +56,8 @@ export class GraphView {
   private painter: Painter | null = null;
   private scale = 1;
   private drag: null | {
-    kind: 'zoom' | 'legend' | 'legend-size' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string;
+    kind: 'zoom' | 'mask' | 'legend' | 'legend-size' | 'inset-move' | 'inset-size' | 'text' | 'rotate'; layer: number; id?: string;
+    /** Máscara: Shift apertado no começo (desmascarar). */ shift?: boolean;
     /** Curva sob o mouse ao apertar. */ series?: string; x0: number; y0: number; ox?: number; oy?: number;
     /** Legenda: canto puxado, retângulo e fonte de partida, e como ela estava (para desfazer o desenho ao vivo). */
     corner?: Corner; rect?: Rect; size0?: number; saved?: Legend;
@@ -59,6 +65,8 @@ export class GraphView {
 
   /** Leitor de dados: uma bolinha segue o mouse e gruda no ponto mais próximo de uma curva. */
   private reader = false;
+  /** Ferramenta de máscara: o retângulo marca pontos em vez de dar zoom. */
+  private masking = false;
   private dot: HTMLElement;
   private tip: HTMLElement;
 
@@ -85,7 +93,12 @@ export class GraphView {
     this.canvas.addEventListener('mousedown', (e) => this.onDown(e));
     window.addEventListener('mousemove', (e) => this.onMove(e), { signal });
     window.addEventListener('mouseup', (e) => this.onUp(e), { signal });
-    this.canvas.addEventListener('dblclick', (e) => { const [x, y] = this.local(e); this.host.edit(this.hitTest(x, y)); });
+    this.canvas.addEventListener('dblclick', (e) => {
+      const [x, y] = this.local(e);
+      const hit = this.hitTest(x, y);
+      // com a máscara ligada, dois cliques nos pontos são só dois cliques
+      if (!this.masking || (hit.kind !== 'plot' && hit.kind !== 'series')) this.host.edit(hit);
+    });
     this.canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const [x, y] = this.local(e);
@@ -106,6 +119,13 @@ export class GraphView {
   setReader(on: boolean): void {
     this.reader = on;
     if (!on) this.hideReader();
+  }
+
+  /** Liga a máscara. Enquanto ligada, os pontos escondidos aparecem, para poder desmascará-los. */
+  setMasking(on: boolean): void {
+    if (this.masking === on) return;
+    this.masking = on;
+    this.draw();
   }
 
   private hideReader(): void { this.dot.hidden = this.tip.hidden = true; }
@@ -207,7 +227,7 @@ export class GraphView {
     const ctx = this.canvas.getContext('2d')!;
     const p = new CanvasPainter(ctx, g.width, g.height, dpr * this.scale);
     this.painter = p;
-    this.geoms = renderGraph(g, p, this.resolve);
+    this.geoms = renderGraph(this.masking && g.hideMasked ? { ...g, hideMasked: false } : g, p, this.resolve);
     this.hideReader();
   }
 
@@ -336,6 +356,9 @@ export class GraphView {
       const v = this.geoms[hit.layer].view3d!;
       this.drag = { kind: 'rotate', layer: hit.layer, series: hit.kind === 'series' ? hit.seriesId : undefined, x0: x, y0: y, ox: v.azimuth, oy: v.elevation };
       e.preventDefault();
+    } else if (this.masking && (hit.kind === 'plot' || hit.kind === 'series')) {
+      this.drag = { kind: 'mask', layer: hit.layer, x0: x, y0: y, shift: e.shiftKey };
+      e.preventDefault();
     } else if (hit.kind === 'plot' || hit.kind === 'series') {
       this.drag = { kind: 'zoom', layer: hit.layer, series: hit.kind === 'series' ? hit.seriesId : undefined, x0: x, y0: y };
       e.preventDefault();
@@ -384,7 +407,8 @@ export class GraphView {
         });
         this.band.hidden = false;
       }
-    } else if (this.drag?.kind === 'zoom') {
+    } else if (this.drag?.kind === 'zoom' || this.drag?.kind === 'mask') {
+      this.band.classList.toggle('mask', this.drag.kind === 'mask');
       const b = this.geoms[this.drag.layer].box;
       const cx = Math.max(b.x, Math.min(b.x + b.w, x)), cy = Math.max(b.y, Math.min(b.y + b.h, y));
       const x0 = Math.min(this.drag.x0, cx), y0 = Math.min(this.drag.y0, cy);
@@ -425,6 +449,7 @@ export class GraphView {
       const hit = this.hitTest(x, y);
       const handle = this.insetHandle(x, y);
       if (handle) { this.canvas.style.cursor = handle.kind === 'inset-move' ? 'move' : 'nwse-resize'; return; }
+      if (this.masking && (hit.kind === 'plot' || hit.kind === 'series') && !this.geoms[hit.layer].view3d) { this.canvas.style.cursor = 'crosshair'; return; }
       this.canvas.style.cursor = hit.kind === 'legend' || hit.kind === 'text' ? 'move' : hit.kind === 'axis' || hit.kind === 'series' || hit.kind === 'colorbar' || hit.kind === 'timebar' ? 'pointer' : hit.kind === 'plot' ? (this.geoms[hit.layer].view3d ? 'grab' : 'crosshair') : 'default';
     }
   }
@@ -434,6 +459,7 @@ export class GraphView {
     if (!d) return;
     this.drag = null;
     this.band.hidden = true;
+    this.band.classList.remove('mask');
     this.canvas.style.cursor = '';
     const [x, y] = this.local(e);
     if (d.series && Math.abs(x - d.x0) <= 2 && Math.abs(y - d.y0) <= 2) this.host.pick(d.series);
@@ -473,7 +499,29 @@ export class GraphView {
       this.host.moveInset(d.layer, { x: nb.x / g.width, y: nb.y / g.height, w: nb.w / g.width, h: nb.h / g.height });
       return;
     }
-    if (d.kind === 'zoom') {
+    if (d.kind === 'mask') {
+      const b = geo.box;
+      if (Math.abs(x - d.x0) < 4 && Math.abs(y - d.y0) < 4) {
+        const near: { seriesId: string; index: number; d: number }[] = [];
+        for (const [seriesId, pts] of geo.seriesPx) {
+          for (let i = 0; 2 * i + 1 < pts.length; i++) {
+            const dist = Math.hypot(pts[2 * i] - d.x0, pts[2 * i + 1] - d.y0);
+            if (dist <= 8) near.push({ seriesId, index: i, d: dist });
+          }
+        }
+        this.host.maskPoint(d.layer, near.sort((p, q) => p.d - q.d));
+        return;
+      }
+      const cx = Math.max(b.x, Math.min(b.x + b.w, x)), cy = Math.max(b.y, Math.min(b.y + b.h, y));
+      const rect = { x: Math.min(d.x0, cx), y: Math.min(d.y0, cy), w: Math.abs(cx - d.x0), h: Math.abs(cy - d.y0) };
+      const hits = new Map<string, number[]>();
+      for (const [seriesId, pts] of geo.seriesPx) {
+        const found: number[] = [];
+        for (let i = 0; 2 * i + 1 < pts.length; i++) if (inside(rect, pts[2 * i], pts[2 * i + 1])) found.push(i);
+        hits.set(seriesId, found);
+      }
+      this.host.maskRect(d.layer, hits, !!d.shift || e.shiftKey);
+    } else if (d.kind === 'zoom') {
       if (Math.abs(x - d.x0) < 6 || Math.abs(y - d.y0) < 6) return;
       const b = geo.box;
       const cx = Math.max(b.x, Math.min(b.x + b.w, x)), cy = Math.max(b.y, Math.min(b.y + b.h, y));

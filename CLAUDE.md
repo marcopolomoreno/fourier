@@ -50,6 +50,7 @@ src/
   web.ts (só no navegador, ao abrir)  webfiles.ts (arquivos virtuais)  webdraft.ts (rascunho automático)
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
+             mask.ts (máscara: células fora dos ajustes e da estatística, sem apagar)
              colormap.ts (mapas de cor: grade, paletas, amostragem)
              matrix.ts (matrizes: abas, coordenadas, grade do mapa, transpor, conversões)
              image.ts (imagens: leitores de PNG e TIFF, intensidade, falsa cor, perfis)

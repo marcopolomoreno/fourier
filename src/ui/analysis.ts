@@ -10,6 +10,7 @@ import { nonlinearFit } from '../core/fit/nonlinear';
 import { searchStart } from '../core/fit/start';
 import type { FitResult } from '../core/fit/result';
 import { cleanData } from '../core/fit/result';
+import { hideRows, keptValues, maskedCount, rowMask } from '../core/mask';
 import { columnTitle, findColumn, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
 import { computeHistogram, fitHistogram, histogramInfo, HIST_FIT_NOTE, HIST_N, HIST_X, HIST_Y, type HistInfo, type HistNorm, type HistSettings, type HistTable } from '../core/histogram';
 import { binsByWidth, crossCorrelation, descriptive, descriptiveTables, pearson, MAX_BINS, type CorrNormalization } from '../core/stats';
@@ -25,6 +26,10 @@ interface Source {
   x: ArrayLike<number>;
   y: ArrayLike<number>;
   yErr: ArrayLike<number> | null;
+  /** Com máscara, `y` traz NaN nos pontos mascarados; aqui fica o y inteiro (a FFT precisa dele). */
+  allY?: ArrayLike<number>;
+  /** Quantos pontos a máscara tirou. */
+  masked?: number;
   xTitle: string;
   yTitle: string;
   /** Letra e nome longo da coluna X, que a função do usuário aceita no lugar de x. */
@@ -49,7 +54,8 @@ function sources(app: App): Source[] {
         out.push({
           label: s.name || 'curva', xTitle: l.xAxis.title, yTitle: l.yAxis.title,
           xColumn: s.ref?.x ? findColumn(app.project, s.ref.sheet, s.ref.x) : undefined,
-          get x() { return d().x; }, get y() { return d().y; }, get yErr() { return d().yErr ?? null; },
+          get x() { return d().x; }, get y() { return hideRows(d().y, d().masked); }, get yErr() { return d().yErr ?? null; },
+          get allY() { return d().y; }, get masked() { return countMasked(d().y, d().masked); },
           graph: { item: gi, layer: li, color: s.color, xlog: l.xAxis.scale === 'log' },
         });
       }
@@ -70,14 +76,23 @@ function sources(app: App): Source[] {
     const x = xFor(sh, y);
     const e = errFor(sh, y, 'yErr');
     const rows = app.grid.selectedRows();
-    const cut = <T extends ArrayLike<number>>(v: T) => (rows ? Array.from(v).slice(rows[0], rows[1] + 1) : v);
+    const cut = <T>(v: ArrayLike<T>): ArrayLike<T> => (rows ? Array.from(v).slice(rows[0], rows[1] + 1) : v);
+    const mask = () => rowMask(y.values.length, x, y, x && errFor(sh, y, 'xErr'), e);
     out.push({
       label: y.longName || y.name,
-      get x() { return cut(x ? x.values : y.values.map((_, i) => i + 1)); }, get y() { return cut(y.values); }, get yErr() { return e ? cut(e.values) : null; },
+      get x() { return cut(x ? x.values : y.values.map((_, i) => i + 1)); }, get y() { return cut(hideRows(y.values, mask())); }, get yErr() { return e ? cut(e.values) : null; },
+      get allY() { return cut(y.values); }, get masked() { const m = mask(); return countMasked(cut(y.values), m && cut(m)); },
       xTitle: x ? columnTitle(x) : 'Linha', yTitle: columnTitle(y), sheet: { sheet: sh, x, y, yErr: e }, xColumn: x ?? undefined,
     });
   }
   return out;
+}
+
+/** Pontos com valor que a máscara tira. */
+function countMasked(y: ArrayLike<number>, mask: ArrayLike<boolean> | null | undefined): number {
+  let n = 0;
+  if (mask) for (let i = 0; i < y.length; i++) if (mask[i] && Number.isFinite(y[i])) n++;
+  return n;
 }
 
 function needSources(app: App, what: string): Source[] | null {
@@ -126,7 +141,9 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
   params.className = 'fit-params';
   const err = document.createElement('p');
   err.className = 'form-error';
-  root.append(formula, params, err);
+  const maskNote = document.createElement('p');
+  maskNote.className = 'form-note';
+  root.append(formula, params, maskNote, err);
 
   const row = (k: string) => inputs.get(k)!.closest('label') as HTMLElement;
   const src = () => srcs[Number(values().src ?? 0)];
@@ -167,6 +184,9 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
     row('expr').hidden = m !== 'user';
     row('origin').hidden = m !== 'line';
     row('weight').hidden = !src().yErr;
+    const out = src().masked ?? 0;
+    maskNote.hidden = !out;
+    maskNote.textContent = out ? `${maskedCount(out, 'ponto')}: ${out === 1 ? 'fica' : 'ficam'} fora do ajuste.` : '';
     err.textContent = '';
     model = null;
     try {
@@ -265,6 +285,8 @@ export async function fitCommand(app: App, preset: ModelChoice = 'line'): Promis
   const variable = (model as UserModel | null)?.variable;
   if (values().model === 'user' && variable && variable !== 'x') notes.push(`Variável independente: ${variable} (coluna X).`);
   if (searched) notes.push('Valores iniciais procurados automaticamente.');
+  const out = src().masked;
+  if (out) notes.push(`${maskedCount(out, 'ponto')} fora do ajuste.`);
   applyFit(app, src(), result, { toSheet: !!values().sheet, residuals: !!values().resid, errs, notes });
 }
 
@@ -423,14 +445,20 @@ function selectedNumeric(app: App, min: number, what: string): Column[] | null {
   return cols;
 }
 
+/** Nota do relatório sobre as células que a máscara deixou de fora. */
+function maskNotes(cols: Column[]): string[] {
+  const n = cols.reduce((s, c) => s + c.values.length - keptValues(c).length, 0);
+  return n ? [`${maskedCount(n, 'célula')} fora do cálculo.`] : [];
+}
+
 export function descriptiveCommand(app: App): void {
   const cols = selectedNumeric(app, 1, 'a estatística descritiva');
   if (!cols) return;
-  const tables = descriptiveTables(cols.map((c) => ({ name: c.longName || c.name, values: c.values })));
+  const tables = descriptiveTables(cols.map((c) => ({ name: c.longName || c.name, values: keptValues(c) })));
   app.beginChange();
   app.addReport({
     title: `Estatística descritiva — ${app.sheet!.name}`,
-    notes: ['DP: desvio padrão amostral (n − 1). EP: erro padrão da média. Quartis por interpolação linear (como o QUARTIL.INC do Excel). Curtose: excesso (0 para a normal).'],
+    notes: ['DP: desvio padrão amostral (n − 1). EP: erro padrão da média. Quartis por interpolação linear (como o QUARTIL.INC do Excel). Curtose: excesso (0 para a normal).', ...maskNotes(cols)],
     source: app.sheet!.id,
     tables,
     sideBySide: true,
@@ -448,7 +476,7 @@ export function pearsonCommand(app: App): void {
     for (let i = 0; i < cols.length; i++) {
       for (let j = 0; j < cols.length; j++) {
         if (i === j) { mr[i].push(1); continue; }
-        const p = pearson(cols[i].values, cols[j].values);
+        const p = pearson(hideRows(cols[i].values, rowMask(cols[i].values.length, cols[i])), hideRows(cols[j].values, rowMask(cols[j].values.length, cols[j])));
         mr[i].push(p.r);
         if (j > i) pairs.push([`${names[i]} × ${names[j]}`, p.n, p.r, p.r2, p.t, p.p]);
       }
@@ -460,7 +488,7 @@ export function pearsonCommand(app: App): void {
   app.addReport({
     title: `Correlação de Pearson — ${app.sheet!.name}`,
     source: app.sheet!.id,
-    notes: ['valor-p bilateral do teste t (H0: ρ = 0), com N − 2 graus de liberdade. Linhas com célula vazia são ignoradas em cada par.'],
+    notes: ['valor-p bilateral do teste t (H0: ρ = 0), com N − 2 graus de liberdade. Linhas com célula vazia são ignoradas em cada par.', ...maskNotes(cols)],
     tables,
   }, 'Pearson', true);
   app.changed();
@@ -490,6 +518,7 @@ export async function correlationCommand(app: App, auto: boolean): Promise<void>
     { kind: 'number', key: 'lag', label: 'Atraso máximo (amostras)', value: null, placeholder: 'todos' },
     { kind: 'note', label: auto ? 'R(m) = Σ a[n+m]·a[n].' : 'R(m) = Σ a[n+m]·b[n]: atraso positivo quando A vem depois de B.' },
   );
+  if (s.columns.some((c) => c.masked)) fields.push({ kind: 'note', label: 'Há células mascaradas: a correlação usa todas, porque precisa do sinal inteiro, com passo constante.' });
   const v = await formDialog(auto ? 'Autocorrelação' : 'Correlação cruzada', fields, { remember: { id: auto ? 'acorr' : 'xcorr', keys: ['norm', 'mean'] } });
   if (!v) return;
   const a = s.columns.find((c) => c.id === v.a)!;
@@ -526,7 +555,7 @@ export async function histogramCommand(app: App): Promise<void> {
   const cols = selectedNumeric(app, 1, 'o histograma');
   if (!cols) return;
   const s = app.sheet!;
-  const valuesOf = (id: unknown) => s.columns.find((c) => c.id === id)!.values.filter(Number.isFinite);
+  const valuesOf = (id: unknown) => keptValues(s.columns.find((c) => c.id === id)!).filter(Number.isFinite);
   const byWidth = (vv: Values) => binsByWidth(valuesOf(vv.col), vv.width as number, (vv.min as number | null) ?? undefined, (vv.max as number | null) ?? undefined);
   const v = await formDialog('Histograma', [
     { kind: 'select', key: 'col', label: 'Coluna', value: cols[0].id, options: columnOptions(numericColumns(s)) },
@@ -553,7 +582,7 @@ export async function histogramCommand(app: App): Promise<void> {
   });
   if (!v) return;
   const col = s.columns.find((c) => c.id === v.col)!;
-  const data = col.values.filter(Number.isFinite);
+  const data = keptValues(col).filter(Number.isFinite);
   const settings: HistSettings = { bins: v.bins as number | null, width: v.width as number | null, from: v.min as number | null, to: v.max as number | null, norm: v.norm as HistNorm };
   let h: HistTable;
   try { h = computeHistogram(data, settings); }
@@ -655,7 +684,7 @@ export async function editHistogramCommand(app: App, sheetId?: string): Promise<
         ? { bins: v.by === 'bins' ? v.bins as number | null : null, width: v.by === 'width' ? v.width as number | null : null, from: v.from as number | null, to: v.to as number | null }
         : { bins: info.bins, width: info.width, from: info.from, to: info.to };
       const settings: HistSettings = { ...intervals, norm: v.norm as HistNorm };
-      const data = col.values.filter(Number.isFinite);
+      const data = keptValues(col).filter(Number.isFinite);
       let h: HistTable, f: FitResult | null = null;
       try { h = computeHistogram(data, settings); }
       catch (e) { throw new Error(sentence((e as Error).message)); }
@@ -678,6 +707,8 @@ function redoHistogram(app: App, sheet: Sheet, col: Column, info: HistInfo, h: H
   x.values = h.centers; x.units = col.units;
   y.values = h.heights; y.longName = HIST_Y[info.norm];
   n.values = h.counts;
+  // os intervalos mudaram: a máscara das barras antigas não vale para as novas
+  for (const c of [x, y, n]) delete c.masked;
   for (const { layer } of layers) if (layer.yAxis.title === oldTitle) layer.yAxis.title = y.longName;
   const drawn = layers.find(({ layer }) => layer.series.some((s) => s.id === info.fitSeries));
   const report = app.project.items.find((i) => i.id === info.fitReport && i.kind === 'report' && layers.some(({ item }) => item.id === i.source));
@@ -693,7 +724,7 @@ function redoHistogram(app: App, sheet: Sheet, col: Column, info: HistInfo, h: H
       host.layer.legend.show = true;
       info.fitSeries = s.id;
     }
-    const content = fitReport(f, label, histNotes(h, col.values.filter(Number.isFinite)));
+    const content = fitReport(f, label, histNotes(h, keptValues(col).filter(Number.isFinite)));
     if (report?.kind === 'report') Object.assign(report, content);
     else info.fitReport = app.addReport({ ...content, source: host.item.id }, 'Ajuste').id;
   } else if (dropFit) {
@@ -721,10 +752,11 @@ export async function fftCommand(app: App): Promise<void> {
     { kind: 'check', key: 'log', label: 'Gráfico da amplitude em escala log', value: false },
     { kind: 'note', label: 'Amplitude de pico unilateral: um cosseno de amplitude A aparece com altura A. A coluna X deve ter passo constante.' },
   );
+  if (srcs.some((s) => s.masked)) fields.push({ kind: 'note', label: 'Há pontos mascarados: a FFT usa todos, porque precisa do sinal inteiro, com passo constante.' });
   const v = await formDialog('FFT', fields, { remember: { id: 'fft', keys: ['win', 'mean', 'pad', 'log'] } });
   if (!v) return;
   const s = srcs[Number(v.src ?? 0)];
-  const d = cleanData(s.x, s.y);
+  const d = cleanData(s.x, s.allY ?? s.y);
   let sp;
   try { sp = spectrum(d.x, d.y, { window: v.win as WindowName, removeMean: !!v.mean, zeroPad: !!v.pad }); }
   catch (e) { void showError(`FFT: ${(e as Error).message}`); return; }

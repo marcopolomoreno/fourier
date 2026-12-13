@@ -226,6 +226,9 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
 .g-cell { text-align: right; font-variant-numeric: tabular-nums; background: #fff; }
 .g-cell.txt { text-align: left; color: #666; }
 .g-cell.sel { background: var(--sel); }
+/* mascaradas: continuam na planilha, fora das análises */
+.g-cell.masked { background: #fbdcdc; color: #9b1c1c; }
+.g-cell.masked.sel { background: #ecc3d6; }
 .g-cell.anchor, .gh-cell.anchor { box-shadow: inset 0 0 0 2px var(--accent); }
 .cell-editor {
   position: absolute; z-index: 5; margin: 0; padding: 0 5px; border: 2px solid var(--accent); outline: none;
@@ -243,6 +246,7 @@ body:not([data-view="graph"]) #toolbar [data-cmd^="export"] { opacity: .4; }
   font: 11px/1.35 Menlo, monospace; white-space: pre; pointer-events: none;
 }
 .zoom-band { position: absolute; border: 1px dashed #2a62c9; background: rgba(42, 98, 201, .08); pointer-events: none; }
+.zoom-band.mask { border-color: #b02a2a; background: rgba(176, 42, 42, .12); }
 
 /* ---------------- relatório ---------------- */
 .report-view { overflow: auto; padding: 18px; background: #f3f3f3; -webkit-user-select: text; user-select: text; }
