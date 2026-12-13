@@ -8,6 +8,7 @@ import { dialogWindow } from './ui/dialogs';
 import { menuBar, type BarMenu } from './ui/menubar';
 import { matchesShortcut } from './ui/shortcuts';
 import { correlationCommand, descriptiveCommand, editHistogramCommand, fftCommand, fitCommand, histogramCommand, pearsonCommand } from './ui/analysis';
+import { convolutionCommand, derivativeCommand, integralCommand } from './ui/operations';
 import { profileCommand } from './ui/imageimport';
 import { applyTemplateCommand, manageTemplatesCommand, newFromTemplateCommand, saveTemplateCommand, templateCommand } from './ui/templates';
 
@@ -101,6 +102,9 @@ export const COMMANDS: Record<string, Command[]> = {
     C('fit-poly', 'Ajuste polinomial…', (a) => void fitCommand(a, 'poly')),
     C('fit-nl', 'Ajuste não linear…', (a) => void fitCommand(a, 'gauss'), 'CmdOrCtrl+Shift+L'),
     C('fit-recalc', 'Recalcular ajustes', (a) => a.recalculateNow()),
+    C('deriv', 'Derivada…', (a) => void derivativeCommand(a)),
+    C('integ', 'Integral…', (a) => void integralCommand(a)),
+    C('conv', 'Convolução…', (a) => void convolutionCommand(a)),
     C('stats', 'Estatística descritiva', (a) => descriptiveCommand(a)),
     C('hist', 'Histograma…', (a) => void histogramCommand(a)),
     C('hist-edit', 'Alterar histograma…', (a) => void editHistogramCommand(a)),
@@ -135,7 +139,7 @@ export const MENUS: { title: string; ids: string[] }[] = [
   { title: 'Planilha', ids: ['new-sheet', 'dup-sheet', 'dup-tab', 'del-sheet', '-', 'add-col', 'ins-col', 'del-col', '-', 'role-x', 'role-y', 'role-yerr', 'role-xerr', 'role-l', '-', 'formula', 'recalc', 'col-props', 'col-format', '-', 'cell-bold', 'cell-color', 'cell-clear-style', '-', 'sparklines'] },
   { title: 'Matriz', ids: ['new-matrix', '-', 'matrix-dims', 'matrix-view', '-', 'matrix-transpose', 'matrix-flip-v', 'matrix-flip-h', '-', 'matrix-to-sheet', 'matrix-to-xyz', 'sheet-to-matrix'] },
   { title: 'Gráfico', ids: ['plot-scatter', 'plot-line', 'plot-ls', 'plot-map', 'plot-traj', 'plot-traj3', 'add-to-graph', '-', 'tpl-new', 'tpl-apply', 'tpl-save', 'tpl-manage', '-', 'reader', 'rescale', 'axis-x', 'axis-y', 'extra-axes', 'inset', 'shift', 'bands', 'text', 'legend', 'page', 'panels', '-', 'copy-image'] },
-  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', 'fit-recalc', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft', '-', 'profile', '-', 'mask', 'unmask-all', 'mask-show'] },
+  { title: 'Análise', ids: ['fit-line', 'fit-poly', 'fit-nl', 'fit-recalc', '-', 'deriv', 'integ', 'conv', '-', 'stats', 'hist', 'hist-edit', 'pearson', 'xcorr', 'acorr', '-', 'fft', '-', 'profile', '-', 'mask', 'unmask-all', 'mask-show'] },
   { title: 'Janela', ids: ['win-tile', 'win-cascade', 'win-max', '-', 'win-rename', 'win-close', 'win-close-all'] },
 ];
 

@@ -22,7 +22,7 @@ import { localNumber } from './prefs';
 import { recallFields, rememberValues } from './prefs';
 import { tableElement } from './report';
 
-interface Source {
+export interface Source {
   label: string;
   x: ArrayLike<number>;
   y: ArrayLike<number>;
@@ -101,7 +101,7 @@ function countMasked(y: ArrayLike<number>, mask: ArrayLike<boolean> | null | und
   return n;
 }
 
-function needSources(app: App, what: string): Source[] | null {
+export function needSources(app: App, what: string): Source[] | null {
   const s = sources(app);
   if (s.length === 0) {
     void showError(`Para ${what}, abra um gráfico ou selecione uma coluna Y numa planilha.`);

@@ -39,6 +39,7 @@ import {
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, unsavedDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
 import { currentHistogram, editHistogramCommand } from './ui/analysis';
 import { importImage, profileCommand } from './ui/imageimport';
+import { convolutionCommand, derivativeCommand, integralCommand } from './ui/operations';
 import { imageKind } from './core/image';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chosenDecimal, resetPrefs, type Decimal } from './ui/prefs';
@@ -1617,6 +1618,9 @@ export class App {
       { label: 'Desconsiderar', action: () => this.setRole('N') },
       { separator: true, label: '' },
       { label: 'Valores por fórmula…', action: () => void this.columnFormula() },
+      { label: 'Derivada…', action: () => void derivativeCommand(this) },
+      { label: 'Integral…', action: () => void integralCommand(this) },
+      { label: 'Convolução…', action: () => void convolutionCommand(this) },
       { label: 'Propriedades da coluna…', action: () => void this.columnProperties() },
       { label: 'Casas decimais e algarismos…', action: () => void this.columnFormat() },
       { label: 'Negrito', action: () => this.cellBold() },

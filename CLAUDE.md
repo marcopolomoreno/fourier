@@ -51,6 +51,7 @@ src/
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
              mask.ts (máscara: células fora dos ajustes e da estatística, sem apagar)
+             calculus.ts (derivada, integral e convolução)
              colormap.ts (mapas de cor: grade, paletas, amostragem)
              matrix.ts (matrizes: abas, coordenadas, grade do mapa, transpor, conversões)
              image.ts (imagens: leitores de PNG e TIFF, intensidade, falsa cor, perfis)
@@ -66,7 +67,7 @@ src/
              projection.ts + render3d.ts (vista 3D)  draw.ts (texto rico e símbolos)
              template.ts (modelos de gráfico: extrair, preencher, aplicar; arquivo .fpt)
   ui/        workspace.ts (janelas internas)  grid.ts (planilha virtualizada)  graphview.ts
-             noteview.ts (janela de anotações)
+             noteview.ts (janela de anotações)  operations.ts (janelas de derivada, integral e convolução)
              matrixview.ts (janela da matriz: números ou imagem)  imageimport.ts (imagem → matriz, perfis)
              dialogs.ts (janelas de opções móveis, com Aplicar)  formstate.ts e fontfields.ts (sem DOM)
              templates.ts (janelas dos modelos)  templatestore.ts (biblioteca do usuário)
