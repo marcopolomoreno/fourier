@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
+import { signatureOf, type FitLink } from '../../src/core/fit/link';
 import { parseProject, serialize } from '../../src/core/fpj';
-import { computeHistogram, fitHistogram, histogramInfo, HIST_FIT_NOTE, HIST_FIT_SERIES, HIST_N, HIST_X, HIST_Y, type HistSettings } from '../../src/core/histogram';
+import { computeHistogram, dataSignature, fitHistogram, histogramInfo, histogramState, linkedHistograms, recalculateHistograms, HIST_FIT_NOTE, HIST_FIT_SERIES, HIST_N, HIST_X, HIST_Y, type HistSettings } from '../../src/core/histogram';
 import { newColumn, newProject, newSheet, type GraphItem, type Project, type Sheet } from '../../src/core/project';
 import { defaultSeries, newGraph } from '../../src/plot/model';
 
@@ -94,5 +95,88 @@ describe('histograma', () => {
     const f = fitHistogram(computeHistogram(x, { ...auto, bins: 15 }));
     expect(f.params[0]).toMatchObject({ value: 0, fixed: true });
     expect(f.r2).toBeGreaterThan(0.8);
+  });
+});
+
+describe('histograma ligado aos dados', () => {
+  const notes = () => ['notas novas'];
+
+  /** O histograma guardado, com as barras num gráfico. */
+  function linked(s: HistSettings, signed = true) {
+    const { p, source, result } = made(s);
+    result.histogram = { ...s, sheet: source.id, column: source.columns[1].id, ...(signed ? { signature: dataSignature(data) } : {}) };
+    const g = newGraph('l1');
+    const bars = defaultSeries('r1', 'B', 'bar', 0);
+    bars.ref = { sheet: result.id, x: result.columns[0].id, y: result.columns[1].id };
+    g.layers[0].series.push(bars);
+    const graph: GraphItem = { kind: 'graph', id: 'g1', name: 'Gráfico', graph: g };
+    p.items.push(graph);
+    return { p, source, result, graph };
+  }
+
+  test('o gráfico acha o histograma que desenha', () => {
+    const { p, result, graph } = linked(auto);
+    expect(linkedHistograms(p, graph)).toEqual([result]);
+    expect(histogramState(p, [result])).toBe('auto');
+  });
+
+  test('mudados os dados, as barras são refeitas', () => {
+    const { p, source, result } = linked({ ...auto, width: 1000 });
+    result.columns[0].masked = { 1: true };
+    source.columns[1].values = [100, 200, 4100];
+    expect(histogramState(p, [result])).toBe('stale');
+    expect(recalculateHistograms(p, notes)).toEqual({ done: 1, errors: [] });
+    expect(result.columns[0].values).toEqual([500, 1500, 2500, 3500, 4500]);
+    expect(result.columns[2].values).toEqual([2, 0, 0, 0, 1]);
+    expect(result.columns[0].masked).toBeUndefined();
+    expect(histogramState(p, [result])).toBe('auto');
+    expect(recalculateHistograms(p, notes).done).toBe(0);
+  });
+
+  test('sem recálculo automático, só a pedido', () => {
+    const { p, source, result } = linked({ ...auto, width: 1000 });
+    result.histogram!.auto = false;
+    expect(histogramState(p, [result])).toBe('manual');
+    source.columns[1].values = [100];
+    expect(recalculateHistograms(p, notes).done).toBe(0);
+    expect(histogramState(p, [result])).toBe('stale');
+    expect(recalculateHistograms(p, notes, new Set([result])).done).toBe(1);
+    expect(result.columns[2].values).toEqual([1]);
+  });
+
+  test('um histograma feito antes do resumo dos dados também é refeito, e só se mudou', () => {
+    const { p, source, result } = linked(auto, false);
+    expect(histogramState(p, [result])).toBe('auto');
+    expect(recalculateHistograms(p, notes).done).toBe(0);
+    expect(result.histogram!.signature).toBe(dataSignature(data));
+    delete result.histogram!.signature;
+    source.columns[1].values = data.map(() => 1);
+    expect(histogramState(p, [result])).toBe('stale');
+    expect(recalculateHistograms(p, notes).done).toBe(1);
+  });
+
+  test('coluna sem valores: fica como estava, com o motivo', () => {
+    const { p, source, result } = linked(auto);
+    const before = [...result.columns[2].values];
+    source.columns[1].values = [];
+    expect(recalculateHistograms(p, notes).errors).toEqual(['Histograma B: a coluna não tem valores']);
+    expect(result.columns[2].values).toEqual(before);
+    expect(histogramState(p, [result])).toBe('error');
+    expect(recalculateHistograms(p, notes).errors).toEqual([]);
+    source.columns[1].values = [...data];
+    recalculateHistograms(p, notes);
+    expect(histogramState(p, [result])).toBe('auto');
+  });
+
+  test('a gaussiana ligada recebe as notas novas e fica para ser refeita', () => {
+    const { p, source, result, graph } = linked({ ...auto, width: 1000 });
+    const curve = defaultSeries('r2', HIST_FIT_SERIES, 'line', 1);
+    curve.fit = { sheet: result.id, signature: signatureOf({ x: [1], y: [1], e: null, masked: 0 }), notes: ['velhas'] } as FitLink;
+    graph.graph.layers[0].series.push(curve);
+    result.histogram!.fitSeries = curve.id;
+    source.columns[1].values.push(50);
+    recalculateHistograms(p, notes);
+    expect(curve.fit.notes).toEqual(['notas novas']);
+    expect(curve.fit.signature).toBe('');
   });
 });

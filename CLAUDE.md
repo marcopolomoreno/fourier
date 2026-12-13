@@ -51,6 +51,7 @@ src/
   core/      sem DOM, roda em Node (testes):
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
              mask.ts (máscara: células fora dos ajustes e da estatística, sem apagar)
+             histogram.ts (histograma ligado aos dados: refeito quando eles mudam)
              calculus.ts (derivada, integral e convolução)  errorbars.ts (colunas de erro calculadas)
              colormap.ts (mapas de cor: grade, paletas, amostragem)
              matrix.ts (matrizes: abas, coordenadas, grade do mapa, transpor, conversões)

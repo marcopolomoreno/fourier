@@ -144,9 +144,9 @@ export class GraphView {
   }
 
   /** Mostra o ícone de recálculo no estado dado; null = o gráfico não tem ajuste ligado. */
-  setFitState(state: FitState | null): void {
+  setFitState(state: FitState | null, what?: string): void {
     this.fit.hidden = !state;
-    if (state) setFitButton(this.fit, state);
+    if (state) setFitButton(this.fit, state, what);
   }
 
   /** Liga a máscara. Enquanto ligada, os pontos escondidos aparecem, para poder desmascará-los. */

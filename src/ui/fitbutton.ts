@@ -1,11 +1,11 @@
-/** Ícone de recálculo dos ajustes ligados, usado no gráfico e no relatório. */
+/** Ícone de recálculo do que está ligado aos dados (ajustes e histogramas), no gráfico e no relatório. */
 import type { FitState } from '../core/fit/link';
 
-const TITLES: Record<FitState, string> = {
-  auto: 'Ajuste ligado aos dados: recalcula sozinho',
-  manual: 'Ajuste ligado aos dados: recálculo manual',
-  stale: 'Os dados mudaram: o ajuste está desatualizado',
-  error: 'Não foi possível recalcular o ajuste',
+const TITLES: Record<FitState, (what: string) => string> = {
+  auto: (what) => `${what} ligado aos dados: recalcula sozinho`,
+  manual: (what) => `${what} ligado aos dados: recálculo manual`,
+  stale: (what) => `Os dados mudaram: ${what.toLowerCase()} desatualizado`,
+  error: (what) => `Não foi possível recalcular o ${what.toLowerCase()}`,
 };
 
 export function fitButton(): HTMLButtonElement {
@@ -16,8 +16,8 @@ export function fitButton(): HTMLButtonElement {
   return b;
 }
 
-export function setFitButton(b: HTMLButtonElement, state: FitState): void {
+export function setFitButton(b: HTMLButtonElement, state: FitState, what = 'Ajuste'): void {
   b.className = `fit-state ${state}`;
-  b.title = TITLES[state];
+  b.title = TITLES[state](what);
   b.setAttribute('aria-label', b.title);
 }

@@ -13,7 +13,7 @@ import { cleanData } from '../core/fit/result';
 import { fitPoints, fitReport, maskedNote, sampleFit, signatureOf, type FitData, type FitLink, type FitSpec } from '../core/fit/link';
 import { hideRows, keptValues, maskedCount, rowMask } from '../core/mask';
 import { columnTitle, findColumn, findItem, uid, xFor, errFor, type Column, type GraphItem, type ReportTable, type Sheet } from '../core/project';
-import { computeHistogram, fitHistogram, histogramInfo, HIST_FIT_NOTE, HIST_N, HIST_X, HIST_Y, type HistInfo, type HistNorm, type HistSettings, type HistTable } from '../core/histogram';
+import { computeHistogram, dataSignature, fitHistogram, histogramInfo, HIST_FIT_NOTE, HIST_N, HIST_X, HIST_Y, type HistInfo, type HistNorm, type HistSettings, type HistTable } from '../core/histogram';
 import { binsByWidth, crossCorrelation, descriptive, descriptiveTables, pearson, MAX_BINS, type CorrNormalization } from '../core/stats';
 import { allLayers, defaultSeries, isStacked, newGraph, newLayer, pruneBands, type Layer, type Series } from '../plot/model';
 import { showError } from '../platform';
@@ -568,7 +568,7 @@ const binsProblem = (b: number | null) => (b !== null && !(Number.isInteger(b) &
 const numericColumns = (s: Sheet) => s.columns.filter((c) => c.role !== 'L' && c.values.some(Number.isFinite));
 const columnOptions = (cols: Column[]) => cols.map((c): [string, string] => [c.id, `${c.name}${c.longName ? ` — ${c.longName}` : ''}`]);
 
-function histNotes(t: HistTable, values: number[]): string[] {
+export function histNotes(t: HistTable, values: number[]): string[] {
   const d = descriptive(values);
   return [`${HIST_FIT_NOTE} ${t.counts.length} barras (largura ${fmtNum(t.binWidth)}), com y0 = 0 fixo.`, `Dos dados: N = ${t.n}; média = ${fmtNum(d.mean)}; desvio padrão = ${fmtNum(d.sd)}.`];
 }
@@ -618,7 +618,7 @@ export async function histogramCommand(app: App): Promise<void> {
     { longName: HIST_Y[settings.norm], role: 'Y', values: h.heights },
     { longName: HIST_N, role: 'N', values: h.counts },
   ], s.id);
-  const info: HistInfo = { ...settings, sheet: s.id, column: col.id };
+  const info: HistInfo = { ...settings, sheet: s.id, column: col.id, signature: dataSignature(data) };
   out.histogram = info;
   const gi = app.addLineGraph(`Gráfico histograma ${name}`, out, 0, [1]);
   const layer = gi.graph.layers[0];
@@ -722,7 +722,7 @@ export async function editHistogramCommand(app: App, sheetId?: string): Promise<
         catch (e) { throw new Error(sentence(`ajuste gaussiano: ${(e as Error).message} (desmarque o ajuste para só refazer as barras)`)); }
       }
       app.beginChange();
-      redoHistogram(app, sheet, col, { ...settings, sheet: source.id, column: col.id, fitSeries: info.fitSeries, fitReport: info.fitReport }, h, f, v.fit === false);
+      redoHistogram(app, sheet, col, { ...settings, sheet: source.id, column: col.id, fitSeries: info.fitSeries, fitReport: info.fitReport, auto: info.auto, signature: dataSignature(data) }, h, f, v.fit === false);
       app.changed();
       if (f?.message) app.status(`Atenção, ajuste gaussiano: ${f.message}.`);
     },

@@ -1,11 +1,15 @@
 /**
  * Histograma de uma coluna como planilha de resultados (centro, altura, contagem), o que se guarda
- * para poder alterá-lo depois, e o reconhecimento dos histogramas criados antes disso. Sem DOM.
+ * para poder alterá-lo e refazê-lo quando os dados mudam, e o reconhecimento dos histogramas criados
+ * antes disso. Sem DOM.
  */
+import { allLayers } from '../plot/model';
+import { fitReport, sampleFit, signatureOf, type FitState } from './fit/link';
 import { modelById } from './fit/models';
 import { nonlinearFit } from './fit/nonlinear';
 import type { FitResult } from './fit/result';
-import type { Column, Project, Sheet } from './project';
+import { keptValues } from './mask';
+import { findItem, type Column, type GraphItem, type Project, type Sheet } from './project';
 import { binsByWidth, histogram } from './stats';
 
 export type HistNorm = 'count' | 'fraction' | 'density';
@@ -24,7 +28,19 @@ export interface HistSettings { bins: number | null; width: number | null; from:
  * `fitReport`: a curva e o relatório da gaussiana ajustada junto, se houver. `column` vazia: não se
  * sabe qual foi.
  */
-export interface HistInfo extends HistSettings { sheet: string; column: string; fitSeries?: string; fitReport?: string }
+export interface HistInfo extends HistSettings {
+  sheet: string;
+  column: string;
+  fitSeries?: string;
+  fitReport?: string;
+  /** Refazer sozinho quando os dados mudarem (ausente = sim). */
+  auto?: boolean;
+  /** Resumo dos dados do último cálculo; ausente nos histogramas feitos antes dele. */
+  signature?: string;
+  /** Por que o último recálculo falhou, e com quais dados (para não tentar de novo à toa). */
+  error?: string;
+  failed?: string;
+}
 
 export interface HistTable { centers: number[]; heights: number[]; counts: number[]; binWidth: number; n: number }
 
@@ -111,4 +127,118 @@ export function histogramInfo(p: Project, sheet: Sheet): HistInfo | null {
   const h = sheet.histogram;
   if (!h) return recognize(p, sheet);
   return sheet.columns.length >= 3 && p.items.some((i) => i.kind === 'sheet' && i.id === h.sheet) ? h : null;
+}
+
+// ------------------------------------------------------------ histograma ligado aos dados
+
+/** Resumo dos valores que entram no histograma. */
+export const dataSignature = (data: number[]): string => signatureOf({ x: data, y: data, e: null, masked: 0 });
+
+/** Os valores que entram no histograma, lidos agora; null se a coluna sumiu. */
+function sourceData(p: Project, h: HistInfo): { column: Column; data: number[] } | null {
+  const column = findItem(p, h.sheet, 'sheet')?.columns.find((c) => c.id === h.column);
+  return column ? { column, data: keptValues(column).filter(Number.isFinite) } : null;
+}
+
+/** As planilhas de histograma, ligadas aos dados, cujas barras estão no gráfico. */
+export function linkedHistograms(p: Project, g: GraphItem): Sheet[] {
+  const drawn = allLayers(g.graph).flatMap((l) => l.series);
+  return p.items.filter((i): i is Sheet => i.kind === 'sheet' && !!i.histogram && drawn.some((s) => s.ref?.sheet === i.id && s.ref.y === i.columns[1]?.id));
+}
+
+/** Os dados mudaram desde o último cálculo? */
+export function isHistogramStale(p: Project, sheet: Sheet): boolean {
+  const info = sheet.histogram!;
+  const src = sourceData(p, info);
+  if (!src) return true;
+  if (info.signature !== undefined) return dataSignature(src.data) !== info.signature;
+  // feito antes de se guardar o resumo: vale se as barras ainda são as destes dados
+  try {
+    const h = computeHistogram(src.data, info);
+    const [x, , n] = sheet.columns;
+    const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => close(v, b[i], h.binWidth));
+    return !same(x.values, h.centers) || !same(n.values, h.counts);
+  } catch { return true; }
+}
+
+export function histogramState(p: Project, sheets: Sheet[]): FitState | null {
+  if (!sheets.length) return null;
+  if (sheets.some((s) => s.histogram!.error && isHistogramStale(p, s))) return 'error';
+  if (sheets.some((s) => isHistogramStale(p, s))) return 'stale';
+  return sheets.every((s) => s.histogram!.auto !== false) ? 'auto' : 'manual';
+}
+
+/** Notas do relatório da gaussiana que mudam com os dados. */
+export type HistNotes = (table: HistTable, data: number[]) => string[];
+
+/** Refaz a planilha de um histograma e deixa a gaussiana dele, se houver, pronta para ser refeita. */
+function redo(p: Project, sheet: Sheet, column: Column, data: number[], notes: HistNotes): void {
+  const info = sheet.histogram!;
+  const h = computeHistogram(data, info);
+  const [x, y, n] = sheet.columns;
+  const sameBins = x.values.length === h.centers.length && x.values.every((v, i) => close(v, h.centers[i], h.binWidth));
+  x.values = h.centers; x.units = column.units;
+  y.values = h.heights;
+  n.values = h.counts;
+  // com outros intervalos, a máscara das barras antigas não vale
+  if (!sameBins) for (const c of [x, y, n]) delete c.masked;
+  if (info.fitSeries === undefined) return;
+  for (const g of p.items) {
+    if (g.kind !== 'graph') continue;
+    for (const layer of allLayers(g.graph)) {
+      const curve = layer.series.find((s) => s.id === info.fitSeries);
+      if (!curve) continue;
+      if (curve.fit) {
+        if (curve.fit.sheet !== sheet.id) continue;
+        curve.fit.notes = notes(h, data);
+        // as notas mudaram mesmo que as barras não: o ajuste é refeito de qualquer modo
+        curve.fit.signature = '';
+        delete curve.fit.failed;
+      } else if (layer.series.some((s) => s.ref?.sheet === sheet.id)) {
+        // gaussiana sem ligação própria (projeto antigo): refeita aqui
+        const f = fitHistogram(h);
+        curve.data = sampleFit(f, layer.xAxis.scale === 'log');
+        const report = info.fitReport ? findItem(p, info.fitReport, 'report') : undefined;
+        if (report) Object.assign(report, fitReport(f, column.longName || column.name, notes(h, data)));
+      }
+    }
+  }
+}
+
+/**
+ * Refaz os histogramas cujos dados mudaram (os de recálculo automático) ou, com `forced`, os dados,
+ * mudados ou não. Um que falhe fica como estava, com o motivo em `error`.
+ */
+export function recalculateHistograms(p: Project, notes: HistNotes, forced?: ReadonlySet<Sheet>): { done: number; errors: string[] } {
+  let done = 0;
+  const errors: string[] = [];
+  for (const sheet of p.items) {
+    if (sheet.kind !== 'sheet' || !sheet.histogram || sheet.columns.length < 3) continue;
+    const info = sheet.histogram;
+    const force = !!forced?.has(sheet);
+    if (forced ? !force : info.auto === false) continue;
+    const src = sourceData(p, info);
+    const now = src ? dataSignature(src.data) : 'sem dados';
+    if (!force && !isHistogramStale(p, sheet)) {
+      // os dados voltaram a ser os do último cálculo (ou nunca mudaram): vale o que está lá
+      info.signature = now;
+      delete info.error;
+      delete info.failed;
+      continue;
+    }
+    if (!force && now === info.failed) continue;
+    try {
+      if (!src) throw new Error('os dados de origem foram apagados');
+      redo(p, sheet, src.column, src.data, notes);
+      info.signature = now;
+      delete info.error;
+      delete info.failed;
+      done++;
+    } catch (e) {
+      info.error = (e as Error).message;
+      info.failed = now;
+      errors.push(`${sheet.name}: ${info.error}`);
+    }
+  }
+  return { done, errors };
 }

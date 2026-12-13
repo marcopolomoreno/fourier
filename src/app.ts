@@ -17,7 +17,8 @@ import {
   bookOf, bookTitle, clearCellStyles, columnTitle, errFor, evaluateFormula, explorerRows, findItem, FOLDER_PREFIX, newColumn, newMatrix, newNote, newProject, newSheet, refreshFormulas, ROLE_LABEL, selectedY, sheetsInBook, showsSparklines, sameUnits, styleCells, trajectoryColumns, trajectoryColumns3, uid, uniqueName, xFor,
   type Column, type GraphItem, type Item, type Project, type ReportItem, type Role, type Sheet, type WindowState,
 } from './core/project';
-import { fitState, linkedFits, recalculateFits } from './core/fit/link';
+import { fitState, linkedFits, recalculateFits, type FitState } from './core/fit/link';
+import { histogramState, linkedHistograms, recalculateHistograms } from './core/histogram';
 import { fitButton, setFitButton } from './ui/fitbutton';
 import { maskCells, maskedCount, maskWouldChange, rowMask } from './core/mask';
 import { CanvasPainter } from './plot/canvas';
@@ -37,7 +38,7 @@ import {
   pickSaveProject, readBytes, setTitle, showError, writeBytes, writeText,
 } from './platform';
 import { closeDialog, contextMenu, editDialog, formDialog, setDialogGuard, syncDialog, unsavedDialog, type EditSpec, type Field, type MenuItem, type Values } from './ui/dialogs';
-import { currentHistogram, editHistogramCommand } from './ui/analysis';
+import { currentHistogram, editHistogramCommand, histNotes } from './ui/analysis';
 import { importImage, profileCommand } from './ui/imageimport';
 import { convolutionCommand, derivativeCommand, integralCommand } from './ui/operations';
 import { errorBarsCommand } from './ui/errorbars';
@@ -68,6 +69,9 @@ type View =
   | { kind: 'report'; el: HTMLElement }
   | { kind: 'matrix'; view: MatrixView }
   | { kind: 'note'; view: NoteView };
+
+/** Os ajustes e histogramas ligados a dados que um item mostra. */
+type Links = { fits: ReturnType<typeof linkedFits>; histograms: Sheet[] };
 
 export class App {
   project: Project = newProject();
@@ -142,10 +146,20 @@ export class App {
 
   changed(): void {
     for (const it of this.project.items) if (it.kind === 'sheet') refreshFormulas(it);
-    const { errors } = recalculateFits(this.project);
+    const errors = this.recalculateLinked();
     this.dirty = true;
     this.refresh();
-    if (errors.length) this.status(`Ajuste não recalculado — ${errors[0]}`);
+    if (errors.length) this.status(`Não recalculado — ${errors[0]}`);
+  }
+
+  /** Refaz o que está ligado aos dados e tem recálculo automático; devolve o que falhou. */
+  private recalculateLinked(): string[] {
+    // os ajustes vêm antes e depois: um histograma pode ser de resíduos, e ter a própria gaussiana
+    const before = recalculateFits(this.project);
+    const histograms = recalculateHistograms(this.project, histNotes);
+    if (histograms.done) for (const it of this.project.items) if (it.kind === 'sheet') refreshFormulas(it);
+    const after = recalculateFits(this.project);
+    return [...histograms.errors, ...before.errors, ...after.errors];
   }
 
   undo(): void {
@@ -191,7 +205,11 @@ export class App {
       const v = this.views.get(id)!;
       ws.setTitle(id, it.name);
       if (v.kind === 'sheet' && it.kind === 'sheet') { v.grid.setSheet(it); this.renderTabs(id, v.tabs); }
-      else if (v.kind === 'graph' && it.kind === 'graph') { v.view.show(it.graph, this.resolver()); v.view.setFitState(fitState(this.project, linkedFits(it))); }
+      else if (v.kind === 'graph' && it.kind === 'graph') {
+        v.view.show(it.graph, this.resolver());
+        const links = this.linksOf(it);
+        v.view.setFitState(this.linkState(links), links.histograms.length ? 'Histograma' : 'Ajuste');
+      }
       else if (v.kind === 'report' && it.kind === 'report') { renderReport(v.el, it); const icon = this.fitIcon(it.id); if (icon) v.el.firstElementChild?.prepend(icon); }
       else if (v.kind === 'matrix' && it.kind === 'matrix') v.view.setMatrix(it);
       else if (v.kind === 'note' && it.kind === 'note') v.view.setText(it.text);
@@ -303,7 +321,7 @@ export class App {
           edit: (hit) => this.editHit(hit),
           maskRect: (li, hits, unmask) => this.maskRect(li, hits, unmask),
           maskPoint: (li, near) => this.maskPoint(li, near),
-          fitMenu: (x, y) => this.fitMenu(this.fitsOf(findItem(this.project, id)), x, y),
+          fitMenu: (x, y) => this.fitMenu(this.linksOf(findItem(this.project, id)), x, y),
           select: (sel) => this.selectInGraph(id, sel),
           menu: (x, y, hit, at) => this.graphMenu(x, y, hit, at),
           status: (m) => this.status(m),
@@ -1511,51 +1529,69 @@ export class App {
     this.updateChrome(); // título e rascunho; as outras janelas não dependem do texto
   }
 
-  // ============================================================ recálculo dos ajustes
+  // ============================================================ recálculo dos ajustes e histogramas
 
-  /** Os ajustes ligados de um gráfico ou de um relatório (os que ele mostra). */
-  private fitsOf(it: Item | undefined): ReturnType<typeof linkedFits> {
-    if (it?.kind === 'graph') return linkedFits(it);
-    if (it?.kind !== 'report') return [];
-    return this.project.items.flatMap((g) => (g.kind === 'graph' ? linkedFits(g).filter((s) => s.fit.report === it.id) : []));
+  /** O que um gráfico ou um relatório mostra e está ligado aos dados. */
+  private linksOf(it: Item | undefined): Links {
+    if (it?.kind === 'graph') return { fits: linkedFits(it), histograms: linkedHistograms(this.project, it) };
+    if (it?.kind !== 'report') return { fits: [], histograms: [] };
+    return {
+      fits: this.project.items.flatMap((g) => (g.kind === 'graph' ? linkedFits(g).filter((s) => s.fit.report === it.id) : [])),
+      histograms: this.project.items.filter((s): s is Sheet => s.kind === 'sheet' && s.histogram?.fitReport === it.id),
+    };
   }
 
-  /** Refaz agora os ajustes do gráfico ou do relatório ativo. */
-  recalculateNow(fits = this.fitsOf(this.item)): void {
-    if (!fits.length) return this.status('Aqui não há ajuste ligado a dados. Faça o ajuste de novo para ligá-lo.');
+  /** O estado do ícone: o que mais pede atenção entre os ajustes e os histogramas. */
+  private linkState({ fits, histograms }: Links): FitState | null {
+    const states = [histogramState(this.project, histograms), fitState(this.project, fits)];
+    return (['error', 'stale', 'manual', 'auto'] as const).find((s) => states.includes(s)) ?? null;
+  }
+
+  /** Refaz agora os ajustes e os histogramas do gráfico ou do relatório ativo. */
+  recalculateNow(links = this.linksOf(this.item)): void {
+    const { fits, histograms } = links;
+    if (!fits.length && !histograms.length) return this.status('Aqui não há ajuste nem histograma ligado a dados. Faça de novo para ligá-lo.');
     this.beginChange();
-    const { done, errors } = recalculateFits(this.project, new Set<Series>(fits));
+    // o histograma primeiro: a gaussiana dele é ajustada às barras novas
+    const redone = recalculateHistograms(this.project, histNotes, new Set(histograms));
+    const refitted = recalculateFits(this.project, new Set<Series>(fits));
     this.changed();
-    this.status(errors.length ? `Ajuste não recalculado — ${errors[0]}` : done === 1 ? 'Ajuste recalculado' : `${done} ajustes recalculados`);
+    const errors = [...redone.errors, ...refitted.errors];
+    this.status(errors.length ? `Não recalculado — ${errors[0]}`
+      : histograms.length ? 'Histograma recalculado'
+      : refitted.done === 1 ? 'Ajuste recalculado' : `${refitted.done} ajustes recalculados`);
   }
 
-  private setAutoFit(fits: ReturnType<typeof linkedFits>, auto: boolean): void {
+  private setAutoFit({ fits, histograms }: Links, auto: boolean): void {
     this.beginChange();
     for (const s of fits) s.fit.auto = auto;
+    for (const s of histograms) s.histogram!.auto = auto;
     this.changed();
     this.status(auto ? 'Recálculo automático ligado' : 'Recálculo automático desligado');
   }
 
   /** Menu do ícone de recálculo (no gráfico e no relatório). */
-  private fitMenu(fits: ReturnType<typeof linkedFits>, x: number, y: number): void {
-    if (!fits.length) return;
-    const auto = fits.every((s) => s.fit.auto);
-    const failed = fits.find((s) => s.fit.error);
+  private fitMenu(links: Links, x: number, y: number): void {
+    const { fits, histograms } = links;
+    if (!fits.length && !histograms.length) return;
+    const auto = fits.every((s) => s.fit.auto) && histograms.every((s) => s.histogram!.auto !== false);
+    const failedFit = fits.find((s) => s.fit.error), failedHist = histograms.find((s) => s.histogram!.error);
+    const failed = failedHist ? { name: failedHist.name, error: failedHist.histogram!.error! } : failedFit ? { name: failedFit.name, error: failedFit.fit.error! } : null;
     contextMenu(x, y, [
-      ...(failed ? [{ label: `Último erro: ${failed.fit.error}`, action: () => this.status(`${failed.name}: ${failed.fit.error}`) }, { separator: true, label: '' }] : []),
-      { label: 'Recalcular agora', action: () => this.recalculateNow(fits) },
-      { label: 'Recalcular automaticamente', checked: auto, action: () => this.setAutoFit(fits, !auto) },
+      ...(failed ? [{ label: `Último erro: ${failed.error}`, action: () => this.status(`${failed.name}: ${failed.error}`) }, { separator: true, label: '' }] : []),
+      { label: 'Recalcular agora', action: () => this.recalculateNow(links) },
+      { label: 'Recalcular automaticamente', checked: auto, action: () => this.setAutoFit(links, !auto) },
     ]);
   }
 
   /** O ícone de recálculo de um relatório de ajuste, o mesmo do gráfico; null se ele não está ligado a dados. */
   fitIcon(report: string): HTMLButtonElement | null {
-    const fits = () => this.fitsOf(findItem(this.project, report));
-    const state = fitState(this.project, fits());
+    const links = () => this.linksOf(findItem(this.project, report));
+    const state = this.linkState(links());
     if (!state) return null;
     const b = fitButton();
-    setFitButton(b, state);
-    b.addEventListener('click', () => { const box = b.getBoundingClientRect(); this.fitMenu(fits(), box.left, box.bottom); });
+    setFitButton(b, state, links().histograms.length ? 'Histograma' : 'Ajuste');
+    b.addEventListener('click', () => { const box = b.getBoundingClientRect(); this.fitMenu(links(), box.left, box.bottom); });
     return b;
   }
 
@@ -2590,9 +2626,10 @@ export class App {
       contextMenu(x, y, items);
       return;
     }
-    if (this.graphItem && linkedFits(this.graphItem).length) {
+    const links = this.linksOf(this.graphItem ?? undefined);
+    if (links.fits.length || links.histograms.length) {
       items.push(
-        { label: 'Recalcular ajustes', action: () => this.recalculateNow() },
+        { label: links.histograms.length ? 'Recalcular histograma' : 'Recalcular ajustes', action: () => this.recalculateNow() },
         { separator: true, label: '' },
       );
     }
