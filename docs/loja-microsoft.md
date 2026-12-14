@@ -4,6 +4,9 @@ O Fourier vai como pacote **MSIX** (arquivo `.appx`): a loja assina o pacote, se
 
 ## 1. Reservar o nome (uma vez)
 
+**Feito em 2026-12-14**: nome “Fourier” reservado e identidade preenchida. Store ID `9N56RP55XJMW`
+(página, depois de publicado: <https://apps.microsoft.com/detail/9N56RP55XJMW>).
+
 No [Partner Center](https://partner.microsoft.com/dashboard): **Apps e jogos ▸ Novo produto ▸
 Aplicativo MSIX ou PWA**, e reserve o nome **Fourier**. Se estiver ocupado, escolha outro e troque
 o `DisplayName` (duas vezes) em `src-tauri/msix/AppxManifest.xml`: ele precisa ser igual a um nome
