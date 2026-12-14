@@ -1,6 +1,6 @@
 [package]
 name = "fourier"
-version = "0.1.0"
+version = "1.0.0"
 license = "GPL-3.0-or-later"
 description = "Fourier: análise de dados e gráficos científicos"
 edition = "2024"

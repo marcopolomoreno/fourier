@@ -1,4 +1,4 @@
-//! Backend fino: E/S de arquivos e arquivos abertos pelo Finder.
+//! Backend fino: E/S de arquivos e arquivos abertos pelo sistema (Finder, Explorador de Arquivos).
 //! Toda a análise e os gráficos rodam no webview (TypeScript).
 
 use std::fs;
@@ -6,7 +6,6 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 
 /// Arquivos recebidos do sistema (duplo clique em .fpj) antes de a interface pedir.
-#[derive(Default)]
 struct OpenedFiles(Mutex<Vec<String>>);
 
 /// Lê um arquivo como bytes (a interface decodifica: dados antigos podem ser Windows-1252).
@@ -146,6 +145,17 @@ fn copy_to_clipboard(_window: &tauri::WebviewWindow, _vector: &[u8], _png: &[u8]
     Err("cópia em vetor só no macOS e no Windows".into())
 }
 
+/// Os arquivos passados na linha de comando: é assim que o Windows e o Linux entregam o duplo
+/// clique e o “Abrir com” (o macOS usa o evento `Opened`, abaixo).
+fn command_line_files() -> Vec<String> {
+    std::env::args_os()
+        .skip(1)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Devolve (e esvazia) a lista de arquivos abertos pelo sistema.
 #[tauri::command]
 fn take_opened_files(state: tauri::State<OpenedFiles>) -> Vec<String> {
@@ -155,7 +165,7 @@ fn take_opened_files(state: tauri::State<OpenedFiles>) -> Vec<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(OpenedFiles::default())
+        .manage(OpenedFiles(Mutex::new(command_line_files())))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![read_file_bytes, write_text_file, write_file_bytes, take_opened_files, read_templates, write_templates, copy_image])
         .build(tauri::generate_context!())

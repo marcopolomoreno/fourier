@@ -103,6 +103,7 @@ npx tauri dev                       # desenvolvimento
 npx tauri build --bundles app,dmg   # .app/.dmg sem assinatura
 scripts/release-mac.sh tudo         # .dmg universal assinado e notarizado (envia o app à Apple)
 npm run build:web                   # o site, em dist-web/ (docs/versao-web.md)
+powershell -ExecutionPolicy Bypass -File scripts\msix.ps1   # pacote da Microsoft Store (docs/loja-microsoft.md)
 npm test                            # testes
 npm run check                       # tipos
 ```
