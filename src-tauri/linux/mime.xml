@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Sem isto o sistema não sabe que um .fpj é um projeto do Fourier (duplo clique). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-fourier-project">
+    <comment>Fourier project</comment>
+    <comment xml:lang="pt">Projeto do Fourier</comment>
+    <comment xml:lang="pt_BR">Projeto do Fourier</comment>
+    <glob pattern="*.fpj"/>
+  </mime-type>
+</mime-info>

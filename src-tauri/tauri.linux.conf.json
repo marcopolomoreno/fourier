@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "longDescription": "Planilhas com colunas X, Y e erros, gráficos com qualidade de publicação, ajustes de curvas, estatística e FFT. Em português ou inglês, sem internet.",
+    "linux": {
+      "deb": {
+        "section": "science",
+        "files": { "/usr/share/mime/packages/com.marcopolomoreno.fourier.xml": "linux/mime.xml" }
+      },
+      "appimage": {
+        "files": { "/usr/share/mime/packages/com.marcopolomoreno.fourier.xml": "linux/mime.xml" }
+      }
+    }
+  }
+}
