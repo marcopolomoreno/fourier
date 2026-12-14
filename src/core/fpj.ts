@@ -3,6 +3,7 @@
  */
 import { matrixSheetFromJson, matrixValuesToJson } from './matrix';
 import type { Layout, Project, WindowState } from './project';
+import { _t } from './i18n';
 
 export const FORMAT = 'fourier-project';
 export const VERSION = 1;
@@ -18,11 +19,11 @@ export function parseProject(text: string): Project {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error('o arquivo não é um projeto do Fourier (JSON inválido)');
+    throw new Error(_t('o arquivo não é um projeto do Fourier (JSON inválido)'));
   }
   const d = data as { format?: string; version?: number; items?: unknown[]; nextId?: number; layout?: Layout };
-  if (d.format !== FORMAT || !Array.isArray(d.items)) throw new Error('o arquivo não é um projeto do Fourier');
-  if ((d.version ?? 0) > VERSION) throw new Error('o projeto foi salvo por uma versão mais nova do Fourier');
+  if (d.format !== FORMAT || !Array.isArray(d.items)) throw new Error(_t('o arquivo não é um projeto do Fourier'));
+  if ((d.version ?? 0) > VERSION) throw new Error(_t('o projeto foi salvo por uma versão mais nova do Fourier'));
   const p = { items: d.items, nextId: d.nextId ?? 1 } as Project;
   // janelas abertas (opcional: arquivos antigos não têm)
   const l = d.layout;
@@ -34,7 +35,7 @@ export function parseProject(text: string): Project {
     if (it.kind === 'matrix') {
       const raw = (Array.isArray(it.sheets) ? it.sheets : []) as unknown as Record<string, unknown>[];
       it.sheets = raw.map((m, k) => matrixSheetFromJson(m, `${it.id}.${k}`));
-      if (!it.sheets.length) throw new Error(`a matriz ${it.name ?? i + 1} do projeto está vazia`);
+      if (!it.sheets.length) throw new Error(_t('a matriz {0} do projeto está vazia', it.name ?? i + 1));
     }
     if (it.kind === 'note' && typeof it.text !== 'string') it.text = '';
     if (it.kind === 'sheet') for (const c of it.columns) c.values = c.values.map((v) => (v === null ? NaN : v));

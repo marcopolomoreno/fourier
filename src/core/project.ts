@@ -7,11 +7,12 @@ import type { HistInfo } from './histogram';
 import type { NumberFormat } from './numformat';
 import type { Graph } from '../plot/model';
 import { newMatrixSheet, NEW_MATRIX_SIZE, type MatrixItem } from './matrix';
+import { _t } from './i18n';
 
 /** Papel da coluna: X, Y, erro em X, erro em Y, rótulo ou desconsiderada. */
 export type Role = 'X' | 'Y' | 'xErr' | 'yErr' | 'L' | 'N';
 
-export const ROLE_LABEL: Record<Role, string> = { X: 'X', Y: 'Y', xErr: 'xErr', yErr: 'yErr', L: 'Rótulo', N: '—' };
+export const ROLE_LABEL: Record<Role, string> = { X: 'X', Y: 'Y', xErr: 'xErr', yErr: 'yErr', L: _t('Rótulo'), N: '—' };
 
 export interface Column {
   id: string;
@@ -122,18 +123,18 @@ export function newColumn(p: Project, sheet: Sheet, role: Role = 'Y', values: nu
   return { id: uid(p, 'c'), name: nextColumnName(sheet), longName: '', units: '', comment: '', role, values };
 }
 
-export function newSheet(p: Project, name = 'Planilha', ncols = 2): Sheet {
+export function newSheet(p: Project, name = _t('Planilha##name'), ncols = 2): Sheet {
   const s: Sheet = { kind: 'sheet', id: uid(p, 's'), name: uniqueName(p, name), columns: [] };
   for (let i = 0; i < ncols; i++) s.columns.push(newColumn(p, s, i === 0 ? 'X' : 'Y'));
   return s;
 }
 
-export function newNote(p: Project, name = 'Anotações'): NoteItem {
+export function newNote(p: Project, name = _t('Anotações')): NoteItem {
   return { kind: 'note', id: uid(p, 'a'), name: uniqueName(p, name), text: '' };
 }
 
 /** Matriz nova, com uma aba vazia. */
-export function newMatrix(p: Project, name = 'Matriz', rows = NEW_MATRIX_SIZE, cols = NEW_MATRIX_SIZE): MatrixItem {
+export function newMatrix(p: Project, name = _t('Matriz'), rows = NEW_MATRIX_SIZE, cols = NEW_MATRIX_SIZE): MatrixItem {
   return { kind: 'matrix', id: uid(p, 'm'), name: uniqueName(p, name), sheets: [newMatrixSheet(uid(p, 'n'), 'M1', rows, cols)] };
 }
 
@@ -149,7 +150,7 @@ export function sheetsInBook(p: Project, s: Sheet): Sheet[] {
 /** Nome da pasta de `s`: o escolhido pelo usuário ou "Pasta de <primeira planilha>". */
 export function bookTitle(p: Project, s: Sheet): string {
   const m = sheetsInBook(p, s);
-  return m.find((x) => x.bookName)?.bookName ?? `Pasta de ${m[0].name}`;
+  return m.find((x) => x.bookName)?.bookName ?? _t('Pasta de {0}', m[0].name);
 }
 
 export function rowCount(sheet: Sheet): number {
@@ -293,7 +294,7 @@ export function evaluateFormula(sheet: Sheet, formula: string, rows?: number): n
   const cols = c.vars.map((v) => {
     if (v === 'i') return 'i' as const;
     const col = byName.get(v);
-    if (!col) throw new Error(`não há coluna chamada ${v}`);
+    if (!col) throw new Error(_t('não há coluna chamada {0}', v));
     return col;
   });
   const referenced = cols.filter((x): x is Column => x !== 'i');

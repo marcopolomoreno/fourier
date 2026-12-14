@@ -3,6 +3,7 @@
  */
 import { leastSquares } from '../linalg';
 import { cleanData, goodness, type FitResult } from './result';
+import { _t } from '../i18n';
 
 export interface LinearOptions {
   /** Erros em Y (σ): ajuste ponderado com w = 1/σ². */
@@ -17,12 +18,12 @@ const sup = (k: number) => String(k).split('').map((d) => '⁰¹²³⁴⁵⁶⁷
 
 /** Polinômio y = b0 + b1·x + … + bk·x^k. A reta é o caso k = 1. */
 export function polyFit(xIn: ArrayLike<number>, yIn: ArrayLike<number>, order: number, opts: LinearOptions = {}): FitResult {
-  if (!(order >= 1 && order <= 12 && Number.isInteger(order))) throw new Error('a ordem do polinômio deve ser um inteiro de 1 a 12');
+  if (!(order >= 1 && order <= 12 && Number.isInteger(order))) throw new Error(_t('a ordem do polinômio deve ser um inteiro de 1 a 12'));
   const { x, y, w } = cleanData(xIn, yIn, opts.yErr);
   const powers: number[] = [];
   for (let k = opts.throughOrigin ? 1 : 0; k <= order; k++) powers.push(k);
   const p = powers.length;
-  if (x.length < p) throw new Error(`são necessários pelo menos ${p} pontos válidos (há ${x.length})`);
+  if (x.length < p) throw new Error(_t('são necessários pelo menos {0} pontos válidos (há {1})', p, x.length));
   // linhas multiplicadas por √w; com n = p o ajuste é exato e os erros ficam indefinidos (NaN)
   const cols = powers.map((k) => {
     const c = new Float64Array(x.length);
@@ -42,7 +43,7 @@ export function polyFit(xIn: ArrayLike<number>, yIn: ArrayLike<number>, order: n
   const scaleErrors = opts.scaleErrors ?? true;
   const s2 = scaleErrors ? (g.dof > 0 ? g.chi2red : NaN) : 1;
   const cov = covUnscaled.map((row) => Array.from(row, (v) => v * s2));
-  const names = powers.map((k) => (order === 1 ? (k === 0 ? 'Intercepto' : 'Inclinação') : `b${k}`));
+  const names = powers.map((k) => (order === 1 ? (k === 0 ? _t('Intercepto') : _t('Inclinação')) : `b${k}`));
   const params = powers.map((_, j) => ({ name: names[j], value: coef[j], error: Math.sqrt(cov[j][j]) }));
   const formula = order === 1
     ? opts.throughOrigin ? 'y = b·x' : 'y = a + b·x'
@@ -53,7 +54,7 @@ export function polyFit(xIn: ArrayLike<number>, yIn: ArrayLike<number>, order: n
     pearsonR = Math.sign(slope) * Math.sqrt(Math.max(0, g.r2));
   }
   return {
-    model: order === 1 ? 'Reta' : `Polinômio de ordem ${order}`,
+    model: order === 1 ? _t('Reta##fit') : _t('Polinômio de ordem {0}', order),
     formula,
     params,
     derived: [],

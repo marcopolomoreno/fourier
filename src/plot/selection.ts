@@ -5,6 +5,7 @@
 import { allLayers, MAX_FONT, MIN_FONT, recolorSeries, textFont, type Axis, type Graph, type Layer, type Series, type TextNote } from './model';
 import type { AxisPart, LayerGeom, Rect } from './render';
 import { parseRich } from './richtext';
+import { _t } from '../core/i18n';
 
 type AxisName = AxisPart['axis'];
 
@@ -76,7 +77,7 @@ export interface SelectionStyle {
   bold: boolean | null;
 }
 
-const AXIS_LABEL: Record<AxisName, string> = { x: 'Eixo X', y: 'Eixo Y', x2: 'Eixo X do topo', y2: 'Eixo Y da direita' };
+const AXIS_LABEL: Record<AxisName, string> = { x: _t('Eixo X'), y: _t('Eixo Y'), x2: _t('Eixo X do topo'), y2: _t('Eixo Y da direita') };
 const BLACK = '#000000';
 const plain = (s: string) => parseRich(s).map((r) => r.text).join('');
 
@@ -102,29 +103,29 @@ function find(g: Graph, sel: Selection): Found | null {
 export function selectionStyle(g: Graph, sel: Selection): SelectionStyle | null {
   const f = find(g, sel);
   if (!f) return null;
-  const font = { font: true, sizeName: 'a fonte', min: MIN_FONT, max: MAX_FONT };
-  if (f.text) return { ...font, label: 'Texto', color: f.text.color, size: f.text.size ?? g.fontSize, bold: !!f.text.bold };
+  const font = { font: true, sizeName: _t('a fonte'), min: MIN_FONT, max: MAX_FONT };
+  if (f.text) return { ...font, label: _t('Texto'), color: f.text.color, size: f.text.size ?? g.fontSize, bold: !!f.text.bold };
   const where = 'layer' in sel && allLayers(g).length > 1 ? `${sel.layer + 1} · ` : '';
   if (sel.kind === 'legend') {
     const t = textFont(g, 'legend', f.layer!.legend.font);
-    return { ...font, label: `${where}Legenda`, color: null, size: t.size, bold: !!t.bold };
+    return { ...font, label: _t('{0}Legenda', where), color: null, size: t.size, bold: !!t.bold };
   }
   if (sel.kind === 'series') {
     const s = f.series!;
     const line = s.kind === 'line';
     return {
-      label: `${where}${plain(s.name) || 'sem nome'}`, color: s.color, bold: null, font: false,
+      label: `${where}${plain(s.name) || _t('sem nome')}`, color: s.color, bold: null, font: false,
       size: s.kind === 'bar' ? null : line ? s.lineWidth : s.symbolSize,
-      sizeName: line ? 'a espessura da linha' : s.kind === 'linesymbol' ? 'o símbolo e a linha' : 'o tamanho do símbolo',
+      sizeName: line ? _t('a espessura da linha') : s.kind === 'linesymbol' ? _t('o símbolo e a linha') : _t('o tamanho do símbolo'),
       min: line ? 0.25 : 1, max: line ? 20 : 60,
     };
   }
   if (sel.kind === 'text') return null;
   const a = f.axis!, name = `${where}${AXIS_LABEL[sel.axis]}`;
-  if (sel.kind === 'axis') return { label: `${name}: linha`, color: a.color ?? BLACK, size: g.axisWidth, sizeName: 'a espessura das linhas dos eixos (todos)', font: false, min: 0.25, max: 10, bold: null };
+  if (sel.kind === 'axis') return { label: _t('{0}: linha', name), color: a.color ?? BLACK, size: g.axisWidth, sizeName: _t('a espessura das linhas dos eixos (todos)'), font: false, min: 0.25, max: 10, bold: null };
   const group = sel.kind === 'ticks' ? 'ticks' : 'title';
   const t = textFont(g, group, group === 'ticks' ? a.tickFont : a.titleFont);
-  return { ...font, label: `${name}: ${group === 'ticks' ? 'números' : 'título'}`, color: (group === 'ticks' ? a.tickColor : a.titleColor) ?? BLACK, size: t.size, bold: !!t.bold };
+  return { ...font, label: `${name}: ${group === 'ticks' ? _t('números') : _t('título')}`, color: (group === 'ticks' ? a.tickColor : a.titleColor) ?? BLACK, size: t.size, bold: !!t.bold };
 }
 
 export function setSelectionColor(g: Graph, sel: Selection, color: string): void {

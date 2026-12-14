@@ -4,6 +4,7 @@
 import { fft, nextPow2 } from './fft';
 import type { ReportTable } from './project';
 import { studentTwoTailed } from './special';
+import { _t } from './i18n';
 
 export interface Descriptive {
   n: number;
@@ -59,8 +60,8 @@ export function descriptive(values: ArrayLike<number>): Descriptive {
 
 /** Os dois blocos do relatório descritivo: título e medidas (rótulo e campo). */
 const DESCRIPTIVE_BLOCKS: [string, [string, keyof Descriptive][]][] = [
-  ['Posição', [['N', 'n'], ['Vazias', 'missing'], ['Mínimo', 'min'], ['Q1', 'q1'], ['Mediana', 'median'], ['Q3', 'q3'], ['Máximo', 'max']]],
-  ['Média e dispersão', [['Média', 'mean'], ['DP', 'sd'], ['EP', 'se'], ['Soma', 'sum'], ['Amplitude', 'range'], ['Assimetria', 'skewness'], ['Curtose', 'kurtosis']]],
+  [_t('Posição'), [['N', 'n'], [_t('Vazias'), 'missing'], [_t('Mínimo'), 'min'], ['Q1', 'q1'], [_t('Mediana'), 'median'], ['Q3', 'q3'], [_t('Máximo'), 'max']]],
+  [_t('Média e dispersão'), [[_t('Média'), 'mean'], [_t('DP'), 'sd'], [_t('EP'), 'se'], [_t('Soma'), 'sum'], [_t('Amplitude##range'), 'range'], [_t('Assimetria'), 'skewness'], [_t('Curtose'), 'kurtosis']]],
 ];
 
 /** Tabelas do relatório descritivo: uma medida por linha, uma coluna de valores para cada coluna de dados. */
@@ -68,7 +69,7 @@ export function descriptiveTables(columns: { name: string; values: ArrayLike<num
   const stats = columns.map((c) => descriptive(c.values));
   return DESCRIPTIVE_BLOCKS.map(([title, measures]) => ({
     title,
-    header: ['Medida', ...columns.map((c) => c.name)],
+    header: [_t('Medida'), ...columns.map((c) => c.name)],
     rows: measures.map(([label, key]) => [label, ...stats.map((d) => d[key])]),
   }));
 }
@@ -82,11 +83,11 @@ export function pearson(xIn: ArrayLike<number>, yIn: ArrayLike<number>): Pearson
     if (Number.isFinite(xIn[i]) && Number.isFinite(yIn[i])) { x.push(xIn[i]); y.push(yIn[i]); }
   }
   const n = x.length;
-  if (n < 3) throw new Error('são necessários pelo menos 3 pares válidos');
+  if (n < 3) throw new Error(_t('são necessários pelo menos 3 pares válidos'));
   const mx = x.reduce((a, b) => a + b, 0) / n, my = y.reduce((a, b) => a + b, 0) / n;
   let sxy = 0, sxx = 0, syy = 0;
   for (let i = 0; i < n; i++) { const dx = x[i] - mx, dy = y[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
-  if (sxx === 0 || syy === 0) throw new Error('uma das colunas é constante: a correlação não está definida');
+  if (sxx === 0 || syy === 0) throw new Error(_t('uma das colunas é constante: a correlação não está definida'));
   const r = Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
   const df = n - 2;
   const t = Math.abs(r) === 1 ? Infinity : r * Math.sqrt(df / (1 - r * r));
@@ -117,8 +118,8 @@ export interface Correlation { lags: Int32Array; values: Float64Array }
 export function crossCorrelation(aIn: ArrayLike<number>, bIn: ArrayLike<number>, opts: CorrOptions = {}): Correlation {
   const a = Float64Array.from(aIn), b = Float64Array.from(bIn);
   const na = a.length, nb = b.length;
-  if (na < 2 || nb < 2) throw new Error('são necessários pelo menos 2 pontos em cada coluna');
-  for (const v of [a, b]) for (let i = 0; i < v.length; i++) if (!Number.isFinite(v[i])) throw new Error('as colunas não podem ter células vazias ou inválidas');
+  if (na < 2 || nb < 2) throw new Error(_t('são necessários pelo menos 2 pontos em cada coluna'));
+  for (const v of [a, b]) for (let i = 0; i < v.length; i++) if (!Number.isFinite(v[i])) throw new Error(_t('as colunas não podem ter células vazias ou inválidas'));
   if (opts.removeMean ?? true) {
     for (const v of [a, b]) {
       const m = v.reduce((s, x) => s + x, 0) / v.length;
@@ -145,7 +146,7 @@ export function crossCorrelation(aIn: ArrayLike<number>, bIn: ArrayLike<number>,
   if (norm === 'coef') {
     const ea = a.reduce((s, x) => s + x * x, 0), eb = b.reduce((s, x) => s + x * x, 0);
     denom = Math.sqrt(ea * eb);
-    if (denom === 0) throw new Error('um dos sinais é constante (ou nulo): a correlação normalizada não está definida');
+    if (denom === 0) throw new Error(_t('um dos sinais é constante (ou nulo): a correlação normalizada não está definida'));
   }
   for (let i = 0; i < len; i++) {
     const m = i - maxNeg;
@@ -173,16 +174,16 @@ export const MAX_BINS = 10000;
  * da largura; sem `to`, vão até o maior valor. O último fica inteiro, mesmo que passe de `to`.
  */
 export function binsByWidth(values: ArrayLike<number>, width: number, from?: number, to?: number): { bins: number; range: [number, number] } {
-  if (!(width > 0 && Number.isFinite(width))) throw new Error('a largura do intervalo deve ser maior que zero');
+  if (!(width > 0 && Number.isFinite(width))) throw new Error(_t('a largura do intervalo deve ser maior que zero'));
   let min = Infinity, max = -Infinity;
   for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) { min = Math.min(min, values[i]); max = Math.max(max, values[i]); }
-  if (min > max) throw new Error('a coluna não tem valores');
+  if (min > max) throw new Error(_t('a coluna não tem valores'));
   const lo = from ?? Math.floor(min / width + EDGE_SLACK) * width;
   const hi = to ?? max;
-  if (hi < lo || (to !== undefined && hi === lo)) throw new Error('não há faixa entre o começo e o fim dos intervalos');
+  if (hi < lo || (to !== undefined && hi === lo)) throw new Error(_t('não há faixa entre o começo e o fim dos intervalos'));
   const q = (hi - lo) / width;
   const bins = Math.max(1, Math.ceil(q - EDGE_SLACK * Math.max(1, q)));
-  if (!(bins <= MAX_BINS)) throw new Error(`largura pequena demais: passaria de ${MAX_BINS} intervalos`);
+  if (!(bins <= MAX_BINS)) throw new Error(_t('largura pequena demais: passaria de {0} intervalos', MAX_BINS));
   return { bins, range: [lo, lo + bins * width] };
 }
 
@@ -190,7 +191,7 @@ export function binsByWidth(values: ArrayLike<number>, width: number, from?: num
 export function histogram(values: ArrayLike<number>, bins?: number, range?: [number, number]): Histogram {
   const v: number[] = [];
   for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) v.push(values[i]);
-  if (v.length === 0) throw new Error('a coluna não tem valores');
+  if (v.length === 0) throw new Error(_t('a coluna não tem valores'));
   const k = bins ?? Math.max(1, Math.ceil(Math.log2(v.length) + 1));
   let [lo, hi] = range ?? v.reduce<[number, number]>((r, x) => [Math.min(r[0], x), Math.max(r[1], x)], [Infinity, -Infinity]);
   if (lo === hi) { lo -= 0.5; hi += 0.5; }

@@ -1,6 +1,7 @@
 /** Vista de relatório: título, notas e tabelas (com botão para copiar cada uma). */
 import type { ReportItem, ReportTable } from '../core/project';
 import { localNumber } from './prefs';
+import { _t } from '../core/i18n';
 
 export function fmtNum(v: number | string): string {
   if (typeof v === 'string') return v;
@@ -23,11 +24,11 @@ export function joinTables(tables: ReportTable[]): ReportTable {
 function copyButton(t: ReportTable): HTMLButtonElement {
   const copy = document.createElement('button');
   copy.className = 'rep-copy';
-  copy.textContent = 'Copiar';
-  copy.title = 'Copiar a tabela (cola no Excel ou numa planilha)';
+  copy.textContent = _t('Copiar');
+  copy.title = _t('Copiar a tabela (cola no Excel ou numa planilha)');
   copy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(tableTsv(t)); copy.textContent = 'Copiado'; setTimeout(() => (copy.textContent = 'Copiar'), 1200); }
-    catch { copy.textContent = 'Falhou'; }
+    try { await navigator.clipboard.writeText(tableTsv(t)); copy.textContent = _t('Copiado'); setTimeout(() => (copy.textContent = _t('Copiar')), 1200); }
+    catch { copy.textContent = _t('Falhou'); }
   });
   return copy;
 }

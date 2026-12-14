@@ -5,6 +5,7 @@
 import { invoke, isTauri, type InvokeArgs } from '@tauri-apps/api/core';
 import { shortcutText, type Where } from './ui/shortcuts';
 import { addFile, canWriteTo, chooseFile, chooseFiles, downloadPath, pickOpenWeb, pickSaveWeb, readWeb, writeWeb } from './webfiles';
+import { _t } from './core/i18n';
 
 export const inTauri = isTauri();
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -14,28 +15,43 @@ export const WHERE: Where = { mac: isMac, browser: !inTauri };
 export const shortcut = (accel: string) => shortcutText(accel, WHERE);
 
 // no macOS o diálogo junta as extensões de todos os filtros e apaga o resto ("*" não libera nada)
-const PROJECT_FILTER = [{ name: 'Projeto do Fourier', extensions: ['fpj'] }];
-const FOREIGN_FILTER = [{ name: 'Projeto de outro programa de análise de dados (.opj, .opju)', extensions: ['opj', 'opju'] }];
+const PROJECT_FILTER = [{ name: _t('Projeto do Fourier'), extensions: ['fpj'] }];
+const FOREIGN_FILTER = [{ name: _t('Projeto de outro programa de análise de dados (.opj, .opju)'), extensions: ['opj', 'opju'] }];
 const OPEN_FILTER = [...PROJECT_FILTER, ...FOREIGN_FILTER];
 // Importar aceita também projetos. No macOS vai sem filtro, para dados com qualquer extensão
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'webp'];
-const IMAGE_FILTER = [{ name: 'Imagem (.png, .jpg, .tif, .bmp)', extensions: IMAGE_EXT }];
+const IMAGE_FILTER = [{ name: _t('Imagem (.png, .jpg, .tif, .bmp)'), extensions: IMAGE_EXT }];
 const DATA_FILTER = isMac ? [] : [
-  { name: 'Dados em colunas (.txt, .csv, .dat)', extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },
+  { name: _t('Dados em colunas (.txt, .csv, .dat)'), extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },
   ...IMAGE_FILTER,
   ...PROJECT_FILTER,
   ...FOREIGN_FILTER,
-  { name: 'Todos os arquivos', extensions: ['*'] },
+  { name: _t('Todos os arquivos'), extensions: ['*'] },
 ];
 
 // ---------------------------------------------------------------- arquivos
 
 /** O Rust devolve os erros como texto; aqui eles viram `Error`, como no resto do código. */
+/** As mensagens próprias do lado nativo (`lib.rs`) vêm em português; as do sistema passam como estão. */
+const NATIVE_MESSAGES = [
+  'é uma pasta, não um arquivo',
+  'imagem em formato inesperado',
+  'imagem incompleta',
+  'a área de transferência recusou a imagem',
+  'a área de transferência está ocupada por outro programa',
+  'a área de transferência recusou o gráfico em EMF',
+  'cópia em vetor só no macOS e no Windows',
+];
+const localized = (message: string): string => {
+  const own = NATIVE_MESSAGES.find((m) => message.endsWith(m));
+  return own ? message.slice(0, -own.length) + _t(own) : message;
+};
+
 async function native<T>(command: string, args?: InvokeArgs): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (e) {
-    throw e instanceof Error ? e : new Error(String(e));
+    throw e instanceof Error ? e : new Error(localized(String(e)));
   }
 }
 
@@ -76,7 +92,7 @@ export const canSaveTo = (path: string): boolean => inTauri || canWriteTo(path);
 
 /** Projeto do Fourier (.fpj) ou de outro programa (.opj). */
 export async function pickOpenProject(): Promise<string | null> {
-  if (!inTauri) return pickOpenWeb('Projeto', ['fpj', 'opj', 'opju']);
+  if (!inTauri) return pickOpenWeb(_t('Projeto'), ['fpj', 'opj', 'opju']);
   const { open } = await import('@tauri-apps/plugin-dialog');
   const r = await open({ multiple: false, directory: false, filters: OPEN_FILTER });
   return typeof r === 'string' ? r : null;
@@ -117,7 +133,7 @@ export async function pickSaveProject(defaultPath: string): Promise<string | nul
 export async function pickExport(defaultPath: string, ext: 'png' | 'svg' | 'pdf'): Promise<string | null> {
   if (!inTauri) return downloadPath(defaultPath);
   const { save } = await import('@tauri-apps/plugin-dialog');
-  const name = ext === 'png' ? 'Imagem PNG' : ext === 'svg' ? 'Imagem vetorial SVG' : 'Documento PDF (vetorial)';
+  const name = ext === 'png' ? _t('Imagem PNG') : ext === 'svg' ? _t('Imagem vetorial SVG') : _t('Documento PDF (vetorial)');
   const r = await save({ defaultPath, filters: [{ name, extensions: [ext] }] });
   if (!r) return null;
   return r.toLowerCase().endsWith(`.${ext}`) ? r : `${r}.${ext}`;
@@ -126,7 +142,7 @@ export async function pickExport(defaultPath: string, ext: 'png' | 'svg' | 'pdf'
 // ---------------------------------------------------------------- modelos de gráfico
 
 const TEMPLATES_KEY = 'fourier.templates';
-const TEMPLATE_FILTER = [{ name: 'Modelo de gráfico do Fourier', extensions: ['fpt'] }];
+const TEMPLATE_FILTER = [{ name: _t('Modelo de gráfico do Fourier'), extensions: ['fpt'] }];
 
 /** O texto da biblioteca de modelos do usuário (na pasta de dados do app); null se ainda não há. */
 export async function readTemplateStore(): Promise<string | null> {
@@ -159,7 +175,7 @@ export async function pickSaveTemplate(defaultPath: string): Promise<string | nu
 export async function askYesNo(message: string): Promise<boolean> {
   if (!inTauri) return window.confirm(message);
   const { ask } = await import('@tauri-apps/plugin-dialog');
-  return ask(message, { title: APP_NAME, kind: 'warning', okLabel: 'Sim', cancelLabel: 'Não' });
+  return ask(message, { title: APP_NAME, kind: 'warning', okLabel: _t('Sim'), cancelLabel: _t('Não') });
 }
 
 export async function showError(message: string): Promise<void> {

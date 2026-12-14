@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Só no macOS: mesclado pelo Tauri ao Info.plist do app. Declara o português
-     para que os itens que o próprio sistema põe nos menus (Ditado, Emoji,
-     Ferramentas de Escrita, menu de contexto) também apareçam em português. -->
+<!-- Só no macOS: mesclado pelo Tauri ao Info.plist do app. Declara o inglês e o
+     português para que o app siga o idioma do sistema e os itens que o próprio
+     sistema põe nos menus (Ditado, Emoji, menu de contexto) saiam no mesmo
+     idioma. Nos outros idiomas vale o inglês. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>pt-BR</string>
+	<string>en</string>
 	<key>CFBundleLocalizations</key>
 	<array>
+		<string>en</string>
 		<string>pt-BR</string>
 	</array>
 </dict>

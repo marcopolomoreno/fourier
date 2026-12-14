@@ -10,6 +10,7 @@ import {
 import type { RGB } from '../core/colormap';
 import { PALETTE } from '../plot/model';
 import { saveColors, savedColors } from './prefs';
+import { _t } from '../core/i18n';
 
 export interface ColorPickerOptions {
   value: string;
@@ -69,7 +70,7 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
   const life = new AbortController();
   const box = el('div', 'cp');
   box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', 'Cor');
+  box.setAttribute('aria-label', _t('Cor'));
 
   let rgb: RGB = hexToRgb(opts.value) ?? [0, 0, 0];
   // o matiz e a saturação ficam guardados à parte: no preto e no cinza o RGB não os diz
@@ -150,7 +151,7 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
     input.addEventListener('change', take);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); take(); flush(); input.select(); } });
     views.push(() => { if (document.activeElement !== input || input.value === shown) show(); });
-    const copy = btn('cp-copy', '⧉', `Copiar ${CODE_LABEL[kind]}`, () => {
+    const copy = btn('cp-copy', '⧉', _t('Copiar {0}', CODE_LABEL[kind]), () => {
       void navigator.clipboard.writeText(codeCopy(kind, rgb)).then(
         () => { copy.textContent = '✓'; setTimeout(() => (copy.textContent = '⧉'), 1200); },
         () => { input.focus(); input.select(); },
@@ -169,7 +170,7 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
     bright.append(...BRIGHT_COLORS.map((c) => cell(c, pick(c))));
     const grid = el('div', 'cp-grid');
     grid.append(...COLOR_GRID.flat().map((c) => cell(c, pick(c))));
-    root.append(bright, grid, codeField('hex'), btn('cp-more', 'Mostrar cores…', 'Disco de cores e códigos', () => show(panelView)));
+    root.append(bright, grid, codeField('hex'), btn('cp-more', _t('Mostrar cores…'), _t('Disco de cores e códigos'), () => show(panelView)));
     marks(root);
     return root;
   };
@@ -179,7 +180,7 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
   const panelView = () => {
     const root = el('div', 'cp-panel');
     const head = el('div', 'cp-title');
-    head.append(el('span', '', 'Cores'), btn('cp-x', '×', 'Fechar (Esc)', close));
+    head.append(el('span', '', _t('Cores')), btn('cp-x', '×', _t('Fechar (Esc)'), close));
     let drag: { dx: number; dy: number } | null = null;
     head.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
@@ -190,7 +191,7 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
     head.addEventListener('pointermove', (e) => { if (drag && head.hasPointerCapture(e.pointerId)) moveTo(e.clientX - drag.dx, e.clientY - drag.dy); });
 
     const wheel = el('div', 'cp-wheel');
-    wheel.title = 'Matiz (em volta) e saturação (do centro para a borda)';
+    wheel.title = _t('Matiz (em volta) e saturação (do centro para a borda)');
     const disc = drawWheel();
     const shade = el('div', 'cp-shade');
     const cross = el('div', 'cp-cross');
@@ -203,10 +204,10 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
     });
 
     const bright = el('div', 'cp-value');
-    bright.title = 'Brilho';
+    bright.title = _t('Brilho');
     bright.tabIndex = 0;
     bright.setAttribute('role', 'slider');
-    bright.setAttribute('aria-label', 'Brilho');
+    bright.setAttribute('aria-label', _t('Brilho'));
     const knob = el('div', 'cp-knob');
     bright.append(knob);
     const KNOB = 18;
@@ -240,9 +241,9 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
       const list = savedColors(SLOTS, PALETTE);
       slots.replaceChildren(...list.map((c, i) => {
         const put = (v: string) => { list[i] = v; saveColors(list); fill(); paint(); };
-        if (!c) return btn('cp-cell empty', '', 'Guardar a cor atual aqui', () => put(rgbToHex(rgb)));
+        if (!c) return btn('cp-cell empty', '', _t('Guardar a cor atual aqui'), () => put(rgbToHex(rgb)));
         const b = cell(c, () => setRgb(hexToRgb(c)!));
-        b.title = `${c.toUpperCase()} (botão direito esvazia)`;
+        b.title = _t('{0} (botão direito esvazia)', c.toUpperCase());
         b.addEventListener('contextmenu', (e) => { e.preventDefault(); put(''); });
         return b;
       }));
@@ -253,9 +254,9 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
 
     const codes = el('div', 'cp-codes');
     codes.append(...(Object.keys(CODE_LABEL) as CodeKind[]).map(codeField));
-    codes.title = 'O CMYK é uma conversão simples, sem perfil de impressora';
+    codes.title = _t('O CMYK é uma conversão simples, sem perfil de impressora');
 
-    root.append(head, wheel, bright, kept, codes, btn('cp-more', 'Mostrar grade', 'Voltar à grade de cores', () => show(gridView)));
+    root.append(head, wheel, bright, kept, codes, btn('cp-more', _t('Mostrar grade'), _t('Voltar à grade de cores'), () => show(gridView)));
     return root;
   };
 
@@ -263,12 +264,12 @@ export function openColorPicker(anchor: HTMLElement, opts: ColorPickerOptions): 
   const eyedropper = (): HTMLElement => {
     const Dropper = (window as unknown as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper;
     if (Dropper) {
-      return btn('cp-tool', 'Conta-gotas', 'Copiar uma cor da tela', () => {
+      return btn('cp-tool', _t('Conta-gotas'), _t('Copiar uma cor da tela'), () => {
         void new Dropper().open().then((r) => { const c = hexToRgb(r.sRGBHex); if (c && open === picker) setRgb(c); }, () => { /* desistiu */ });
       });
     }
-    const label = el('label', 'cp-tool', 'Sistema…');
-    label.title = 'Seletor de cores do sistema (tem conta-gotas)';
+    const label = el('label', 'cp-tool', _t('Sistema…'));
+    label.title = _t('Seletor de cores do sistema (tem conta-gotas)');
     const input = el('input');
     input.type = 'color';
     input.setAttribute('aria-label', label.title);

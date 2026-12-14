@@ -7,6 +7,7 @@
  * cresce de baixo para cima: a linha de baixo está em `y1` e a de cima em `y2`.
  */
 import { MAX_CELLS, type MapGrid } from './colormap';
+import { _t } from './i18n';
 
 export interface MatrixSheet {
   /** Identificador estável da aba (o mapa de cor aponta para ela). */
@@ -58,8 +59,8 @@ export function newMatrixSheet(id: string, name: string, rows: number, cols: num
 }
 
 function checkSize(rows: number, cols: number): void {
-  if (!(Number.isInteger(rows) && Number.isInteger(cols) && rows >= 1 && cols >= 1)) throw new Error('a matriz precisa de pelo menos uma linha e uma coluna');
-  if (rows * cols > MAX_MATRIX_CELLS) throw new Error(`a matriz teria ${rows} × ${cols} células; o limite é de 4 milhões`);
+  if (!(Number.isInteger(rows) && Number.isInteger(cols) && rows >= 1 && cols >= 1)) throw new Error(_t('a matriz precisa de pelo menos uma linha e uma coluna'));
+  if (rows * cols > MAX_MATRIX_CELLS) throw new Error(_t('a matriz teria {0} × {1} células; o limite é de 4 milhões', rows, cols));
 }
 
 export const matrixAt = (m: MatrixSheet, r: number, c: number): number => (r >= 0 && r < m.rows && c >= 0 && c < m.cols ? m.values[r * m.cols + c] : NaN);
@@ -80,16 +81,16 @@ export function matrixRange(m: MatrixSheet): [number, number] {
 
 /** Problema nas coordenadas, ou null. */
 export function coordsProblem(c: { x1: number; x2: number; y1: number; y2: number }, rows: number, cols: number): string | null {
-  if (![c.x1, c.x2, c.y1, c.y2].every(Number.isFinite)) return 'Informe as coordenadas x e y.';
-  if (cols > 1 && !(c.x2 > c.x1)) return 'O x da última coluna deve ser maior que o da primeira.';
-  if (rows > 1 && !(c.y2 > c.y1)) return 'O y da linha de cima deve ser maior que o da linha de baixo.';
+  if (![c.x1, c.x2, c.y1, c.y2].every(Number.isFinite)) return _t('Informe as coordenadas x e y.');
+  if (cols > 1 && !(c.x2 > c.x1)) return _t('O x da última coluna deve ser maior que o da primeira.');
+  if (rows > 1 && !(c.y2 > c.y1)) return _t('O y da linha de cima deve ser maior que o da linha de baixo.');
   return null;
 }
 
 /** Grade do mapa de cor de uma aba: x e y crescentes, a linha de cima da matriz no alto. */
 export function matrixToGrid(m: MatrixSheet): MapGrid {
   const nx = m.cols, ny = m.rows;
-  if (nx < 2 || ny < 2) throw new Error('a matriz precisa de pelo menos duas linhas e duas colunas');
+  if (nx < 2 || ny < 2) throw new Error(_t('a matriz precisa de pelo menos duas linhas e duas colunas'));
   const bad = coordsProblem(m, ny, nx);
   if (bad) throw new Error(bad.replace(/\.$/, '').toLowerCase());
   const z = new Float64Array(nx * ny);
@@ -191,7 +192,7 @@ export function matrixSheetFromJson(raw: Record<string, unknown>, fallbackId: st
   const num = (k: string, d: number) => (typeof raw[k] === 'number' && Number.isFinite(raw[k]) ? (raw[k] as number) : d);
   const str = (k: string) => (typeof raw[k] === 'string' ? (raw[k] as string) : '');
   return {
-    id: str('id') || fallbackId, name: str('name') || 'Matriz', rows, cols, values: v,
+    id: str('id') || fallbackId, name: str('name') || _t('Matriz'), rows, cols, values: v,
     x1: num('x1', 1), x2: num('x2', cols), y1: num('y1', 1), y2: num('y2', rows),
     longName: str('longName'), units: str('units'), xyUnits: str('xyUnits'), comment: str('comment'),
   };

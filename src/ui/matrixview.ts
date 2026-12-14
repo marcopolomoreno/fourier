@@ -8,6 +8,7 @@ import { parseNumber } from '../core/importer';
 import { matrixAt, matrixRange, newMatrixSheet, pasteBlock, xOf, yOf, type MatrixItem, type MatrixSheet } from '../core/matrix';
 import { formatValue } from './grid';
 import { localNumber } from './prefs';
+import { _t } from '../core/i18n';
 
 export interface MatrixHost {
   /** Altera o projeto (para desfazer): `fn` muda a matriz; depois tudo é redesenhado. */
@@ -186,7 +187,7 @@ export class MatrixView {
     };
     const head = document.createDocumentFragment();
     const corner = div('gh-label corner', '', 0, 0, ROW_HEAD_W, HEAD_H);
-    corner.title = 'Selecionar tudo';
+    corner.title = _t('Selecionar tudo');
     head.append(corner);
     for (let c = c0; c < c1; c++) {
       const d = div(`gh-cell gh-name${c >= s.c0 && c <= s.c1 ? ' sel' : ''}`, String(c + 1), ROW_HEAD_W + c * COL_W, 0, COL_W, HEAD_H);
@@ -262,7 +263,7 @@ export class MatrixView {
   private cellText(m: MatrixSheet, r: number, c: number): string {
     const u = m.xyUnits ? ` ${m.xyUnits}` : '';
     const v = matrixAt(m, r, c);
-    return `Linha ${r + 1}, coluna ${c + 1} (x = ${compact(xOf(m, c))}${u}, y = ${compact(yOf(m, r))}${u}): ${Number.isNaN(v) ? 'vazia' : formatValue(v)}${m.units && !Number.isNaN(v) ? ` ${m.units}` : ''}`;
+    return _t('Linha {0}, coluna {1} (x = {2}{3}, y = {4}{5}): {6}{7}', r + 1, c + 1, compact(xOf(m, c)), u, compact(yOf(m, r)), u, Number.isNaN(v) ? _t('vazia') : formatValue(v), m.units && !Number.isNaN(v) ? ` ${m.units}` : '');
   }
 
   private renderTabs(): void {
@@ -274,7 +275,7 @@ export class MatrixView {
       tab.tabIndex = -1;
       tab.className = `sheet-tab${s.id === this.sheet?.id ? ' on' : ''}`;
       tab.textContent = s.name;
-      tab.title = s.id === this.sheet?.id ? `${s.rows} × ${s.cols}; duplo clique para renomear` : 'Mostrar esta aba';
+      tab.title = s.id === this.sheet?.id ? _t('{0} × {1}; duplo clique para renomear', s.rows, s.cols) : _t('Mostrar esta aba');
       tab.addEventListener('mousedown', (e) => { e.preventDefault(); if (e.button === 0 && !e.ctrlKey) { this.showSheet(s.id); this.focus(); } });
       tab.addEventListener('dblclick', () => this.renameTab(s, tab));
       tab.addEventListener('contextmenu', (e) => { e.preventDefault(); this.tabMenu(s, tab, e.clientX, e.clientY); });
@@ -285,13 +286,13 @@ export class MatrixView {
     add.tabIndex = -1;
     add.className = 'sheet-tab add';
     add.textContent = '+';
-    add.title = 'Nova aba, do tamanho desta';
+    add.title = _t('Nova aba, do tamanho desta');
     add.addEventListener('mousedown', (e) => { e.preventDefault(); if (e.button === 0) this.addTab(); });
     frag.append(add);
     // à direita: números ou imagem
     const sw = document.createElement('div');
     sw.className = 'matrix-mode';
-    for (const [mode, label] of [['numbers', 'Números'], ['image', 'Imagem']] as const) {
+    for (const [mode, label] of [['numbers', _t('Números')], ['image', _t('Imagem')]] as const) {
       const b = document.createElement('button');
       b.type = 'button';
       b.tabIndex = -1;
@@ -319,8 +320,8 @@ export class MatrixView {
   private tabMenu(s: MatrixSheet, tab: HTMLElement, x: number, y: number): void {
     this.showSheet(s.id);
     const it = this.item!;
-    const items: { label: string; action: () => void }[] = [{ label: 'Renomear aba', action: () => this.renameTab(s, tab) }];
-    if (it.sheets.length > 1) items.push({ label: 'Apagar aba', action: () => this.host.change(() => { it.sheets.splice(it.sheets.indexOf(s), 1); }) });
+    const items: { label: string; action: () => void }[] = [{ label: _t('Renomear aba'), action: () => this.renameTab(s, tab) }];
+    if (it.sheets.length > 1) items.push({ label: _t('Apagar aba'), action: () => this.host.change(() => { it.sheets.splice(it.sheets.indexOf(s), 1); }) });
     void import('./dialogs').then(({ contextMenu }) => contextMenu(x, y, items));
   }
 
@@ -412,7 +413,7 @@ export class MatrixView {
     if (!m) return;
     const s = this.range();
     const n = (s.r1 - s.r0 + 1) * (s.c1 - s.c0 + 1);
-    this.host.status(n === 1 ? this.cellText(m, this.sel.r1, this.sel.c1) : `${s.r1 - s.r0 + 1} × ${s.c1 - s.c0 + 1} células selecionadas`);
+    this.host.status(n === 1 ? this.cellText(m, this.sel.r1, this.sel.c1) : _t('{0} × {1} células selecionadas', s.r1 - s.r0 + 1, s.c1 - s.c0 + 1));
     this.scrollTo(this.sel.r1, this.sel.c1);
     this.renderVisible();
   }
@@ -515,7 +516,7 @@ export class MatrixView {
     if (save && m) {
       const t = input.value.trim();
       const v = t === '' ? NaN : parseNumber(t, t.includes(',') && !t.includes('.') ? ',' : '.');
-      if (t !== '' && Number.isNaN(v)) { this.host.error(`“${t}” não é um número.`); input.focus(); return false; }
+      if (t !== '' && Number.isNaN(v)) { this.host.error(_t('“{0}” não é um número.', t)); input.focus(); return false; }
       const i = this.sel.r1 * m.cols + this.sel.c1;
       this.editor = null;
       input.remove();
@@ -571,6 +572,6 @@ export class MatrixView {
     const rows = block.length, cols = Math.max(...block.map((b) => b.length));
     this.sel = { r0: s.r0, c0: s.c0, r1: s.r0 + rows - 1, c1: s.c0 + cols - 1 };
     this.renderVisible();
-    this.host.status(`Colado: ${rows} × ${cols}${bad ? `; ${bad} ${bad === 1 ? 'texto ficou vazio' : 'textos ficaram vazios'} (a matriz só guarda números)` : ''}`);
+    this.host.status(_t('Colado: {0} × {1}{2}', rows, cols, bad ? _t('; {0} {1} (a matriz só guarda números)', bad, bad === 1 ? _t('texto ficou vazio') : _t('textos ficaram vazios')) : ''));
   }
 }

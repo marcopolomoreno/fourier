@@ -21,7 +21,8 @@ pasta do projeto (`origin/`) é só local.
   em log); duplo eixo Y e eixo X extra no topo; gráficos inseridos; faixas sombreadas; histograma
   com ajuste gaussiano; ajuste com painel de resíduos; ajuste de Voigt; FFT em semilog; pontos com
   barras de erro por categoria.
-- Vai compartilhar com alunos: interface simples, em português, que roda também no Windows.
+- Vai compartilhar com alunos: interface simples, em português (ou inglês, pelo idioma do sistema
+  ou pelo menu Editar ▸ Idioma), que roda também no Windows.
 - Dados de entrada: sobretudo `.txt` em colunas (como o download do SimuFísica: separado por
   espaço, ponto decimal, cabeçalho na 1ª linha) e `.csv` (o do SimuFísica usa `;` e vírgula decimal).
 
@@ -46,9 +47,11 @@ Mudar D2, D3 ou D5 é decisão grande: **perguntar antes**.
 
 ```
 src/
+  lang.ts (escolhe o idioma; é o primeiro import do main.ts)
   main.ts  app.ts (projeto, explorador, vistas)  menu.ts (comandos e menus)  platform.ts (ponte Tauri)  styles.css
   web.ts (só no navegador, ao abrir)  webfiles.ts (arquivos virtuais)  webdraft.ts (rascunho automático)
   core/      sem DOM, roda em Node (testes):
+             i18n.ts + i18n-en.ts (idioma da interface)
              expr.ts (expressões)  importer.ts (txt/csv)  stats.ts  fft.ts  linalg.ts
              mask.ts (máscara: células fora dos ajustes e da estatística, sem apagar)
              histogram.ts (histograma ligado aos dados: refeito quando eles mudam)
@@ -81,7 +84,10 @@ tests/unit/  Vitest
 
 ## Convenções
 
-- Identificadores no código em inglês; textos da interface em português.
+- Identificadores no código em inglês; textos da interface em português e inglês (pedido do
+  usuário em 2026-12-13). Todo texto visível é escrito em português dentro de `_t('…', partes)`
+  (`core/i18n.ts`), e o inglês entra em `core/i18n-en.ts`; o teste `i18n.test.ts` acusa o que
+  faltar. Texto gravado no projeto que o programa reconhece depois se compara com `variants`.
 - Commits pequenos, um assunto por commit, com testes junto quando houver lógica.
 - Testes com **Vitest**. Obrigatórios para tudo em `src/core/` (ajustes conferidos contra
   valores certificados do NIST StRD sempre que houver).

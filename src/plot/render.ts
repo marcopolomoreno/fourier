@@ -11,6 +11,7 @@ import { drawRich, drawSymbol, richWidth } from './draw';
 import { draw3d, type View3dGeom } from './render3d';
 import { autoRange, mapper, niceStep, tickLabel, ticksFor } from './scale';
 import { drawTimeLine, drawTrajectoryMarks, equalScale, hex, seriesScale, timeColor, timesOf, timeScale } from './trajectory';
+import { _t } from '../core/i18n';
 
 export interface SeriesData {
   x: ArrayLike<number>;
@@ -695,7 +696,7 @@ function renderLayer(g: Graph, layer: Layer, p: Painter, resolve: Resolver, o: L
   // mapa de cor (no fundo; grade, faixas e curvas vão por cima)
   const map = mapGrid(layer, resolve);
   if (map) drawMap(p, layer.map!, map, box, fromPx);
-  else if (layer.map) drawRich(p, 'os dados do mapa não formam uma grade', box.x + box.w / 2, box.y + box.h / 2, textFont(g, 'ticks'), '#808080', 'center', 'middle');
+  else if (layer.map) drawRich(p, _t('os dados do mapa não formam uma grade'), box.x + box.w / 2, box.y + box.h / 2, textFont(g, 'ticks'), '#808080', 'center', 'middle');
 
   // grade
   const gridStroke: Stroke = { color: '#d0d0d0', width: 0.8 };

@@ -7,6 +7,7 @@
  */
 import { nonlinearFit, type NonlinearSpec } from './nonlinear';
 import { cleanData } from './result';
+import { _t } from '../i18n';
 
 export interface SearchOptions {
   yErr?: ArrayLike<number> | null;
@@ -65,7 +66,7 @@ export function searchStart(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: Ar
   if (missing.length === 0) return init as number[];
   const fixed = opts.fixed ?? init.map(() => false);
   const held = missing.find((i) => fixed[i]);
-  if (held !== undefined) throw new Error(`dê o valor de ${spec.names[held]} para mantê-lo fixo`);
+  if (held !== undefined) throw new Error(_t('dê o valor de {0} para mantê-lo fixo', spec.names[held]));
 
   const clean = cleanData(xIn, yIn, opts.yErr);
   const total = clean.x.length;
@@ -74,7 +75,7 @@ export function searchStart(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: Ar
   const x = pick(clean.x), y = pick(clean.y);
   const yErr = clean.w ? pick(clean.w).map((w) => 1 / Math.sqrt(w)) : null;
   const n = x.length;
-  if (n === 0) throw new Error('não há pontos válidos para ajustar');
+  if (n === 0) throw new Error(_t('não há pontos válidos para ajustar'));
 
   let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity, ymean = 0, norm = 0;
   for (let i = 0; i < n; i++) {
@@ -130,7 +131,7 @@ export function searchStart(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: Ar
       found.splice(at < 0 ? found.length : at, 0, { p: f.params.map((q) => q.value), chi2: f.chi2 });
     } catch { /* o modelo não existe neste ponto */ }
   }
-  if (found.length === 0) throw new Error('não achei valores iniciais em que a função possa ser calculada; informe-os na tabela');
+  if (found.length === 0) throw new Error(_t('não achei valores iniciais em que a função possa ser calculada; informe-os na tabela'));
 
   const best = found[0];
   const limit = best.chi2 * (1 + 1e-6) + 1e-12 * norm;

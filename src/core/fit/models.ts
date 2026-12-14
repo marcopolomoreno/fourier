@@ -6,6 +6,7 @@ import { compile, FUNCTION_NAMES } from '../expr';
 import { voigtFwhm, voigtProfile } from '../special';
 import { polyFit } from './linear';
 import { propagate, type NonlinearSpec } from './nonlinear';
+import { _t } from '../i18n';
 
 export interface Model extends NonlinearSpec {
   id: string;
@@ -45,15 +46,15 @@ export function peakGuess(xIn: Float64Array, yIn: Float64Array) {
 function derivedPeak(area: (p: number[]) => number, fwhm: (p: number[]) => number, height: (p: number[]) => number) {
   return (p: number[], cov: number[][]) => [
     { name: 'FWHM', ...propagate(fwhm, p, cov) },
-    { name: 'Área', ...propagate(area, p, cov) },
-    { name: 'Altura', ...propagate(height, p, cov) },
+    { name: _t('Área'), ...propagate(area, p, cov) },
+    { name: _t('Altura'), ...propagate(height, p, cov) },
   ];
 }
 
 export const MODELS: Model[] = [
   {
     id: 'gauss',
-    model: 'Gaussiana',
+    model: _t('Gaussiana'),
     formula: 'y = y0 + A·exp(−(x − xc)² / (2σ²))',
     names: ['y0', 'A', 'xc', 'σ'],
     f: (x, p) => p[0] + p[1] * Math.exp(-((x - p[2]) ** 2) / (2 * p[3] * p[3])),
@@ -62,20 +63,20 @@ export const MODELS: Model[] = [
   },
   {
     id: 'beam',
-    model: 'Feixe gaussiano',
-    formula: 'y = y0 + A·exp(−2(x − xc)² / w²)   (w = raio em 1/e² da intensidade)',
+    model: _t('Feixe gaussiano'),
+    formula: _t('y = y0 + A·exp(−2(x − xc)² / w²)   (w = raio em 1/e² da intensidade)'),
     names: ['y0', 'A', 'xc', 'w'],
     f: (x, p) => p[0] + p[1] * Math.exp((-2 * (x - p[2]) ** 2) / (p[3] * p[3])),
     guess(x, y) { const g = peakGuess(x, y); return [g.y0, g.h, g.xc, g.fwhm / FWHM_BEAM]; },
     derived: (p, cov) => [
-      { name: 'Diâmetro 2w', ...propagate((q) => 2 * Math.abs(q[3]), p, cov) },
+      { name: _t('Diâmetro 2w'), ...propagate((q) => 2 * Math.abs(q[3]), p, cov) },
       { name: 'FWHM', ...propagate((q) => FWHM_BEAM * Math.abs(q[3]), p, cov) },
-      { name: 'Altura', ...propagate((q) => q[1], p, cov) },
+      { name: _t('Altura'), ...propagate((q) => q[1], p, cov) },
     ],
   },
   {
     id: 'lorentz',
-    model: 'Lorentziana',
+    model: _t('Lorentziana'),
     formula: 'y = y0 + A / (1 + 4(x − xc)²/w²)',
     names: ['y0', 'A', 'xc', 'w'],
     f: (x, p) => p[0] + p[1] / (1 + (4 * (x - p[2]) ** 2) / (p[3] * p[3])),
@@ -84,8 +85,8 @@ export const MODELS: Model[] = [
   },
   {
     id: 'voigt',
-    model: 'Voigt',
-    formula: 'y = y0 + A·V(x − xc; wG, wL)   (A = área; wG, wL = larguras a meia altura)',
+    model: _t('Voigt'),
+    formula: _t('y = y0 + A·V(x − xc; wG, wL)   (A = área; wG, wL = larguras a meia altura)'),
     names: ['y0', 'A', 'xc', 'wG', 'wL'],
     f: (x, p) => p[0] + p[1] * voigtProfile(x - p[2], p[3], p[4]),
     guess(x, y) {
@@ -97,7 +98,7 @@ export const MODELS: Model[] = [
   },
   {
     id: 'expdec',
-    model: 'Exponencial',
+    model: _t('Exponencial'),
     formula: 'y = y0 + A·exp(−x/τ)',
     names: ['y0', 'A', 'τ'],
     f: (x, p) => p[0] + p[1] * Math.exp(-x / p[2]),
@@ -126,16 +127,16 @@ export const MODELS: Model[] = [
   },
   {
     id: 'sine',
-    model: 'Seno',
+    model: _t('Seno'),
     formula: 'y = y0 + A·sin(2π·f·x + φ)',
     names: ['y0', 'A', 'f', 'φ'],
     f: (x, p) => p[0] + p[1] * Math.sin(2 * Math.PI * p[2] * x + p[3]),
     guess: (x, y) => sineGuess(x, y, false),
-    derived: (p, cov) => [{ name: 'Período', ...propagate((q) => 1 / q[2], p, cov) }],
+    derived: (p, cov) => [{ name: _t('Período'), ...propagate((q) => 1 / q[2], p, cov) }],
   },
   {
     id: 'dampedsine',
-    model: 'Seno amortecido',
+    model: _t('Seno amortecido'),
     formula: 'y = y0 + A·exp(−x/τ)·sin(2π·f·x + φ)',
     names: ['y0', 'A', 'τ', 'f', 'φ'],
     f: (x, p) => p[0] + p[1] * Math.exp(-x / p[2]) * Math.sin(2 * Math.PI * p[3] * x + p[4]),
@@ -145,11 +146,11 @@ export const MODELS: Model[] = [
       for (const v of x) { x0 = Math.min(x0, v); x1 = Math.max(x1, v); }
       return [y0, A, (x1 - x0) / 2 || 1, f, ph];
     },
-    derived: (p, cov) => [{ name: 'Período', ...propagate((q) => 1 / q[3], p, cov) }],
+    derived: (p, cov) => [{ name: _t('Período'), ...propagate((q) => 1 / q[3], p, cov) }],
   },
   {
     id: 'power',
-    model: 'Potência',
+    model: _t('Potência##model'),
     formula: 'y = A·x^b',
     names: ['A', 'b'],
     f: (x, p) => p[0] * Math.pow(x, p[1]),
@@ -214,22 +215,22 @@ export function userModel(source: string, aliases: string[] = []): UserModel {
   const c = compile(expr);
   const variable = ['x', ...aliases, 'X'].find((v) => c.vars.includes(v));
   if (variable === undefined) {
-    if (c.vars.length === 0) throw new Error('escreva a função usando x e letras para os parâmetros, como exp(-a*x)*sin(b*x)');
-    const column = aliases.length ? ` (ou ${aliases.join(' ou ')}, da coluna X)` : '';
-    throw new Error(`a expressão não usa a variável x: escreva x${column} no lugar da variável independente`);
+    if (c.vars.length === 0) throw new Error(_t('escreva a função usando x e letras para os parâmetros, como exp(-a*x)*sin(b*x)'));
+    const column = aliases.length ? _t(' (ou {0}, da coluna X)', aliases.join(_t(' ou '))) : '';
+    throw new Error(_t('a expressão não usa a variável x: escreva x{0} no lugar da variável independente', column));
   }
   const names = c.vars.filter((v) => v !== variable);
   const bare = names.find((v) => FUNCTION_NAMES.has(v.toLowerCase()));
-  if (bare) throw new Error(`escreva ${bare}(…), com parênteses: ${bare} é o nome de uma função`);
-  if (names.includes('e') && /(^|[^\w.])e\s*\^/.test(expr)) throw new Error('para a exponencial escreva exp(…): a letra e seria um parâmetro');
+  if (bare) throw new Error(_t('escreva {0}(…), com parênteses: {1} é o nome de uma função', bare, bare));
+  if (names.includes('e') && /(^|[^\w.])e\s*\^/.test(expr)) throw new Error(_t('para a exponencial escreva exp(…): a letra e seria um parâmetro'));
   if (names.length === 0) {
-    throw new Error(`a expressão não tem parâmetros para ajustar: troque por letras os números que quer descobrir, como exp(-a*${variable})*sin(b*${variable})`);
+    throw new Error(_t('a expressão não tem parâmetros para ajustar: troque por letras os números que quer descobrir, como exp(-a*{0})*sin(b*{1})', variable, variable));
   }
   const fn = c.bind([variable, ...names]);
   const buf = new Float64Array(names.length + 1);
   return {
     id: 'user',
-    model: 'Função do usuário',
+    model: _t('Função do usuário'),
     formula: `y = ${expr}`,
     variable,
     names,

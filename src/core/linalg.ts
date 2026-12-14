@@ -2,6 +2,8 @@
  * Mínimos quadrados lineares por QR (Householder), com colunas normalizadas para melhorar o
  * condicionamento (ajustes polinomiais de ordem alta, dados com escalas muito diferentes).
  */
+import { _t } from './i18n';
+
 
 export class SingularError extends Error {}
 
@@ -19,7 +21,7 @@ export function leastSquares(cols: ArrayLike<number>[], b: ArrayLike<number>): L
   const p = cols.length;
   const n = b.length;
   if (p === 0) return { coef: new Float64Array(0), covUnscaled: [] };
-  if (n < p) throw new SingularError(`pontos insuficientes: ${n} para ${p} parâmetros`);
+  if (n < p) throw new SingularError(_t('pontos insuficientes: {0} para {1} parâmetros', n, p));
   const A = cols.map((c) => Float64Array.from(c));
   const rhs = Float64Array.from(b);
   const scale = new Float64Array(p);
@@ -27,7 +29,7 @@ export function leastSquares(cols: ArrayLike<number>[], b: ArrayLike<number>): L
     let s = 0;
     for (let i = 0; i < n; i++) s += A[j][i] * A[j][i];
     s = Math.sqrt(s);
-    if (!(s > 0) || !Number.isFinite(s)) throw new SingularError(`a coluna ${j + 1} da matriz do ajuste é nula ou inválida`);
+    if (!(s > 0) || !Number.isFinite(s)) throw new SingularError(_t('a coluna {0} da matriz do ajuste é nula ou inválida', j + 1));
     scale[j] = s;
     for (let i = 0; i < n; i++) A[j][i] /= s;
   }
@@ -39,7 +41,7 @@ export function leastSquares(cols: ArrayLike<number>[], b: ArrayLike<number>): L
     norm = Math.sqrt(norm);
     const alpha = A[j][j] > 0 ? -norm : norm;
     diag[j] = alpha;
-    if (norm === 0) throw new SingularError('parâmetros linearmente dependentes');
+    if (norm === 0) throw new SingularError(_t('parâmetros linearmente dependentes'));
     let vn = 0;
     for (let i = j; i < n; i++) { v[i] = A[j][i]; }
     v[j] -= alpha;
@@ -56,7 +58,7 @@ export function leastSquares(cols: ArrayLike<number>[], b: ArrayLike<number>): L
   }
   const maxDiag = Math.max(...Array.from(diag, Math.abs));
   for (let j = 0; j < p; j++) {
-    if (Math.abs(diag[j]) <= maxDiag * 1e-13) throw new SingularError('parâmetros linearmente dependentes (ou quase): o ajuste não tem solução única');
+    if (Math.abs(diag[j]) <= maxDiag * 1e-13) throw new SingularError(_t('parâmetros linearmente dependentes (ou quase): o ajuste não tem solução única'));
   }
   // R: diagonal em diag, acima da diagonal em A[k][j] (k > j)
   const R = (i: number, k: number) => (i === k ? diag[i] : A[k][i]);

@@ -11,6 +11,7 @@ import { modelById, userModel, type Model } from './models';
 import { nonlinearFit } from './nonlinear';
 import { cleanData, type FitResult } from './result';
 import { searchStart } from './start';
+import { _t } from '../i18n';
 
 /** Colunas (ids) de onde vêm os pontos; `x` nulo = número da linha. */
 export interface FitData {
@@ -109,7 +110,7 @@ export function isStale(p: Project, link: FitLink): boolean {
 function modelOf(p: Project, link: FitLink): Model {
   if (link.model !== 'user') {
     const m = modelById(link.model);
-    if (!m) throw new Error(`modelo desconhecido: ${link.model}`);
+    if (!m) throw new Error(_t('modelo desconhecido: {0}', link.model));
     return m;
   }
   const xc = link.x ? findItem(p, link.sheet, 'sheet')?.columns.find((c) => c.id === link.x) : undefined;
@@ -146,7 +147,7 @@ export function runFit(p: Project, link: FitLink, d: FitPoints): FitResult {
     attempt(() => searchStart(model, d.x, d.y, model.names.map((_, i) => (fixed[i] && last ? last[i] : null)), { yErr: d.e, fixed }));
   }
   const good = results.filter((r) => Number.isFinite(r.chi2));
-  if (!good.length) throw failure instanceof Error ? failure : new Error('o ajuste não convergiu');
+  if (!good.length) throw failure instanceof Error ? failure : new Error(_t('o ajuste não convergiu'));
   return good.reduce((best, r) => (r.chi2 < best.chi2 * (1 - 1e-9) ? r : best));
 }
 
@@ -162,36 +163,36 @@ export function sampleFit(f: FitResult, xlog: boolean): { x: number[]; y: number
 
 export function fitTables(f: FitResult): ReportTable[] {
   const t: ReportTable[] = [{
-    title: 'Parâmetros',
-    header: ['Parâmetro', 'Valor', 'Erro padrão', ''],
-    rows: f.params.map((p) => [p.name, p.value, p.fixed ? 0 : p.error, p.fixed ? 'fixo' : '']),
+    title: _t('Parâmetros'),
+    header: [_t('Parâmetro'), _t('Valor'), _t('Erro padrão'), ''],
+    rows: f.params.map((p) => [p.name, p.value, p.fixed ? 0 : p.error, p.fixed ? _t('fixo') : '']),
   }];
-  if (f.derived.length) t.push({ title: 'Grandezas derivadas', header: ['Grandeza', 'Valor', 'Erro padrão'], rows: f.derived.map((p) => [p.name, p.value, p.error]) });
+  if (f.derived.length) t.push({ title: _t('Grandezas derivadas'), header: [_t('Grandeza'), _t('Valor'), _t('Erro padrão')], rows: f.derived.map((p) => [p.name, p.value, p.error]) });
   const stats: (string | number)[][] = [
-    ['Pontos', f.n], ['Graus de liberdade', f.dof],
-    [f.weighted ? 'χ² (soma ponderada dos resíduos²)' : 'Soma dos resíduos²', f.chi2],
-    ['χ² reduzido', f.chi2red], ['R²', f.r2], ['R² ajustado', f.adjR2],
+    [_t('Pontos'), f.n], [_t('Graus de liberdade'), f.dof],
+    [f.weighted ? _t('χ² (soma ponderada dos resíduos²)') : _t('Soma dos resíduos²'), f.chi2],
+    [_t('χ² reduzido'), f.chi2red], ['R²', f.r2], [_t('R² ajustado'), f.adjR2],
   ];
-  if (f.pearsonR !== undefined) stats.push(['r de Pearson', f.pearsonR]);
-  if (f.fValue !== undefined) stats.push(['F', f.fValue], ['valor-p (F)', f.pValue!]);
-  if (f.iterations !== undefined) stats.push(['Iterações', f.iterations]);
-  t.push({ title: 'Qualidade do ajuste', header: ['Estatística', 'Valor'], rows: stats });
+  if (f.pearsonR !== undefined) stats.push([_t('r de Pearson'), f.pearsonR]);
+  if (f.fValue !== undefined) stats.push(['F', f.fValue], [_t('valor-p (F)'), f.pValue!]);
+  if (f.iterations !== undefined) stats.push([_t('Iterações'), f.iterations]);
+  t.push({ title: _t('Qualidade do ajuste'), header: [_t('Estatística'), _t('Valor')], rows: stats });
   return t;
 }
 
 export function fitReport(f: FitResult, label: string, extra: string[] = []): { title: string; notes: string[]; tables: ReportTable[] } {
   const notes = [
     f.formula,
-    f.weighted ? 'Ajuste ponderado pelos erros em Y (w = 1/σ²).' : 'Ajuste sem pesos.',
-    f.scaledErrors ? 'Erros padrão multiplicados por √χ²red.' : 'Erros padrão sem escala por √χ²red.',
+    f.weighted ? _t('Ajuste ponderado pelos erros em Y (w = 1/σ²).') : _t('Ajuste sem pesos.'),
+    f.scaledErrors ? _t('Erros padrão multiplicados por √χ²red.') : _t('Erros padrão sem escala por √χ²red.'),
     ...extra,
   ];
-  if (f.message) notes.push(`Atenção: ${f.message}.`);
-  return { title: `Ajuste ${f.model.toLowerCase()} — ${label}`, notes, tables: fitTables(f) };
+  if (f.message) notes.push(_t('Atenção: {0}.', f.message));
+  return { title: _t('Ajuste {0} — {1}', f.model.toLowerCase(), label), notes, tables: fitTables(f) };
 }
 
 /** Nota sobre o que a máscara deixou fora do ajuste (nenhuma, sem máscara). */
-export const maskedNote = (n: number): string[] => (n ? [`${maskedCount(n, 'ponto')} fora do ajuste.`] : []);
+export const maskedNote = (n: number): string[] => (n ? [_t('{0} fora do ajuste.', maskedCount(n, 'ponto'))] : []);
 
 /** As curvas de ajuste ligadas a dados num gráfico. */
 export function linkedFits(g: GraphItem): (Series & { fit: FitLink })[] {
@@ -243,12 +244,12 @@ export function recalculateFits(p: Project, forced?: ReadonlySet<Series>): { don
       const force = !!forced?.has(s);
       if (forced ? !force : !link.auto) continue;
       const d = fitPoints(p, link);
-      const now = d ? signatureOf(d) : 'sem dados';
+      const now = d ? signatureOf(d) : _t('sem dados');
       // os pontos voltaram a ser os do último ajuste: ele vale de novo, e a falha fica para trás
       if (!force && now === link.signature) { delete link.error; delete link.failed; }
       if (!force && (now === link.signature || now === link.failed)) continue;
       try {
-        if (!d) throw new Error('os dados de origem foram apagados');
+        if (!d) throw new Error(_t('os dados de origem foram apagados'));
         refit(p, g, s, d);
         done++;
       } catch (e) {

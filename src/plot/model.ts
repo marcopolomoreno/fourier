@@ -6,6 +6,7 @@
 import type { PaletteName } from '../core/colormap';
 import type { FitLink } from '../core/fit/link';
 import type { Font } from './painter';
+import { _t } from '../core/i18n';
 
 export type ScaleType = 'linear' | 'log';
 export type TickDir = 'in' | 'out' | 'both';
@@ -161,7 +162,7 @@ export interface Band {
   visible: boolean;
 }
 
-export const BAND_LABEL: Record<BandKind, string> = { between: 'Entre duas curvas', error: 'Curva ± erro da curva', fixed: 'Curva ± valor fixo' };
+export const BAND_LABEL: Record<BandKind, string> = { between: _t('Entre duas curvas'), error: _t('Curva ± erro da curva'), fixed: _t('Curva ± valor fixo') };
 
 export interface Legend {
   show: boolean;
@@ -321,7 +322,7 @@ export interface TextNote {
   frame?: boolean;
 }
 
-export function newTextNote(id: string, x: number, y: number, text = 'Texto'): TextNote {
+export function newTextNote(id: string, x: number, y: number, text = _t('Texto')): TextNote {
   return { id, text, x, y, color: '#000000', align: 'left' };
 }
 
@@ -373,7 +374,7 @@ export function textFont(g: Graph, group: TextGroup, own?: TextStyle): Font {
 export const FONT_FAMILIES = ['Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Palatino', 'Verdana', 'Courier New'];
 
 export type StyleName = 'normal' | 'bold' | 'italic' | 'bolditalic';
-export const STYLE_LABEL: Record<StyleName, string> = { normal: 'Normal', bold: 'Negrito', italic: 'Itálico', bolditalic: 'Negrito itálico' };
+export const STYLE_LABEL: Record<StyleName, string> = { normal: _t('Normal'), bold: _t('Negrito'), italic: _t('Itálico'), bolditalic: _t('Negrito itálico') };
 
 /** Nome do estilo de uma fonte; vazio = sem estilo próprio. */
 export function styleName(s?: TextFace): StyleName | '' {
@@ -492,11 +493,11 @@ export const PALETTE = ['#000000', '#e41a1c', '#1f4fd1', '#1a8a1a', '#c71fc7', '
 export const SYMBOLS: SymbolShape[] = ['square', 'circle', 'triangle', 'triangleDown', 'diamond', 'star', 'cross', 'plus'];
 
 export const SYMBOL_LABEL: Record<SymbolShape, string> = {
-  square: '■ Quadrado', circle: '● Círculo', triangle: '▲ Triângulo', triangleDown: '▼ Triângulo invertido',
-  diamond: '◆ Losango', cross: '✕ Xis', plus: '+ Mais', star: '★ Estrela',
+  square: _t('■ Quadrado'), circle: _t('● Círculo'), triangle: _t('▲ Triângulo'), triangleDown: _t('▼ Triângulo invertido'),
+  diamond: _t('◆ Losango'), cross: _t('✕ Xis'), plus: _t('+ Mais'), star: _t('★ Estrela'),
 };
-export const KIND_LABEL: Record<SeriesKind, string> = { scatter: 'Dispersão', line: 'Linha', linesymbol: 'Linha + símbolo', bar: 'Colunas (barras)' };
-export const LINE_LABEL: Record<LineStyle, string> = { solid: 'Contínua', dash: 'Tracejada', dot: 'Pontilhada', dashdot: 'Traço-ponto' };
+export const KIND_LABEL: Record<SeriesKind, string> = { scatter: _t('Dispersão'), line: _t('Linha'), linesymbol: _t('Linha + símbolo'), bar: _t('Colunas (barras)') };
+export const LINE_LABEL: Record<LineStyle, string> = { solid: _t('Contínua'), dash: _t('Tracejada'), dot: _t('Pontilhada'), dashdot: _t('Traço-ponto') };
 
 export function newAxis(title = ''): Axis {
   return { title, min: null, max: null, scale: 'linear', step: null, minor: 1, ticks: 'in', grid: false };

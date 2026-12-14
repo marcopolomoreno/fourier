@@ -7,6 +7,7 @@
 import type { Layout, WindowState } from '../core/project';
 import { WHERE } from '../platform';
 import { withShortcut } from './shortcuts';
+import { _t } from '../core/i18n';
 
 export interface WorkspaceHost {
   /** A janela foi clicada (ou trazida à frente) e deve virar a ativa. */
@@ -117,8 +118,8 @@ export class Workspace {
     const name = document.createElement('span');
     name.className = 'win-name';
     name.textContent = title;
-    const bMax = this.button('win-max', 'Maximizar / restaurar', () => this.toggleMax());
-    const bClose = this.button('win-close', withShortcut('Fechar janela', 'CmdOrCtrl+W', WHERE), () => this.host.close(id));
+    const bMax = this.button('win-max', _t('Maximizar / restaurar'), () => this.toggleMax());
+    const bClose = this.button('win-close', withShortcut(_t('Fechar janela'), 'CmdOrCtrl+W', WHERE), () => this.host.close(id));
     bar.append(icon, name, bMax, bClose);
     const body = document.createElement('div');
     body.className = 'win-body';

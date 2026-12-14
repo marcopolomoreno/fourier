@@ -9,6 +9,7 @@ import { closeColorPicker, colorWell } from './colorpicker';
 import { rawValue, formShape, rawValues, touchedKeys, type Raw } from './formstate';
 import { recallFields, recallPosition, rememberPosition, rememberValues } from './prefs';
 import { holdScrollArea } from './workspace';
+import { _t } from '../core/i18n';
 
 export type Field =
   | { kind: 'text'; key: string; label: string; value: string; placeholder?: string; hint?: string; mono?: boolean }
@@ -126,7 +127,7 @@ export function dialogWindow(title: string, body: HTMLElement, buttons: WindowBu
     const head = el('div', 'dlg-title');
     const x = el('button', 'dlg-close', '×');
     x.type = 'button';
-    x.title = 'Fechar (Esc)';
+    x.title = _t('Fechar (Esc)');
     x.tabIndex = -1;
     head.append(el('h2', '', title), x);
     const main = el('div', 'dlg-body');
@@ -194,10 +195,10 @@ export function unsavedDialog(name: string): Promise<Unsaved> {
   asking = new Promise<Unsaved>((resolve) => {
     const box = el('dialog', 'ask');
     const text = el('div', 'ask-text');
-    const title = el('h2', '', 'Salvar as alterações?');
+    const title = el('h2', '', _t('Salvar as alterações?'));
     title.id = 'ask-title';
     box.setAttribute('aria-labelledby', title.id);
-    text.append(title, el('p', '', `“${name}” tem alterações que ainda não foram salvas. Se não salvar, elas serão perdidas.`));
+    text.append(title, el('p', '', _t('“{0}” tem alterações que ainda não foram salvas. Se não salvar, elas serão perdidas.', name)));
     const icon = el('span', 'ask-icon', '!');
     icon.setAttribute('aria-hidden', 'true');
     const main = el('div', 'ask-main');
@@ -216,9 +217,9 @@ export function unsavedDialog(name: string): Promise<Unsaved> {
       bar.append(b);
       return b;
     };
-    button('Não salvar', 'discard', 'discard');
-    button('Cancelar', 'cancel', '');
-    const save = button('Salvar', 'save', 'primary');
+    button(_t('Não salvar'), 'discard', 'discard');
+    button(_t('Cancelar'), 'cancel', '');
+    const save = button(_t('Salvar'), 'save', 'primary');
     box.addEventListener('cancel', (e) => { e.preventDefault(); finish('cancel'); }); // Esc
     box.addEventListener('keydown', (e) => e.stopPropagation()); // os atalhos do app esperam a resposta
     box.append(main, bar);
@@ -275,7 +276,7 @@ export function buildFields(fields: Field[]): { root: HTMLElement; values: () =>
         input = el('input');
         input.type = 'text';
         input.value = f.kind === 'number' ? String(rawValue(f)) : f.value;
-        input.placeholder = f.placeholder ?? (f.kind === 'number' ? 'automático' : '');
+        input.placeholder = f.placeholder ?? (f.kind === 'number' ? _t('automático') : '');
         input.spellcheck = false;
         input.autocomplete = 'off';
         if (f.kind === 'text' && f.mono) input.classList.add('mono');
@@ -316,7 +317,7 @@ const show = (i: Control, v: Raw): void => { if (isCheck(i)) i.checked = v === t
 
 /** Mensagem para o primeiro campo numérico que não é número, ou o que `validate` disser. */
 function problem(fields: Field[], v: Values, validate?: (v: Values) => string | null): string | null {
-  for (const f of fields) if (f.kind === 'number' && !isHidden(f, v) && Number.isNaN(v[f.key])) return `“${f.label}” não é um número.`;
+  for (const f of fields) if (f.kind === 'number' && !isHidden(f, v) && Number.isNaN(v[f.key])) return _t('“{0}” não é um número.', f.label);
   return validate?.(v) ?? null;
 }
 
@@ -338,7 +339,7 @@ export async function formDialog(title: string, fields: Field[], opts: { ok?: st
     root.addEventListener('change', tell);
     tell();
   }
-  const r = await dialogWindow(title, root, [{ label: 'Cancelar', value: 'cancel' }, { label: opts.ok ?? 'OK', value: 'ok', primary: true }], {
+  const r = await dialogWindow(title, root, [{ label: _t('Cancelar'), value: 'cancel' }, { label: opts.ok ?? 'OK', value: 'ok', primary: true }], {
     onButton: (b) => {
       if (b !== 'ok') return true;
       const msg = problem(fields, values(), opts.validate);
@@ -425,7 +426,7 @@ export function editDialog(spec: EditSpec): Promise<void> {
   };
 
   return dialogWindow(spec.title, root, [
-    { label: 'Cancelar', value: 'cancel' }, { label: 'Aplicar', value: 'apply' }, { label: 'OK', value: 'ok', primary: true },
+    { label: _t('Cancelar'), value: 'cancel' }, { label: _t('Aplicar'), value: 'apply' }, { label: 'OK', value: 'ok', primary: true },
   ], {
     owner: spec.owner,
     sync: () => busy || reload(true),

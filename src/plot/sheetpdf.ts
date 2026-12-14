@@ -9,6 +9,7 @@ import type { NumberFormat } from '../core/numformat';
 import { richWidth, drawRich } from './draw';
 import type { Font } from './painter';
 import { PdfPainter } from './pdf';
+import { _t } from '../core/i18n';
 
 export interface SheetPdfOptions {
   /** Linhas de grade entre as células; sem elas, só o filete sob o cabeçalho e a moldura. */
@@ -146,7 +147,7 @@ export function sheetToPdf(sheet: Sheet, o: SheetPdfOptions): PdfPainter {
       // rodapé
       const fy = H - MARGIN + 6;
       p.text(sheet.name, x0, fy, SMALL, DIM);
-      const label = `Página ${n} de ${pages}`;
+      const label = _t('Página {0} de {1}', n, pages);
       p.text(label, x0 + avail - p.measure(label, SMALL), fy, SMALL, DIM);
     }
   }

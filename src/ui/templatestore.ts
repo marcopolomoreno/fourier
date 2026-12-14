@@ -4,6 +4,7 @@
  */
 import { readTemplateStore, writeTemplateStore } from '../platform';
 import { emptyLibrary, parseLibrary, serializeLibrary, type TemplateLibrary } from '../plot/template';
+import { _t } from '../core/i18n';
 
 let library: TemplateLibrary = emptyLibrary();
 let loading: Promise<void> | null = null;
@@ -14,7 +15,7 @@ async function load(): Promise<void> {
     library = text === null ? emptyLibrary() : parseLibrary(text);
   } catch (e) {
     loading = null; // da próxima vez tenta de novo (o arquivo pode ter sido consertado)
-    throw new Error(`não foi possível ler os modelos guardados: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(_t('não foi possível ler os modelos guardados: {0}', e instanceof Error ? e.message : String(e)));
   }
 }
 

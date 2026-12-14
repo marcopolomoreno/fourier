@@ -6,6 +6,7 @@
  */
 import { columnTitle, errFor, type Column, type Sheet } from '../core/project';
 import { allLayers, defaultSeries, PALETTE, pruneBands, type Axis, type Graph, type Layer, type Series, type TopAxis } from './model';
+import { currentLang, _t } from '../core/i18n';
 
 /** O que foi guardado além da aparência (e, por isso, também é aplicado). */
 export interface TemplateKeep {
@@ -105,8 +106,8 @@ export type SlotKind = 'curve' | 'trajectory' | 'trajectory3d';
 export interface SlotInfo { label: string; kind: SlotKind }
 
 function layerName(g: Graph, li: number): string {
-  if (li >= g.layers.length) return (g.insets?.length ?? 0) > 1 ? `Inserido ${li - g.layers.length + 1}` : 'Inserido';
-  return g.layers.length > 1 ? `Painel ${li + 1}` : '';
+  if (li >= g.layers.length) return (g.insets?.length ?? 0) > 1 ? _t('Inserido {0}', li - g.layers.length + 1) : _t('Inserido');
+  return g.layers.length > 1 ? _t('Painel {0}', li + 1) : '';
 }
 
 const place = (g: Graph, li: number, what: string): string => {
@@ -127,13 +128,13 @@ export function templateSlots(t: GraphTemplate): SlotInfo[] {
   return t.slots.map((_, k) => {
     const at = findSlot(t, k)!;
     const kind: SlotKind = at.l.view3d ? 'trajectory3d' : at.s.trajectory ? 'trajectory' : 'curve';
-    return { label: place(t.graph, at.li, `Curva ${at.i + 1}`), kind };
+    return { label: place(t.graph, at.li, _t('Curva {0}', at.i + 1)), kind };
   });
 }
 
 /** Um rótulo para cada mapa de cor do modelo, na ordem das camadas. */
 export function templateMaps(t: GraphTemplate): string[] {
-  return allLayers(t.graph).flatMap((l, li) => (l.map ? [place(t.graph, li, 'Mapa')] : []));
+  return allLayers(t.graph).flatMap((l, li) => (l.map ? [place(t.graph, li, _t('Mapa'))] : []));
 }
 
 // ---------------------------------------------------------------- gráfico novo
@@ -154,10 +155,10 @@ export interface Fill {
 export function graphFromTemplate(t: GraphTemplate, sheet: Sheet, fill: Fill, nextId: (prefix: string) => string): Graph {
   const g = structuredClone(t.graph);
   const col = (id: string | null | undefined): Column | undefined => (id ? sheet.columns.find((c) => c.id === id) : undefined);
-  const timeName = (id: string | null | undefined) => { const c = col(id); return c ? columnTitle(c) : 'Linha'; };
+  const timeName = (id: string | null | undefined) => { const c = col(id); return c ? columnTitle(c) : _t('Linha##row'); };
   const bind = (s: Series, p: CurvePick): void => {
     const y = col(p.y);
-    if (!y) throw new Error('a coluna escolhida não existe mais');
+    if (!y) throw new Error(_t('a coluna escolhida não existe mais'));
     // uma trajetória no espaço leva o nome da planilha, como quando é criada pelo botão
     s.name = s.trajectory && p.z ? sheet.name : y.longName || y.name;
     s.ref = { sheet: sheet.id, x: p.x, y: p.y, yErr: errFor(sheet, y, 'yErr')?.id ?? null, xErr: errFor(sheet, y, 'xErr')?.id ?? null, ...(p.z ? { z: p.z } : {}) };
@@ -214,7 +215,7 @@ export function graphFromTemplate(t: GraphTemplate, sheet: Sheet, fill: Fill, ne
     if (!l.map) continue;
     const p = fill.maps[m++];
     const [x, y, z] = [col(p?.x), col(p?.y), col(p?.z)];
-    if (!x || !y || !z) throw new Error('escolha as colunas do mapa');
+    if (!x || !y || !z) throw new Error(_t('escolha as colunas do mapa'));
     l.map.ref = { sheet: sheet.id, x: x.id, y: y.id, z: z.id };
     if (!t.keep.titles) {
       l.xAxis.title = columnTitle(x);
@@ -229,7 +230,7 @@ export function graphFromTemplate(t: GraphTemplate, sheet: Sheet, fill: Fill, ne
       const bottom = l.series.find((s) => !(l.x2 && s.onX2)) ?? l.series[0];
       const left = l.series.find((s) => !(l.y2 && s.onY2)) ?? l.series[0];
       if (!bottom?.ref || !left?.ref) continue;
-      const xTitle = (s: Series) => { const c = col(s.ref!.x); return c ? columnTitle(c) : 'Linha'; };
+      const xTitle = (s: Series) => { const c = col(s.ref!.x); return c ? columnTitle(c) : _t('Linha##row'); };
       const yTitle = (s: Series) => columnTitle(col(s.ref!.y)!);
       l.xAxis.title = xTitle(bottom);
       l.yAxis.title = yTitle(left);
@@ -410,7 +411,7 @@ export function uniqueTemplateName(lib: TemplateLibrary, base: string): string {
   for (let k = 2; ; k++) if (!findTemplate(lib, `${base} ${k}`)) return `${base} ${k}`;
 }
 
-const byName = (a: GraphTemplate, b: GraphTemplate) => a.name.localeCompare(b.name, 'pt');
+const byName = (a: GraphTemplate, b: GraphTemplate) => a.name.localeCompare(b.name, currentLang());
 
 /** Biblioteca com `t` no lugar do modelo de mesmo nome (ou a mais), em ordem alfabética. */
 export function putTemplate(lib: TemplateLibrary, t: GraphTemplate): TemplateLibrary {
@@ -424,8 +425,8 @@ export function removeTemplate(lib: TemplateLibrary, name: string): TemplateLibr
 export function renameTemplate(lib: TemplateLibrary, old: string, name: string): TemplateLibrary {
   const t = findTemplate(lib, old);
   if (!t || old === name) return lib;
-  if (!name) throw new Error('o modelo precisa de um nome');
-  if (findTemplate(lib, name)) throw new Error(`já há um modelo chamado “${name}”`);
+  if (!name) throw new Error(_t('o modelo precisa de um nome'));
+  if (findTemplate(lib, name)) throw new Error(_t('já há um modelo chamado “{0}”', name));
   return { templates: lib.templates.map((o) => (o === t ? { ...t, name } : o)).sort(byName), default: lib.default === old ? name : lib.default };
 }
 
@@ -443,7 +444,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** Confere o bastante para o modelo não quebrar o desenho, e completa o que o JSON omite. */
 function checkTemplate(d: unknown): GraphTemplate {
-  const bad = () => new Error('o modelo está incompleto ou estragado');
+  const bad = () => new Error(_t('o modelo está incompleto ou estragado'));
   if (!isObject(d) || typeof d.name !== 'string' || !d.name.trim() || !isObject(d.graph) || !Array.isArray(d.slots)) throw bad();
   const g = d.graph as unknown as Graph;
   if (![g.width, g.height, g.fontSize, g.axisWidth].every((v) => Number.isFinite(v)) || typeof g.fontFamily !== 'string') throw bad();
@@ -464,19 +465,19 @@ function checkTemplate(d: unknown): GraphTemplate {
 
 function readJson(text: string, format: string, what: string): Record<string, unknown> {
   let d: unknown;
-  try { d = JSON.parse(text); } catch { throw new Error(`o arquivo não é ${what} (JSON inválido)`); }
-  if (!isObject(d) || d.format !== format) throw new Error(`o arquivo não é ${what}`);
-  if (typeof d.version !== 'number' || d.version > TEMPLATE_VERSION) throw new Error('o arquivo foi salvo por uma versão mais nova do Fourier');
+  try { d = JSON.parse(text); } catch { throw new Error(_t('o arquivo não é {0} (JSON inválido)', what)); }
+  if (!isObject(d) || d.format !== format) throw new Error(_t('o arquivo não é {0}', what));
+  if (typeof d.version !== 'number' || d.version > TEMPLATE_VERSION) throw new Error(_t('o arquivo foi salvo por uma versão mais nova do Fourier'));
   return d;
 }
 
 export function parseTemplate(text: string): GraphTemplate {
-  return checkTemplate(readJson(text, TEMPLATE_FORMAT, 'um modelo de gráfico do Fourier'));
+  return checkTemplate(readJson(text, TEMPLATE_FORMAT, _t('um modelo de gráfico do Fourier')));
 }
 
 export function parseLibrary(text: string): TemplateLibrary {
-  const d = readJson(text, LIBRARY_FORMAT, 'a biblioteca de modelos do Fourier');
-  if (!Array.isArray(d.templates)) throw new Error('a biblioteca de modelos está estragada');
+  const d = readJson(text, LIBRARY_FORMAT, _t('a biblioteca de modelos do Fourier'));
+  if (!Array.isArray(d.templates)) throw new Error(_t('a biblioteca de modelos está estragada'));
   const templates = d.templates.map(checkTemplate);
   const def = typeof d.default === 'string' && templates.some((t) => t.name === d.default) ? d.default : null;
   return { templates, default: def };

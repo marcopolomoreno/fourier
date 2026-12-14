@@ -3,6 +3,7 @@
  * (e saem em cinza nos gráficos). Um ponto de uma curva está mascarado se qualquer célula dele
  * (X, Y ou erro) estiver. Sem DOM.
  */
+import { _t } from './i18n';
 import type { Column } from './project';
 
 type MaybeColumn = Column | null | undefined;
@@ -44,4 +45,6 @@ export const keptValues = (c: Column): number[] => (c.masked ? c.values.filter((
 
 /** “1 ponto mascarado”, “3 células mascaradas”… */
 export const maskedCount = (n: number, noun: 'ponto' | 'célula'): string =>
-  `${n} ${noun}${n === 1 ? '' : 's'} mascarad${noun === 'ponto' ? 'o' : 'a'}${n === 1 ? '' : 's'}`;
+  (noun === 'ponto'
+    ? _t(n === 1 ? '{0} ponto mascarado' : '{0} pontos mascarados', n)
+    : _t(n === 1 ? '{0} célula mascarada' : '{0} células mascaradas', n));

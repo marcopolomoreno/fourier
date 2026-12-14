@@ -5,6 +5,7 @@
  */
 import { leastSquares, SingularError } from '../linalg';
 import { cleanData, goodness, type FitResult } from './result';
+import { _t } from '../i18n';
 
 export type ModelFn = (x: number, p: ArrayLike<number>) => number;
 
@@ -33,8 +34,8 @@ export function nonlinearFit(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: A
   const free = p0.map((_, i) => i).filter((i) => !fixed[i]);
   const nf = free.length;
   const n = x.length;
-  if (nf === 0) throw new Error('todos os parâmetros estão fixos');
-  if (n < nf) throw new Error(`são necessários pelo menos ${nf} pontos válidos (há ${n})`);
+  if (nf === 0) throw new Error(_t('todos os parâmetros estão fixos'));
+  if (n < nf) throw new Error(_t('são necessários pelo menos {0} pontos válidos (há {1})', nf, n));
   const sw = w ? w.map(Math.sqrt) : null;
   const maxIter = opts.maxIter ?? 400;
   const tol = opts.tol ?? 1e-10;
@@ -51,7 +52,7 @@ export function nonlinearFit(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: A
   };
   const r = new Float64Array(n);
   let chi2 = resid(p, r);
-  if (!Number.isFinite(chi2)) throw new Error('o modelo não pode ser calculado com os valores iniciais (resultado infinito ou indefinido)');
+  if (!Number.isFinite(chi2)) throw new Error(_t('o modelo não pode ser calculado com os valores iniciais (resultado infinito ou indefinido)'));
 
   const jacobian = (pp: number[]) => {
     const J: Float64Array[] = [];
@@ -113,10 +114,10 @@ export function nonlinearFit(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: A
       lambda *= 10;
       if (lambda > 1e16) break;
     }
-    if (!improved) { converged = true; message = 'o χ² não diminui mais (mínimo local)'; break; }
+    if (!improved) { converged = true; message = _t('o χ² não diminui mais (mínimo local)'); break; }
     if (converged) break;
   }
-  if (!converged) message = `não convergiu em ${maxIter} iterações; tente outros valores iniciais`;
+  if (!converged) message = _t('não convergiu em {0} iterações; tente outros valores iniciais', maxIter);
 
   // covariância a partir do jacobiano no mínimo
   const J = jacobian(p);
@@ -125,7 +126,7 @@ export function nonlinearFit(spec: NonlinearSpec, xIn: ArrayLike<number>, yIn: A
     covFree = leastSquares(J, new Float64Array(n)).covUnscaled;
   } catch {
     covFree = J.map(() => new Float64Array(nf).fill(NaN));
-    message = (message ? message + '; ' : '') + 'parâmetros dependentes entre si: erros indefinidos';
+    message = (message ? message + '; ' : '') + _t('parâmetros dependentes entre si: erros indefinidos');
   }
   const fitted = x.map((xi) => spec.f(xi, p));
   const g = goodness(y, fitted, w, nf);

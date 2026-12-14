@@ -19,6 +19,7 @@ import { newColumn, uid, uniqueName, type GraphItem, type ReportTable, type Shee
 import { defaultSeries, newColorMap, newGraph } from '../plot/model';
 import { showError } from '../platform';
 import { formDialog, type Field, type Values } from './dialogs';
+import { currentLang, _t } from '../core/i18n';
 
 /**
  * Tamanho sugerido da matriz: o projeto guarda cada valor (1 milhão de pontos dá um .fpj de uns
@@ -43,13 +44,13 @@ async function decodeInBrowser(bytes: Uint8Array, kind: ImageKind): Promise<Rast
       await img.decode();
       source = img;
     } catch {
-      throw new Error(kind === 'tiff' ? 'este TIFF usa um recurso que o Fourier ainda não lê' : 'o formato da imagem não foi reconhecido');
+      throw new Error(kind === 'tiff' ? _t('este TIFF usa um recurso que o Fourier ainda não lê') : _t('o formato da imagem não foi reconhecido'));
     } finally {
       URL.revokeObjectURL(url);
     }
   }
   const w = source.width, h = source.height;
-  if (w * h > 50_000_000) throw new Error(`a imagem tem ${w} × ${h} pixels; o limite é de 50 milhões`);
+  if (w * h > 50_000_000) throw new Error(_t('a imagem tem {0} × {1} pixels; o limite é de 50 milhões', w, h));
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
@@ -60,7 +61,7 @@ async function decodeInBrowser(bytes: Uint8Array, kind: ImageKind): Promise<Rast
 /** A imagem dos bytes: PNG e TIFF lidos aqui (com 16 bits); o resto, ou o que falhar, pelo navegador. */
 export async function readImage(bytes: Uint8Array): Promise<Raster> {
   const kind = imageKind(bytes);
-  if (!kind) throw new Error('o arquivo não é uma imagem conhecida');
+  if (!kind) throw new Error(_t('o arquivo não é uma imagem conhecida'));
   try {
     const r = await decodeImage(bytes);
     if (r) return r;
@@ -76,13 +77,13 @@ export async function readImage(bytes: Uint8Array): Promise<Raster> {
 type ValueMode = IntensityMode | 'rgb';
 
 const MODE_LABEL: [ValueMode, string][] = [
-  ['lum', 'Luminância (0,299 R + 0,587 G + 0,114 B)'],
-  ['mean', 'Média dos canais ((R + G + B)/3)'],
-  ['r', 'Só o vermelho (R)'],
-  ['g', 'Só o verde (G)'],
-  ['b', 'Só o azul (B)'],
-  ['rgb', 'Luminância, R, G e B, cada um numa aba'],
-  ['palette', 'Falsa cor: posição da cor na paleta'],
+  ['lum', _t('Luminância (0,299 R + 0,587 G + 0,114 B)')],
+  ['mean', _t('Média dos canais ((R + G + B)/3)')],
+  ['r', _t('Só o vermelho (R)')],
+  ['g', _t('Só o verde (G)')],
+  ['b', _t('Só o azul (B)')],
+  ['rgb', _t('Luminância, R, G e B, cada um numa aba')],
+  ['palette', _t('Falsa cor: posição da cor na paleta')],
 ];
 
 const intensityMode = (img: Raster, v: Values): IntensityMode => (img.channels === 1 || v.mode === 'rgb' ? 'lum' : (v.mode as IntensityMode));
@@ -135,8 +136,8 @@ function previewBox(img: Raster): { box: HTMLElement; update(v: Values): void } 
       }
       const k = blockOf(v);
       const nx = Math.ceil(img.width / k), ny = Math.ceil(img.height / k);
-      caption.textContent = `Matriz de ${ny} linhas × ${nx} colunas${v.mode === 'rgb' && img.channels === 3 ? ' em cada aba' : ''}` +
-        (nx * ny > MAX_POINTS * 2 ? '. É muita coisa: o projeto fica pesado para salvar e abrir; aumente os pixels por ponto.' : '.');
+      caption.textContent = _t('Matriz de {0} linhas × {1} colunas{2}', ny, nx, v.mode === 'rgb' && img.channels === 3 ? _t(' em cada aba') : '') +
+        (nx * ny > MAX_POINTS * 2 ? _t('. É muita coisa: o projeto fica pesado para salvar e abrir; aumente os pixels por ponto.') : '.');
     },
   };
 }
@@ -146,29 +147,29 @@ export async function importImage(app: App, name: string, bytes: Uint8Array): Pr
   const img = await readImage(bytes);
   const color = img.channels === 3;
   const falseColor = looksFalseColor(img);
-  const desc = `${name}: ${img.width} × ${img.height} pixels, ${color ? 'colorida (RGB)' : 'em tons de cinza'}, ${img.format} de ${img.bits} bits.` +
-    (falseColor ? ' Parece uma imagem em falsa cor (escala de cores de um programa): o valor pode sair da posição da cor na paleta, o que só é proporcional à grandeza original se a escala do programa for linear.' : '');
+  const desc = _t('{0}: {1} × {2} pixels, {3}, {4} de {5} bits.', name, img.width, img.height, color ? _t('colorida (RGB)') : _t('em tons de cinza'), img.format, img.bits) +
+    (falseColor ? _t(' Parece uma imagem em falsa cor (escala de cores de um programa): o valor pode sair da posição da cor na paleta, o que só é proporcional à grandeza original se a escala do programa for linear.') : '');
   const fields: Field[] = [{ kind: 'note', label: desc }];
   if (color) {
     fields.push(
-      { kind: 'select', key: 'mode', label: 'Valores', value: falseColor ? 'palette' : 'lum', options: MODE_LABEL },
-      { kind: 'select', key: 'palette', label: 'Paleta (na falsa cor)', value: 'beam', options: Object.entries(FALSE_COLOR).map(([k, p]) => [k, p.label]) },
+      { kind: 'select', key: 'mode', label: _t('Valores'), value: falseColor ? 'palette' : 'lum', options: MODE_LABEL },
+      { kind: 'select', key: 'palette', label: _t('Paleta (na falsa cor)'), value: 'beam', options: Object.entries(FALSE_COLOR).map(([k, p]) => [k, p.label]) },
     );
   }
   fields.push(
-    { kind: 'check', key: 'linear', label: 'Desfazer a correção gama do sRGB (valores proporcionais à luz)', value: false },
-    { kind: 'number', key: 'bin', label: 'Pixels por ponto (média k × k)', value: autoBin(img.width, img.height, MAX_POINTS), hint: '1 = todos os pixels' },
-    { kind: 'check', key: 'map', label: 'Criar o mapa de cor da matriz', value: true },
+    { kind: 'check', key: 'linear', label: _t('Desfazer a correção gama do sRGB (valores proporcionais à luz)'), value: false },
+    { kind: 'number', key: 'bin', label: _t('Pixels por ponto (média k × k)'), value: autoBin(img.width, img.height, MAX_POINTS), hint: _t('1 = todos os pixels') },
+    { kind: 'check', key: 'map', label: _t('Criar o mapa de cor da matriz'), value: true },
   );
   const preview = previewBox(img);
-  const v = await formDialog('Importar imagem como matriz', fields, {
-    ok: 'Importar',
+  const v = await formDialog(_t('Importar imagem como matriz'), fields, {
+    ok: _t('Importar'),
     extra: preview.box,
     onChange: (vv) => preview.update(vv),
     remember: { id: 'image', keys: ['linear', 'map'] },
     validate: (vv) => {
       const b = vv.bin as number | null;
-      if (b !== null && !(Number.isInteger(b) && b >= 1)) return 'Pixels por ponto: um inteiro, 1 ou mais.';
+      if (b !== null && !(Number.isInteger(b) && b >= 1)) return _t('Pixels por ponto: um inteiro, 1 ou mais.');
       return null;
     },
   });
@@ -177,7 +178,7 @@ export async function importImage(app: App, name: string, bytes: Uint8Array): Pr
 }
 
 /** Nome curto da aba, pelo que os valores são. */
-const TAB_NAME: Record<IntensityMode, string> = { lum: 'Luminância', mean: 'Média', r: 'R', g: 'G', b: 'B', palette: 'Paleta' };
+const TAB_NAME: Record<IntensityMode, string> = { lum: _t('Luminância'), mean: _t('Média'), r: 'R', g: 'G', b: 'B', palette: _t('Paleta') };
 
 function fillFromImage(app: App, name: string, img: Raster, v: Values): void {
   const k = blockOf(v);
@@ -185,10 +186,10 @@ function fillFromImage(app: App, name: string, img: Raster, v: Values): void {
   const linear = !!v.linear;
   const matrixOf = (md: IntensityMode) => bin({ width: img.width, height: img.height, values: intensity(img, { mode: md, palette: String(v.palette), linear }).values }, k);
   const base = name.replace(/\.[^.]+$/, '');
-  const how = img.channels === 1 ? 'valor do pixel' : mode === 'palette'
-    ? `posição da cor na paleta “${FALSE_COLOR[String(v.palette)]?.label ?? ''}” (0 a 1)`
+  const how = img.channels === 1 ? _t('valor do pixel') : mode === 'palette'
+    ? _t('posição da cor na paleta “{0}” (0 a 1)', FALSE_COLOR[String(v.palette)]?.label ?? '')
     : MODE_LABEL.find(([q]) => q === mode)![1].toLowerCase();
-  const about = `De ${name} (${img.width} × ${img.height} px, ${img.format} de ${img.bits} bits): ${how}${linear ? ', sem a correção gama' : ''}${k > 1 ? `, média de blocos ${k} × ${k}` : ''}.`;
+  const about = _t('De {0} ({1} × {2} px, {3} de {4} bits): {5}{6}{7}.', name, img.width, img.height, img.format, img.bits, how, linear ? _t(', sem a correção gama') : '', k > 1 ? _t(', média de blocos {0} × {1}', k, k) : '');
 
   app.beginChange();
   const m = matrixOf(mode);
@@ -202,12 +203,12 @@ function fillFromImage(app: App, name: string, img: Raster, v: Values): void {
     return t;
   };
   const rgb = v.mode === 'rgb' && img.channels === 3;
-  const first = img.channels === 1 ? 'Valor' : rgb ? 'I' : TAB_NAME[mode];
-  const title = img.channels === 1 ? 'Valor' : mode === 'palette' ? 'Intensidade (paleta)' : mode === 'lum' ? 'Luminância' : TAB_NAME[mode];
+  const first = img.channels === 1 ? _t('Valor') : rgb ? 'I' : TAB_NAME[mode];
+  const title = img.channels === 1 ? _t('Valor') : mode === 'palette' ? _t('Intensidade (paleta)') : mode === 'lum' ? _t('Luminância') : TAB_NAME[mode];
   const sheets = [tab(first, m, title, about)];
   if (rgb) {
     for (const ch of ['R', 'G', 'B'] as const) {
-      sheets.push(tab(ch, matrixOf(ch.toLowerCase() as IntensityMode), ch, `Canal ${ch} de ${name}${k > 1 ? `, média de blocos ${k} × ${k}` : ''}.`));
+      sheets.push(tab(ch, matrixOf(ch.toLowerCase() as IntensityMode), ch, _t('Canal {0} de {1}{2}.', ch, name, k > 1 ? _t(', média de blocos {0} × {1}', k, k) : '')));
     }
   }
   const mx: MatrixItem = { kind: 'matrix', id: uid(app.project, 'm'), name: uniqueName(app.project, base), sheets };
@@ -222,8 +223,8 @@ function fillFromImage(app: App, name: string, img: Raster, v: Values): void {
   }
 
   const sat = mode === 'palette' ? countAbove(m.values, 0.995) : saturatedCount(img);
-  const warn = sat ? `; atenção: ${sat.toLocaleString('pt-BR')} ${sat === 1 ? 'pixel' : 'pixels'} no valor máximo${mode === 'palette' ? ' da paleta' : ''}` : '';
-  app.status(`${name}: matriz de ${m.height} linhas × ${m.width} colunas${warn}`);
+  const warn = sat ? _t('; atenção: {0} {1} no valor máximo{2}', sat.toLocaleString(currentLang() === 'pt' ? 'pt-BR' : 'en-US'), sat === 1 ? 'pixel' : 'pixels', mode === 'palette' ? _t(' da paleta') : '') : '';
+  app.status(_t('{0}: matriz de {1} linhas × {2} colunas{3}', name, m.height, m.width, warn));
 }
 
 const countAbove = (v: Float32Array, t: number) => { let c = 0; for (const x of v) if (x >= t) c++; return c; };
@@ -252,7 +253,7 @@ function addProfiles(app: App, source: string, grid: MapGrid, o: ProfileOptions)
   const dirs = o.dir === 'both' ? (['h', 'v'] as const) : [o.dir];
   const profs = dirs.map((d) => ({ d, ...gridProfile(grid, d, d === 'h' ? o.y : o.x, o.band) }));
   const u = o.units;
-  const sheet: Sheet = { kind: 'sheet', id: uid(app.project, 's'), name: uniqueName(app.project, `Perfis ${o.label}`), columns: [], source };
+  const sheet: Sheet = { kind: 'sheet', id: uid(app.project, 's'), name: uniqueName(app.project, _t('Perfis {0}', o.label)), columns: [], source };
   const pairs = profs.map((p) => {
     const posName = p.d === 'h' ? 'x' : 'y', other = p.d === 'h' ? 'y' : 'x';
     const xc = newColumn(app.project, sheet, 'X', p.pos);
@@ -260,8 +261,8 @@ function addProfiles(app: App, source: string, grid: MapGrid, o: ProfileOptions)
     sheet.columns.push(xc);
     const yc = newColumn(app.project, sheet, 'Y', p.val);
     Object.assign(yc, {
-      longName: p.d === 'h' ? 'Horizontal' : 'Vertical',
-      comment: `Corte ${p.d === 'h' ? 'horizontal' : 'vertical'} em ${other} = ${fmt(p.at)}${u ? ` ${u}` : ''}${o.band > 1 ? `, média de ${o.band} linhas` : ''}.`,
+      longName: p.d === 'h' ? _t('Horizontal') : _t('Vertical'),
+      comment: _t('Corte {0} em {1} = {2}{3}{4}.', p.d === 'h' ? 'horizontal' : 'vertical', other, fmt(p.at), u ? ` ${u}` : '', o.band > 1 ? _t(', média de {0} linhas', o.band) : ''),
     });
     sheet.columns.push(yc);
     return { ...p, xc, yc };
@@ -270,8 +271,8 @@ function addProfiles(app: App, source: string, grid: MapGrid, o: ProfileOptions)
 
   const g = newGraph(uid(app.project, 'l'));
   const l = g.layers[0];
-  l.xAxis.title = u ? `Posição (${u})` : 'Posição';
-  l.yAxis.title = 'Intensidade';
+  l.xAxis.title = u ? _t('Posição ({0})', u) : _t('Posição');
+  l.yAxis.title = _t('Intensidade');
   const rows: (string | number)[][] = [];
   const fits: FitResult[] = [];
   pairs.forEach((p, k) => {
@@ -286,7 +287,7 @@ function addProfiles(app: App, source: string, grid: MapGrid, o: ProfileOptions)
       const m = modelById('beam')!;
       const f = nonlinearFit(m, x, y, m.guess(x, y));
       fits.push(f);
-      const fs = defaultSeries(uid(app.project, 'r'), `Ajuste ${p.d === 'h' ? 'horizontal' : 'vertical'}`, 'line', k);
+      const fs = defaultSeries(uid(app.project, 'r'), _t('Ajuste {0}', p.d === 'h' ? 'horizontal' : 'vertical'), 'line', k);
       fs.color = s.color;
       fs.lineWidth = 2;
       const x0 = x[0], x1 = x[x.length - 1];
@@ -295,30 +296,30 @@ function addProfiles(app: App, source: string, grid: MapGrid, o: ProfileOptions)
       l.series.push(fs);
       const par = (n: string) => f.params.find((q) => q.name === n)!;
       const w = par('w'), xc = par('xc');
-      rows.push([p.d === 'h' ? 'Horizontal (x)' : 'Vertical (y)', Math.abs(w.value), w.error, 2 * Math.abs(w.value), 2 * w.error, xc.value, xc.error, f.r2]);
+      rows.push([p.d === 'h' ? _t('Horizontal (x)') : _t('Vertical (y)'), Math.abs(w.value), w.error, 2 * Math.abs(w.value), 2 * w.error, xc.value, xc.error, f.r2]);
     } catch (e) {
-      rows.push([p.d === 'h' ? 'Horizontal (x)' : 'Vertical (y)', `ajuste falhou: ${(e as Error).message}`, '', '', '', '', '', '']);
+      rows.push([p.d === 'h' ? _t('Horizontal (x)') : _t('Vertical (y)'), _t('ajuste falhou: {0}', (e as Error).message), '', '', '', '', '', '']);
     }
   });
   l.legend.show = true;
   app.styleNewGraph(g);
-  const item: GraphItem = { kind: 'graph', id: uid(app.project, 'g'), name: uniqueName(app.project, `Gráfico perfis ${o.label}`), graph: g };
+  const item: GraphItem = { kind: 'graph', id: uid(app.project, 'g'), name: uniqueName(app.project, _t('Gráfico perfis {0}', o.label)), graph: g };
   app.add(item);
 
-  const cuts = pairs.map((p) => `${p.d === 'h' ? 'horizontal em y' : 'vertical em x'} = ${fmt(p.at)}${u ? ` ${u}` : ''}`).join('; ');
-  const notes = [`Cortes: ${cuts}${o.band > 1 ? `; média de ${o.band} linhas vizinhas` : ''}.`];
+  const cuts = pairs.map((p) => `${p.d === 'h' ? _t('horizontal em y') : _t('vertical em x')} = ${fmt(p.at)}${u ? ` ${u}` : ''}`).join('; ');
+  const notes = [_t('Cortes: {0}{1}.', cuts, o.band > 1 ? _t('; média de {0} linhas vizinhas', o.band) : '')];
   if (o.fit) {
-    notes.unshift('Ajuste de feixe gaussiano a cada perfil: I = y0 + A·exp(−2(x − xc)²/w²), com w o raio em 1/e² da intensidade (a cintura, se a foto foi tirada no foco).');
-    if (fits.some((f) => f.message)) notes.push(`Atenção: ${fits.find((f) => f.message)!.message}.`);
+    notes.unshift(_t('Ajuste de feixe gaussiano a cada perfil: I = y0 + A·exp(−2(x − xc)²/w²), com w o raio em 1/e² da intensidade (a cintura, se a foto foi tirada no foco).'));
+    if (fits.some((f) => f.message)) notes.push(_t('Atenção: {0}.', fits.find((f) => f.message)!.message));
   }
   const unit = u ? ` (${u})` : '';
   const tables: ReportTable[] = o.fit ? [{
-    title: 'Raio do feixe',
-    header: ['Perfil', `w${unit}`, 'erro', `2w${unit}`, 'erro', `centro${unit}`, 'erro', 'R²'],
+    title: _t('Raio do feixe'),
+    header: [_t('Perfil##profile'), `w${unit}`, 'erro', `2w${unit}`, 'erro', _t('centro{0}', unit), 'erro', 'R²'],
     rows,
   }] : [];
   // só o ajuste tem o que relatar; sem ele, fica o gráfico na frente
-  if (o.fit) app.addReport({ title: `Perfil do feixe — ${o.label}`, notes, tables, source: item.id }, 'Perfil', true);
+  if (o.fit) app.addReport({ title: _t('Perfil do feixe — {0}', o.label), notes, tables, source: item.id }, _t('Perfil##profile'), true);
   else app.current = item.id;
 }
 
@@ -352,7 +353,7 @@ function mapOfGraph(app: App, li?: number): { source: string; grid: MapGrid; uni
 export async function profileCommand(app: App, li?: number, at?: { x: number; y: number }): Promise<void> {
   const target = mapOfGraph(app, li);
   if (!target) {
-    void showError('Abra um gráfico de mapa de cor (por exemplo, de uma imagem importada) para tirar o perfil.');
+    void showError(_t('Abra um gráfico de mapa de cor (por exemplo, de uma imagem importada) para tirar o perfil.'));
     return;
   }
   const peak = gridPeak(target.grid);
@@ -360,19 +361,19 @@ export async function profileCommand(app: App, li?: number, at?: { x: number; y:
   const snap = (c: Float64Array, v: number) => c.reduce((b, q) => (Math.abs(q - v) < Math.abs(b - v) ? q : b), c[0]);
   const p = at ? { x: snap(target.grid.x, at.x), y: snap(target.grid.y, at.y) } : { x: peak.x, y: peak.y };
   const u = target.units ? ` (${target.units})` : '';
-  const v = await formDialog('Perfil do mapa de cor', [
-    { kind: 'select', key: 'dir', label: 'Cortes', value: 'both', options: [['both', 'Horizontal e vertical'], ['h', 'Só horizontal'], ['v', 'Só vertical']] },
-    { kind: 'number', key: 'y', label: `Horizontal em y =${u}`, value: p.y },
-    { kind: 'number', key: 'x', label: `Vertical em x =${u}`, value: p.x },
-    { kind: 'note', label: `${at ? 'O ponto clicado' : 'O máximo do mapa (suavizado)'}: x = ${fmt(p.x)}, y = ${fmt(p.y)}.${at ? ` O máximo está em x = ${fmt(peak.x)}, y = ${fmt(peak.y)}.` : ''} Cada corte passa pela linha da grade mais próxima.` },
-    { kind: 'number', key: 'band', label: 'Linhas na média', value: 1, hint: 'mais linhas, menos ruído' },
-    { kind: 'check', key: 'fit', label: 'Ajustar feixe gaussiano a cada corte (raio w em 1/e²)', value: false },
+  const v = await formDialog(_t('Perfil do mapa de cor'), [
+    { kind: 'select', key: 'dir', label: _t('Cortes'), value: 'both', options: [['both', _t('Horizontal e vertical')], ['h', _t('Só horizontal')], ['v', _t('Só vertical')]] },
+    { kind: 'number', key: 'y', label: _t('Horizontal em y ={0}', u), value: p.y },
+    { kind: 'number', key: 'x', label: _t('Vertical em x ={0}', u), value: p.x },
+    { kind: 'note', label: _t('{0}: x = {1}, y = {2}.{3} Cada corte passa pela linha da grade mais próxima.', at ? _t('O ponto clicado') : _t('O máximo do mapa (suavizado)'), fmt(p.x), fmt(p.y), at ? _t(' O máximo está em x = {0}, y = {1}.', fmt(peak.x), fmt(peak.y)) : '') },
+    { kind: 'number', key: 'band', label: _t('Linhas na média'), value: 1, hint: _t('mais linhas, menos ruído') },
+    { kind: 'check', key: 'fit', label: _t('Ajustar feixe gaussiano a cada corte (raio w em 1/e²)'), value: false },
   ], {
     remember: { id: 'profile', keys: ['dir', 'band', 'fit'] },
     validate: (vv) => {
       const b = vv.band as number | null;
-      if (b !== null && !(Number.isInteger(b) && b >= 1)) return 'Linhas na média: um inteiro, 1 ou mais.';
-      if (vv.x === null || vv.y === null) return 'Informe a posição dos cortes.';
+      if (b !== null && !(Number.isInteger(b) && b >= 1)) return _t('Linhas na média: um inteiro, 1 ou mais.');
+      if (vv.x === null || vv.y === null) return _t('Informe a posição dos cortes.');
       return null;
     },
   });

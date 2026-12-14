@@ -2,7 +2,7 @@
 
 Análise de dados e gráficos científicos no estilo dos programas clássicos de laboratório: planilha
 de colunas com X, Y e erros, gráficos com qualidade de publicação, ajustes de curvas, estatística e
-FFT. Em português, leve e sem internet. É um app para macOS, feito também para rodar no Windows.
+FFT. Em português ou inglês (segue o idioma do sistema; muda em Editar › Idioma), leve e sem internet. É um app para macOS, feito também para rodar no Windows.
 
 ## O que faz
 

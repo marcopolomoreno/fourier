@@ -15,6 +15,7 @@ import { defaultSeries, newAxis, newColorMap, newGraph, newLayer, setLayerMap, t
 import { MAX_MATRIX_CELLS, matrixTitle, type MatrixItem, type MatrixSheet } from './matrix';
 import { columnStyles, gridStyles, type GridStyles, type OpjCellStyle } from './opjgrid';
 import { nextColumnName, uid, uniqueName, type Column, type GraphItem, type Project, type ReportItem, type Role, type Sheet } from './project';
+import { _t } from './i18n';
 
 /** Papel da coluna no arquivo de origem. */
 export type OpjRole = 'X' | 'Y' | 'Z' | 'xErr' | 'yErr' | 'L' | 'N';
@@ -187,9 +188,9 @@ class Reader {
 
   /** Tamanho de um bloco: uint32 little-endian seguido de '\n'. */
   objectSize(): number {
-    if (this.pos + 5 > this.b.length) throw new OpjError('o arquivo terminou antes do esperado');
+    if (this.pos + 5 > this.b.length) throw new OpjError(_t('o arquivo terminou antes do esperado'));
     const n = this.view.getUint32(this.pos, true);
-    if (this.b[this.pos + 4] !== 0x0a) throw new OpjError(`separador inválido na posição ${this.pos + 4}`);
+    if (this.b[this.pos + 4] !== 0x0a) throw new OpjError(_t('separador inválido na posição {0}', this.pos + 4));
     this.pos += 5;
     return n;
   }
@@ -197,9 +198,9 @@ class Reader {
   /** Bloco de `size` bytes seguido de '\n' (nada é lido quando `size` é zero). */
   object(size: number): Uint8Array {
     if (size === 0) return new Uint8Array(0);
-    if (this.pos + size + 1 > this.b.length) throw new OpjError('bloco maior que o arquivo');
+    if (this.pos + size + 1 > this.b.length) throw new OpjError(_t('bloco maior que o arquivo'));
     const d = this.b.subarray(this.pos, this.pos + size);
-    if (this.b[this.pos + size] !== 0x0a) throw new OpjError(`separador inválido na posição ${this.pos + size}`);
+    if (this.b[this.pos + size] !== 0x0a) throw new OpjError(_t('separador inválido na posição {0}', this.pos + size));
     this.pos += size + 1;
     return d;
   }
@@ -299,14 +300,14 @@ class Parser {
 
   parse(): OpjFile {
     const versionLine = this.r.line();
-    if (!versionLine.startsWith('CPYA')) throw new OpjError('o arquivo não é um projeto no formato antigo (.opj)');
+    if (!versionLine.startsWith('CPYA')) throw new OpjError(_t('o arquivo não é um projeto no formato antigo (.opj)'));
     this.globalHeader();
     while (this.dataSet()) { /* colunas e matrizes */ }
     try {
       while (this.window()) { /* janelas */ }
     } catch (e) {
       // as janelas só completam nomes e papéis; os dados já foram lidos
-      this.warnings.push(`parte das janelas não pôde ser lida (${(e as Error).message})`);
+      this.warnings.push(_t('parte das janelas não pôde ser lida ({0})', (e as Error).message));
     }
     return { versionLine, sheets: this.sheets(), graphs: this.graphs, matrices: this.matrices, warnings: this.warnings };
   }
@@ -318,7 +319,7 @@ class Parser {
       const v = h.f64(0x1b);
       this.fileVersion = v > 8.5 ? Math.trunc(v * 100) : 10 * Math.trunc(v * 10);
     }
-    if (this.r.objectSize() !== 0) throw new OpjError('fim do cabeçalho inválido');
+    if (this.r.objectSize() !== 0) throw new OpjError(_t('fim do cabeçalho inválido'));
   }
 
   // ------------------------------------------------------------ conjuntos de dados
@@ -354,7 +355,7 @@ class Parser {
         kind === 'double' || kind === 'complex' ? clean(d.f64(i * valueSize))
           : kind === 'single' ? clean(d.view.getFloat32(i * valueSize, true))
             : kind === 'int' ? integer(d.view, i * valueSize, valueSize, unsigned) : NaN);
-      if (kind !== 'double' && kind !== 'single' && kind !== 'int' && kind !== 'complex') this.warnings.push(`a matriz ${dataset} tem um tipo de dados desconhecido e veio vazia`);
+      if (kind !== 'double' && kind !== 'single' && kind !== 'int' && kind !== 'complex') this.warnings.push(_t('a matriz {0} tem um tipo de dados desconhecido e veio vazia', dataset));
       return dataset;
     }
     const { book, colName, sheet } = place;
@@ -392,7 +393,7 @@ class Parser {
     } else {
       // melhor uma coluna vazia e avisada do que números errados
       values.fill(NaN);
-      this.warnings.push(`a coluna ${colName} de ${book.name} tem um tipo de dados desconhecido e veio vazia`);
+      this.warnings.push(_t('a coluna {0} de {1} tem um tipo de dados desconhecido e veio vazia', colName, book.name));
     }
     // só as linhas usadas (o resto do bloco é espaço reservado)
     const lo = Math.max(0, Math.min(firstRow, n));
@@ -489,7 +490,7 @@ class Parser {
     if (this.curBook && d2.length && h.str(0x46, 41) === '__LayerGridStyle') {
       const g = gridStyles(d2.b);
       (this.curBook.grids ??= [])[this.curLayer] = g;
-      if (g.ranges.some((r) => r.color || r.bold) && g.firstRow === null) this.warnings.push(`as cores e o negrito das células de ${this.curBook.name} não foram reconhecidos`);
+      if (g.ranges.some((r) => r.color || r.bold) && g.firstRow === null) this.warnings.push(_t('as cores e o negrito das células de {0} não foram reconhecidos', this.curBook.name));
     }
     if (this.curBook) {
       // numa planilha, a anotação com o nome de uma coluna guarda a fórmula dela
@@ -778,8 +779,8 @@ export function splitComment(raw: string): { longName: string; units: string; co
 /** Lê um projeto `.opj`. Lança `OpjError` (mensagem em português) se o arquivo não servir. */
 export function readOpj(bytes: Uint8Array): OpjFile {
   const kind = opjKind(bytes);
-  if (kind === 'opju') throw new OpjError('projetos no formato novo (.opju) ainda não são lidos; peça ao autor que salve no formato antigo (.opj)');
-  if (kind !== 'opj') throw new OpjError('o arquivo não é um projeto de outro programa de análise de dados (.opj)');
+  if (kind === 'opju') throw new OpjError(_t('projetos no formato novo (.opju) ainda não são lidos; peça ao autor que salve no formato antigo (.opj)'));
+  if (kind !== 'opj') throw new OpjError(_t('o arquivo não é um projeto de outro programa de análise de dados (.opj)'));
   return new Parser(bytes).parse();
 }
 
@@ -896,23 +897,23 @@ export function opjToProject(f: OpjFile, fileName: string): Project {
     graphRows.push([item.name, all.length, all.reduce((n, l) => n + l.series.length + (l.map ? 1 : 0), 0)]);
   }
 
-  const notes = [`Arquivo: ${fileName}.`];
-  if (f.versionLine.startsWith('CPYUA')) notes.push('Projeto no formato novo (.opju), que não tem descrição pública: a leitura foi feita por partes conhecidas do formato. Confira os gráficos com o original.');
-  if (graphRows.length) notes.push('Os gráficos seguem o original (eixos, curvas, cores, legenda e textos); fontes, espessuras e detalhes de estilo podem diferir um pouco.');
-  if (layouts.length) notes.push(`Páginas de montagem não importadas (${layouts.length}): ${layouts.join(', ')}.`);
-  if (shapes) notes.push(`Linhas, setas, figuras e imagens desenhadas sobre os gráficos não foram importadas (${shapes}).`);
-  if (turned) notes.push(`Textos girados, que o Fourier ainda não desenha, ficaram de fora (${turned}).`);
-  if (lost) notes.push(`Curvas que usam funções, matrizes em 3D ou tipos de gráfico que o Fourier não tem ficaram de fora (${lost}).`);
-  if (matrixRows.length) notes.push('As matrizes vieram com os valores e as coordenadas x e y; a linha de cima da matriz é a de maior y.');
-  if (badMatrices.length) notes.push(`Não foi possível ler as linhas e colunas de ${badMatrices.join(', ')}: os valores vieram numa coluna só (ou num quadrado, se couberem); ajuste em Matriz ▸ Dimensões.`);
-  if (f.sheets.some((s) => s.columns.some((c) => c.formula))) notes.push('Colunas calculadas por fórmula vieram só com os valores.');
-  for (const w of f.warnings) notes.push(`Aviso: ${w}.`);
-  if (!f.sheets.length) notes.push('Nenhuma planilha com dados foi encontrada.');
+  const notes = [_t('Arquivo: {0}.', fileName)];
+  if (f.versionLine.startsWith('CPYUA')) notes.push(_t('Projeto no formato novo (.opju), que não tem descrição pública: a leitura foi feita por partes conhecidas do formato. Confira os gráficos com o original.'));
+  if (graphRows.length) notes.push(_t('Os gráficos seguem o original (eixos, curvas, cores, legenda e textos); fontes, espessuras e detalhes de estilo podem diferir um pouco.'));
+  if (layouts.length) notes.push(_t('Páginas de montagem não importadas ({0}): {1}.', layouts.length, layouts.join(', ')));
+  if (shapes) notes.push(_t('Linhas, setas, figuras e imagens desenhadas sobre os gráficos não foram importadas ({0}).', shapes));
+  if (turned) notes.push(_t('Textos girados, que o Fourier ainda não desenha, ficaram de fora ({0}).', turned));
+  if (lost) notes.push(_t('Curvas que usam funções, matrizes em 3D ou tipos de gráfico que o Fourier não tem ficaram de fora ({0}).', lost));
+  if (matrixRows.length) notes.push(_t('As matrizes vieram com os valores e as coordenadas x e y; a linha de cima da matriz é a de maior y.'));
+  if (badMatrices.length) notes.push(_t('Não foi possível ler as linhas e colunas de {0}: os valores vieram numa coluna só (ou num quadrado, se couberem); ajuste em Matriz ▸ Dimensões.', badMatrices.join(', ')));
+  if (f.sheets.some((s) => s.columns.some((c) => c.formula))) notes.push(_t('Colunas calculadas por fórmula vieram só com os valores.'));
+  for (const w of f.warnings) notes.push(_t('Aviso: {0}.', w));
+  if (!f.sheets.length) notes.push(_t('Nenhuma planilha com dados foi encontrada.'));
   const tables = [];
-  if (rows.length) tables.push({ title: 'Planilhas importadas', header: ['Planilha', 'Colunas', 'Linhas'], rows });
-  if (matrixRows.length) tables.push({ title: 'Matrizes importadas', header: ['Matriz', 'Linhas', 'Colunas'], rows: matrixRows });
-  if (graphRows.length) tables.push({ title: 'Gráficos importados', header: ['Gráfico', 'Painéis', 'Curvas'], rows: graphRows });
-  const report: ReportItem = { kind: 'report', id: uid(p, 'r'), name: uniqueName(p, 'Importação'), title: `Importação de ${fileName}`, notes, tables };
+  if (rows.length) tables.push({ title: _t('Planilhas importadas'), header: [_t('Planilha'), _t('Colunas'), _t('Linhas')], rows });
+  if (matrixRows.length) tables.push({ title: _t('Matrizes importadas'), header: [_t('Matriz'), _t('Linhas'), _t('Colunas')], rows: matrixRows });
+  if (graphRows.length) tables.push({ title: _t('Gráficos importados'), header: [_t('Gráfico'), _t('Painéis'), _t('Curvas')], rows: graphRows });
+  const report: ReportItem = { kind: 'report', id: uid(p, 'r'), name: uniqueName(p, _t('Importação')), title: _t('Importação de {0}', fileName), notes, tables };
   p.items.push(report);
   return p;
 }

@@ -9,6 +9,7 @@
  * com as larguras de `measureText`, as mesmas da tela, e as fontes do Windows mais próximas.
  * O EMF não tem transparência: um preenchimento translúcido vira a cor misturada com o branco.
  */
+import { _t } from '../core/i18n';
 import { parseColor } from './pdf';
 import { measureText, type Font, type IndexedImage, type Painter, type Stroke } from './painter';
 
@@ -342,7 +343,7 @@ export class EmfPainter implements Painter {
   toBytes(): Uint8Array {
     while (this.clips) this.unclip();
     const W = this.width, H = this.height;
-    const desc = 'Fourier\0Gráfico\0\0';
+    const desc = `Fourier\0${_t('Gráfico')}\0\0`;
     const descBytes = new Uint8Array(((desc.length * 2) + 3) & ~3);
     for (let i = 0; i < desc.length; i++) { const c = desc.charCodeAt(i); descBytes[2 * i] = c & 0xff; descBytes[2 * i + 1] = c >> 8; }
     const headerSize = 108 + descBytes.length;

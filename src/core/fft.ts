@@ -1,6 +1,8 @@
 /**
  * FFT complexa (radix-2 no lugar; Bluestein para N qualquer) e espectro de sinais reais.
  */
+import { _t } from './i18n';
+
 
 /** FFT no lugar, N potência de 2. `inverse` não divide por N. */
 function fftRadix2(re: Float64Array, im: Float64Array, inverse: boolean): void {
@@ -131,7 +133,7 @@ export interface SpectrumOptions {
  */
 export function spectrum(t: ArrayLike<number> | number, y: ArrayLike<number>, opts: SpectrumOptions = {}): Spectrum {
   const n = y.length;
-  if (n < 2) throw new Error('são necessários pelo menos 2 pontos');
+  if (n < 2) throw new Error(_t('são necessários pelo menos 2 pontos'));
   const dt = typeof t === 'number' ? t : uniformStep(t);
   const win = windowValues(opts.window ?? 'retangular', n);
   let mean = 0;
@@ -159,12 +161,12 @@ export function spectrum(t: ArrayLike<number> | number, y: ArrayLike<number>, op
 /** Passo de amostragem; erro se os pontos não forem igualmente espaçados (tolerância 1%). */
 export function uniformStep(t: ArrayLike<number>): number {
   const n = t.length;
-  if (n < 2) throw new Error('são necessários pelo menos 2 pontos');
+  if (n < 2) throw new Error(_t('são necessários pelo menos 2 pontos'));
   const dt = (t[n - 1] - t[0]) / (n - 1);
-  if (!(dt > 0)) throw new Error('a coluna X precisa ser crescente');
+  if (!(dt > 0)) throw new Error(_t('a coluna X precisa ser crescente'));
   for (let i = 1; i < n; i++) {
     if (Math.abs(t[i] - t[i - 1] - dt) > 0.01 * Math.abs(dt)) {
-      throw new Error(`os pontos não são igualmente espaçados (linha ${i + 1}); a FFT exige passo constante`);
+      throw new Error(_t('os pontos não são igualmente espaçados (linha {0}); a FFT exige passo constante', i + 1));
     }
   }
   return dt;

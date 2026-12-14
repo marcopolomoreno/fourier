@@ -2,6 +2,8 @@
  * Mapas de cor: montagem da grade a partir de três colunas (X, Y, Z), faixa e escala de cores,
  * paletas e amostragem da grade (um índice de cor por pixel). Sem DOM.
  */
+import { _t } from './i18n';
+
 
 export type RGB = [number, number, number];
 
@@ -43,15 +45,15 @@ export function buildGrid(x: ArrayLike<number>, y: ArrayLike<number>, z: ArrayLi
   const n = Math.min(x.length, y.length, z.length);
   const rows: number[] = [];
   for (let k = 0; k < n; k++) if (Number.isFinite(x[k]) && Number.isFinite(y[k])) rows.push(k);
-  if (rows.length === 0) throw new Error('as colunas não têm pontos com X e Y numéricos');
+  if (rows.length === 0) throw new Error(_t('as colunas não têm pontos com X e Y numéricos'));
   const xs = distinct(rows.map((k) => x[k])), ys = distinct(rows.map((k) => y[k]));
   const nx = xs.length, ny = ys.length;
-  if (nx < 2 || ny < 2) throw new Error('um mapa precisa de pelo menos dois valores diferentes em X e em Y');
+  if (nx < 2 || ny < 2) throw new Error(_t('um mapa precisa de pelo menos dois valores diferentes em X e em Y'));
   const cells = nx * ny;
   if (cells > 4 * rows.length) {
-    throw new Error(`os pontos não formam uma grade: há ${nx} valores de X e ${ny} de Y para ${rows.length} pontos`);
+    throw new Error(_t('os pontos não formam uma grade: há {0} valores de X e {1} de Y para {2} pontos', nx, ny, rows.length));
   }
-  if (cells > MAX_CELLS) throw new Error(`a grade tem ${nx} × ${ny} células; o limite é de 4 milhões`);
+  if (cells > MAX_CELLS) throw new Error(_t('a grade tem {0} × {1} células; o limite é de 4 milhões', nx, ny));
   const grid = new Float64Array(cells).fill(NaN);
   const seen = new Uint8Array(cells);
   let filled = 0;
@@ -61,7 +63,7 @@ export function buildGrid(x: ArrayLike<number>, y: ArrayLike<number>, z: ArrayLi
     grid[at] = z[k];
   }
   if (filled < cells / 2) {
-    throw new Error(`os pontos não formam uma grade: há ${nx} valores de X e ${ny} de Y para ${rows.length} pontos`);
+    throw new Error(_t('os pontos não formam uma grade: há {0} valores de X e {1} de Y para {2} pontos', nx, ny, rows.length));
   }
   return { x: xs, y: ys, z: grid };
 }
@@ -111,10 +113,10 @@ export function colorRange(z: ArrayLike<number>, min: number | null, max: number
 export type PaletteName = 'fire' | 'gray' | 'viridis' | 'bluered';
 
 export const PALETTE_LABEL: Record<PaletteName, string> = {
-  fire: 'Fogo (branco, amarelo, vermelho, preto)',
-  gray: 'Cinza (branco a preto)',
-  viridis: 'Viridis (roxo a amarelo)',
-  bluered: 'Azul, branco, vermelho',
+  fire: _t('Fogo (branco, amarelo, vermelho, preto)'),
+  gray: _t('Cinza (branco a preto)'),
+  viridis: _t('Viridis (roxo a amarelo)'),
+  bluered: _t('Azul, branco, vermelho'),
 };
 
 const STOPS: Record<PaletteName, [number, string][]> = {

@@ -9,6 +9,7 @@ import { writeNumber, type NumberFormat } from '../core/numformat';
 import { localNumber } from './prefs';
 import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, showsSparklines, xFor, type Column, type Project, type Sheet } from '../core/project';
 import { sparkline, type Sparkline } from '../plot/sparkline';
+import { _t } from '../core/i18n';
 
 export interface GridHost {
   project(): Project;
@@ -29,8 +30,8 @@ export interface GridHost {
 const ROW_H = 22;
 const HEAD_ROWS: { key: 'name' | HeadField; label: string }[] = [
   { key: 'name', label: '' },
-  { key: 'longName', label: 'Nome longo' },
-  { key: 'units', label: 'Unidade' },
+  { key: 'longName', label: _t('Nome longo') },
+  { key: 'units', label: _t('Unidade') },
   { key: 'formula', label: 'F(x) =' },
 ];
 /** Altura da linha dos minigráficos, a última do cabeçalho (some nas planilhas que a desligam). */
@@ -180,7 +181,7 @@ export class Grid {
     const frag = document.createDocumentFragment();
     HEAD_ROWS.forEach((h, i) => {
       const lab = this.div('gh-label', h.label, 0, i * ROW_H, ROW_HEAD_W, ROW_H);
-      if (i === 0) { lab.classList.add('corner'); lab.title = 'Selecionar tudo'; lab.dataset.corner = '1'; }
+      if (i === 0) { lab.classList.add('corner'); lab.title = _t('Selecionar tudo'); lab.dataset.corner = '1'; }
       frag.append(lab);
     });
     for (let j = c0; j < c1; j++) {
@@ -196,7 +197,7 @@ export class Grid {
         d.dataset.col = String(j);
         d.dataset.head = h.key;
         if (h.key === 'formula' && c.formula) d.title = `${c.name} = ${c.formula}`;
-        if (h.key === 'name' && c.format) d.title = `Mostra ${c.format.digits} ${c.format.kind === 'decimals' ? 'casa(s) decimal(is)' : 'algarismo(s) significativo(s)'}`;
+        if (h.key === 'name' && c.format) d.title = _t('Mostra {0} {1}', c.format.digits, c.format.kind === 'decimals' ? _t('casa(s) decimal(is)') : _t('algarismo(s) significativo(s)'));
         frag.append(d);
       });
     }
@@ -209,7 +210,7 @@ export class Grid {
   /** A linha dos minigráficos: cada coluna contra o X dela; as colunas X, contra o número da linha. */
   private renderSparks(s: Sheet, frag: DocumentFragment, c0: number, c1: number): void {
     const y = ROW_H * HEAD_ROWS.length;
-    frag.append(this.div('gh-label gh-spark-label', 'Minigráfico', 0, y, ROW_HEAD_W, SPARK_H));
+    frag.append(this.div('gh-label gh-spark-label', _t('Minigráfico'), 0, y, ROW_HEAD_W, SPARK_H));
     s.columns.slice(c0, c1).forEach((c, i) => {
       const j = c0 + i;
       const d = this.div(`gh-cell gh-spark${this.colSelected(j) ? ' sel' : ''}`, '', ROW_HEAD_W + j * COL_W, y, COL_W, SPARK_H);
@@ -229,7 +230,7 @@ export class Grid {
           svg.append(el);
         }
         d.append(svg);
-        d.title = `${c.name} × ${k.against}\n${count} ponto(s), de ${formatValue(yMin)} a ${formatValue(yMax)}${c.role === 'X' ? '' : '\nDuplo clique: fazer o gráfico'}`;
+        d.title = _t('{0} × {1}\n{2} ponto(s), de {3} a {4}{5}', c.name, k.against, count, formatValue(yMin), formatValue(yMax), c.role === 'X' ? '' : _t('\nDuplo clique: fazer o gráfico'));
       }
       frag.append(d);
     });
@@ -240,7 +241,7 @@ export class Grid {
     if (k === undefined) {
       const xc = c.role === 'X' ? null : xFor(s, c);
       const shape = sparkline(xc ? xc.values : null, c.values, COL_W - 1, SPARK_H - 1);
-      k = shape ? { shape, against: xc ? xc.name : 'número da linha' } : null;
+      k = shape ? { shape, against: xc ? xc.name : _t('número da linha') } : null;
       this.sparks.set(c, k);
     }
     return k;
@@ -362,7 +363,7 @@ export class Grid {
     else if (x + COL_W > sc.scrollLeft + sc.clientWidth) sc.scrollLeft = x + COL_W - sc.clientWidth;
     this.render();
     const label = HEAD_ROWS.find((h) => h.key === key)!.label.replace(' =', '');
-    this.host.status(`${label} de ${s.columns[c].name}: digite para editar, Delete apaga`);
+    this.host.status(_t('{0} de {1}: digite para editar, Delete apaga', label, s.columns[c].name));
   }
 
   /**
@@ -399,8 +400,8 @@ export class Grid {
   private reportSelection(): void {
     this.host.selection();
     const n = this.norm();
-    if (this.sel.cols) this.host.status(`${n.c1 - n.c0 + 1} coluna(s) selecionada(s)`);
-    else if (n.r0 !== n.r1 || n.c0 !== n.c1) this.host.status(`${n.r1 - n.r0 + 1} × ${n.c1 - n.c0 + 1} células`);
+    if (this.sel.cols) this.host.status(_t('{0} coluna(s) selecionada(s)', n.c1 - n.c0 + 1));
+    else if (n.r0 !== n.r1 || n.c0 !== n.c1) this.host.status(_t('{0} × {1} células', n.r1 - n.r0 + 1, n.c1 - n.c0 + 1));
     else this.host.status('');
   }
 
@@ -598,7 +599,7 @@ export class Grid {
       input.value = initial ?? (head === 'formula' ? col.formula : col[head]) ?? '';
       this.headCell = { key: head, c };
       input.classList.add('head');
-      if (head === 'formula') input.placeholder = 'ex.: 3*i - sqrt(A)';
+      if (head === 'formula') input.placeholder = _t('ex.: 3*i - sqrt(A)');
     } else {
       y = this.headH + r * ROW_H;
       const v = cell(col, r);
@@ -674,7 +675,7 @@ export class Grid {
       if (t === (col.formula ?? '')) return true;
       if (!t) { this.host.beginChange(); delete col.formula; this.host.changed(); return true; }
       let values: number[];
-      try { values = evaluateFormula(s, t); } catch (err) { this.host.error(`Fórmula: ${(err as Error).message}`); return false; }
+      try { values = evaluateFormula(s, t); } catch (err) { this.host.error(_t('Fórmula: {0}', (err as Error).message)); return false; }
       this.host.beginChange();
       col.formula = t;
       col.values = values;
@@ -731,7 +732,7 @@ export class Grid {
   private onPaste(e: ClipboardEvent): void {
     if (this.editor || !this.sheet) return;
     e.preventDefault();
-    if (this.sel.none) { this.host.status('Selecione uma célula para colar'); return; }
+    if (this.sel.none) { this.host.status(_t('Selecione uma célula para colar')); return; }
     const text = e.clipboardData?.getData('text/plain') ?? '';
     if (text) this.pasteText(text);
   }
@@ -764,7 +765,7 @@ export class Grid {
     for (const col of s.columns) { trim(col); delete col.formula; }
     this.sel = { r0, c0, r1: r0 + rows.length - 1 - start, c1: c0 + Math.max(...rows.map((r) => r.length)) - 1 };
     this.host.changed();
-    this.host.status(`${rows.length - start} linha(s) colada(s)`);
+    this.host.status(_t('{0} linha(s) colada(s)', rows.length - start));
   }
 
   private ensureColumn(c: number): Column {

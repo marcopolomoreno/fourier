@@ -3,6 +3,7 @@
  */
 import { FONT_FAMILIES, STYLE_LABEL, styleName, textStyle, type TextStyle } from '../plot/model';
 import type { Field, Values } from './dialogs';
+import { _t } from '../core/i18n';
 
 /** Famílias oferecidas, com a atual mesmo que não esteja na lista; `blank`: opção de não ter própria. */
 export function familyOptions(current: string | undefined, blank?: string): [string, string][] {
@@ -19,9 +20,9 @@ export function fontFields(prefix: string, heading: string, s: TextStyle | undef
   const styles = Object.entries(STYLE_LABEL);
   return [
     { kind: 'heading', label: heading },
-    { kind: 'select', key: `${prefix}Family`, label: 'Fonte', value: s?.family ?? '', options: familyOptions(s?.family, o.inherit) },
-    { kind: 'number', key: `${prefix}Size`, label: 'Tamanho (px)', value: s?.size ?? null, placeholder: o.size },
-    { kind: 'select', key: `${prefix}Style`, label: 'Estilo', value: styleName(s) || (o.page ? 'normal' : ''), options: o.page ? styles : [['', o.inherit], ...styles] },
+    { kind: 'select', key: `${prefix}Family`, label: _t('Fonte'), value: s?.family ?? '', options: familyOptions(s?.family, o.inherit) },
+    { kind: 'number', key: `${prefix}Size`, label: _t('Tamanho (px)'), value: s?.size ?? null, placeholder: o.size },
+    { kind: 'select', key: `${prefix}Style`, label: _t('Estilo'), value: styleName(s) || (o.page ? 'normal' : ''), options: o.page ? styles : [['', o.inherit], ...styles] },
   ];
 }
 
@@ -35,7 +36,7 @@ export function fontFrom(prefix: string, v: Values, page = false): TextStyle | u
 export function fontProblem(v: Values, prefixes: Record<string, string>): string | null {
   for (const [prefix, name] of Object.entries(prefixes)) {
     const t = v[`${prefix}Size`] as number | null;
-    if (t !== null && !(t >= 4 && t <= 72)) return `Tamanho de fonte ${name} entre 4 e 72.`;
+    if (t !== null && !(t >= 4 && t <= 72)) return _t('Tamanho de fonte {0} entre 4 e 72.', name);
   }
   return null;
 }

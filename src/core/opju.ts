@@ -32,6 +32,7 @@ import {
   isUnsigned, matrixAnnotation, matrixLayer, matrixSheetOf, opjKind, OpjError, placeDataset, readOpj,
   ROLE_CODE, same, stripStorage, trimEnd, type OpjFile, type OpjGraph, type OpjMatrix, type RawBook, type RawColumn,
 } from './opj';
+import { _t } from './i18n';
 
 const utf8 = new TextDecoder('utf-8');
 
@@ -42,7 +43,7 @@ export function readForeign(bytes: Uint8Array): OpjFile {
 
 /** Lê um projeto `.opju`. Lança `OpjError` (mensagem em português) se o arquivo não servir. */
 export function readOpju(bytes: Uint8Array): OpjFile {
-  if (opjKind(bytes) !== 'opju') throw new OpjError('o arquivo não é um projeto no formato novo (.opju)');
+  if (opjKind(bytes) !== 'opju') throw new OpjError(_t('o arquivo não é um projeto no formato novo (.opju)'));
   return new OpjuParser(bytes).parse();
 }
 
@@ -52,13 +53,13 @@ export function readOpju(bytes: Uint8Array): OpjFile {
 function leb(b: Uint8Array, p: number): [number, number] {
   let v = 0, mul = 1;
   for (let k = 0; k < 5; k++) {
-    if (p >= b.length) throw new OpjError('o arquivo terminou antes do esperado');
+    if (p >= b.length) throw new OpjError(_t('o arquivo terminou antes do esperado'));
     const x = b[p++];
     v += (x & 0x7f) * mul;
     if (x < 0x80) return [v, p];
     mul *= 128;
   }
-  throw new OpjError(`número mal formado na posição ${p}`);
+  throw new OpjError(_t('número mal formado na posição {0}', p));
 }
 
 /**
@@ -98,7 +99,7 @@ export function lz4(src: Uint8Array, start: number, end: number, dlen: number): 
 /** Cursor sobre os bytes, com as leituras dos valores. */
 class Cur {
   constructor(readonly b: Uint8Array, public p: number) {}
-  need(n: number): void { if (this.p + n > this.b.length) throw new OpjError('o arquivo terminou antes do esperado'); }
+  need(n: number): void { if (this.p + n > this.b.length) throw new OpjError(_t('o arquivo terminou antes do esperado')); }
   u8(): number { this.need(1); return this.b[this.p++]; }
   leb(): number { const [v, p] = leb(this.b, this.p); this.p = p; return v; }
 }
@@ -109,7 +110,7 @@ const fromBits = (lo: number, hi: number): number => { f64.setUint32(0, lo, true
 /** Double guardado só com os `n` bytes mais altos (marcador = 8 + 9n). */
 function compactDouble(c: Cur, marker: number): number {
   const n = (marker - 8) / 9;
-  if (!Number.isInteger(n) || n < 1 || n > 8) throw new OpjError(`valor compacto inválido (${marker}) na posição ${c.p}`);
+  if (!Number.isInteger(n) || n < 1 || n > 8) throw new OpjError(_t('valor compacto inválido ({0}) na posição {1}', marker, c.p));
   c.need(n);
   let lo = 0, hi = 0;
   for (let i = 0; i < n; i++) {
@@ -165,7 +166,7 @@ function runControl(c: Cur, left: number): [number, boolean] {
   const control = c.leb();
   const literal = control % 2 === 1;
   const n = Math.floor(control / 2) + (literal ? 1 : 0);
-  if (n === 0 || n > left) throw new OpjError(`trecho de valores inválido na posição ${c.p}`);
+  if (n === 0 || n > left) throw new OpjError(_t('trecho de valores inválido na posição {0}', c.p));
   return [n, literal];
 }
 
@@ -248,7 +249,7 @@ function textNumeric(c: Cur, count: number, values: number[], text: string[]): v
     if (b[c.p] === 0xff && b[c.p + 1] === 0xff) {
       c.p += 2;
       const n = c.leb();
-      if (n === 0 || rows + n > count) throw new OpjError(`trecho de linhas inválido na posição ${c.p}`);
+      if (n === 0 || rows + n > count) throw new OpjError(_t('trecho de linhas inválido na posição {0}', c.p));
       const kind = c.u8();
       if (kind === 0) {
         doubleRows(c, n, values);
@@ -273,7 +274,7 @@ function textNumeric(c: Cur, count: number, values: number[], text: string[]): v
           }
           r += k;
         }
-      } else throw new OpjError(`trecho de tipo ${kind} desconhecido na posição ${c.p}`);
+      } else throw new OpjError(_t('trecho de tipo {0} desconhecido na posição {1}', kind, c.p));
       rows += n;
     } else if (b[c.p] === 0 && b[c.p + 1] === 0) {
       c.p += 2;
@@ -287,9 +288,9 @@ function textNumeric(c: Cur, count: number, values: number[], text: string[]): v
       values.push(NaN);
       text.push('');
       rows++;
-    } else throw new OpjError(`valor inesperado na posição ${c.p}`);
+    } else throw new OpjError(_t('valor inesperado na posição {0}', c.p));
   }
-  if (b[c.p] !== 0xce || b[c.p + 1] !== 0xfa) throw new OpjError(`coluna sem o fim esperado na posição ${c.p}`);
+  if (b[c.p] !== 0xce || b[c.p + 1] !== 0xfa) throw new OpjError(_t('coluna sem o fim esperado na posição {0}', c.p));
   c.p += 2;
   // os textos ficam num conjunto comprimido logo depois (nas versões mais novas)
   const L = b[c.p];
@@ -483,12 +484,12 @@ class OpjuParser {
     try {
       windows = this.dataSection(start);
     } catch (e) {
-      this.warnings.push(`parte das colunas não pôde ser lida (${(e as Error).message})`);
+      this.warnings.push(_t('parte das colunas não pôde ser lida ({0})', (e as Error).message));
     }
     try {
       this.windowSection(windows);
     } catch (e) {
-      this.warnings.push(`parte das janelas não pôde ser lida (${(e as Error).message})`);
+      this.warnings.push(_t('parte das janelas não pôde ser lida ({0})', (e as Error).message));
     }
     // abas sem nenhum valor (tabelas de relatório) ficam de fora
     const sheets = assembleSheets(this.books).filter((s) => s.columns.some((c) => c.values.length || c.text?.some((t) => t)));
@@ -501,11 +502,11 @@ class OpjuParser {
     const mark = new TextEncoder().encode('PrvwOPJU');
     let k = -1;
     for (let i = 0; i < Math.min(b.length, 4096) && k < 0; i++) if (mark.every((x, j) => b[i + j] === x)) k = i;
-    if (k < 0) throw new OpjError('projeto .opju sem o cabeçalho esperado');
+    if (k < 0) throw new OpjError(_t('projeto .opju sem o cabeçalho esperado'));
     let p = k + 16;
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     for (let i = 0; i < 2; i++) {
-      if (p + 5 > b.length || b[p + 4] !== 0x0a) throw new OpjError('cabeçalho do projeto .opju inválido');
+      if (p + 5 > b.length || b[p + 4] !== 0x0a) throw new OpjError(_t('cabeçalho do projeto .opju inválido'));
       const n = dv.getUint32(p, true);
       p += 5 + (n > 0 ? n + 1 : 0);
     }
@@ -518,7 +519,7 @@ class OpjuParser {
     const b = this.b;
     for (;;) {
       while (p < b.length && b[p] === 0) p++;
-      if (p >= b.length) throw new OpjError('a seção de colunas não termina');
+      if (p >= b.length) throw new OpjError(_t('a seção de colunas não termina'));
       if (b[p] === 0x0a) return p + 2;
       p = this.dataSet(p);
     }
@@ -527,7 +528,7 @@ class OpjuParser {
   private dataSet(p: number): number {
     const b = this.b;
     const r = record(b, p);
-    if (!r) throw new OpjError(`coluna ilegível na posição ${p}`);
+    if (!r) throw new OpjError(_t('coluna ilegível na posição {0}', p));
     const h = new Block(r.data, utf8);
     p = r.fixedEnd;
     // 00 (versões de 2018) ou envelope com o tamanho dos valores (versões mais novas)
@@ -536,7 +537,7 @@ class OpjuParser {
     if (b[p] === 0x0a) p++;
     const c = new Cur(b, p);
     const kind = c.u8();
-    if (kind !== 4 && kind !== 5) throw new OpjError(`bloco de valores inesperado na posição ${p}`);
+    if (kind !== 4 && kind !== 5) throw new OpjError(_t('bloco de valores inesperado na posição {0}', p));
     const count = c.leb();
     const values: number[] = [];
     const text: string[] = [];
@@ -580,7 +581,7 @@ class OpjuParser {
       fixedRows(c, count, () => { c.need(2); const v = unsigned ? dv.getUint16(c.p, true) : dv.getInt16(c.p, true); c.p += 2; return v; }, values);
     } else if (width === 1) {
       fixedRows(c, count, () => { const v = c.u8(); return unsigned ? v : (v << 24) >> 24; }, values);
-    } else throw new OpjError(`coluna de tipo desconhecido (largura ${width}) na posição ${p}`);
+    } else throw new OpjError(_t('coluna de tipo desconhecido (largura {0}) na posição {1}', width, p));
     p = c.p;
     // sequência atrás dos valores: <tamanho> <conteúdo> <separador>
     // (o tamanho é LEB128: as propriedades da coluna podem passar de 127 bytes)

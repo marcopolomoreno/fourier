@@ -72,6 +72,25 @@ export function chooseDecimal(d: Decimal): void {
 /** Um número já escrito com ponto, no separador escolhido (na entrada, os dois valem sempre). */
 export const localNumber = (s: string): string => (chosenDecimal() === ',' ? s.replace('.', ',') : s);
 
+// ------------------------------------------------------------ idioma
+
+/** Chave própria: restaurar as escolhas dos diálogos não mexe no idioma. */
+const LANG = 'fourier.lang';
+
+/** O idioma escolhido no menu; null = o do sistema. */
+export function chosenLang(): 'pt' | 'en' | null {
+  let v: string | null = null;
+  try { v = localStorage.getItem(LANG); } catch { /* sem armazenamento: vale o do sistema */ }
+  return v === 'pt' || v === 'en' ? v : null;
+}
+
+export function chooseLang(l: 'pt' | 'en' | null): void {
+  try {
+    if (l) localStorage.setItem(LANG, l);
+    else localStorage.removeItem(LANG);
+  } catch { /* sem armazenamento: não há como guardar */ }
+}
+
 // ------------------------------------------------------------ cores guardadas
 
 /** Chave própria: são cores do usuário, que “restaurar escolhas padrão” não apaga. */

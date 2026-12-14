@@ -8,6 +8,8 @@
  * - Salvar: no Chrome e no Edge grava no próprio arquivo escolhido; nos outros navegadores vira um
  *   download (o navegador escolhe a pasta, e salvar de novo baixa outra cópia).
  */
+import { _t } from './core/i18n';
+
 
 const PREFIX = 'web:';
 
@@ -99,7 +101,7 @@ export async function pickSaveWeb(defaultPath: string, description: string, ext:
       if (aborted(e)) return null;
     }
   }
-  const typed = window.prompt(`Nome do arquivo (o navegador vai baixá-lo como .${ext}):`, suggested);
+  const typed = window.prompt(_t('Nome do arquivo (o navegador vai baixá-lo como .{0}):', ext), suggested);
   if (typed === null) return null;
   const clean = typed.trim().replace(/[\\/:*?"<>|]/g, '-');
   return downloadPath(clean ? withExt(clean) : suggested);
@@ -109,7 +111,7 @@ export async function readWeb(path: string): Promise<Uint8Array> {
   const e = registry.get(path);
   if (e?.handle) return new Uint8Array(await (await e.handle.getFile()).arrayBuffer());
   if (e?.bytes) return e.bytes;
-  throw new Error(`arquivo não disponível: ${nameOf(path)} (escolha-o de novo)`);
+  throw new Error(_t('arquivo não disponível: {0} (escolha-o de novo)', nameOf(path)));
 }
 
 /** Grava no arquivo escolhido, ou baixa quando o caminho não tem arquivo por trás. */
@@ -123,7 +125,7 @@ export async function writeWeb(path: string, contents: Uint8Array | string): Pro
     await out.write(blob);
     await out.close();
   } catch (e) {
-    if ((e as Error).name === 'NotAllowedError') throw new Error('o navegador não deu permissão para gravar neste arquivo; use Salvar como.');
+    if ((e as Error).name === 'NotAllowedError') throw new Error(_t('o navegador não deu permissão para gravar neste arquivo; use Salvar como.'));
     throw e;
   }
 }

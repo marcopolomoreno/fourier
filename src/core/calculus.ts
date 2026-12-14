@@ -2,6 +2,7 @@
  * Operações sobre colunas: derivada, integral e convolução. Sem DOM.
  */
 import { fft, nextPow2 } from './fft';
+import { _t } from './i18n';
 
 /** Índices dos pontos com x e y válidos. */
 function validRows(x: ArrayLike<number>, y: ArrayLike<number>): number[] {
@@ -15,7 +16,7 @@ function checkMonotonic(x: ArrayLike<number>, rows: number[]): void {
   const sign = Math.sign(x[rows[1]] - x[rows[0]]);
   for (let k = 1; k < rows.length; k++) {
     if (sign === 0 || Math.sign(x[rows[k]] - x[rows[k - 1]]) !== sign) {
-      throw new Error(`a coluna X precisa ser sempre crescente (ou sempre decrescente), sem repetir valores (linha ${rows[k] + 1})`);
+      throw new Error(_t('a coluna X precisa ser sempre crescente (ou sempre decrescente), sem repetir valores (linha {0})', rows[k] + 1));
     }
   }
 }
@@ -28,7 +29,7 @@ function checkMonotonic(x: ArrayLike<number>, rows: number[]): void {
 export function derivative(x: ArrayLike<number>, y: ArrayLike<number>, order: 1 | 2 = 1): Float64Array {
   const rows = validRows(x, y);
   const n = rows.length;
-  if (n < order + 1) throw new Error(`são necessários pelo menos ${order + 1} pontos`);
+  if (n < order + 1) throw new Error(_t('são necessários pelo menos {0} pontos', order + 1));
   checkMonotonic(x, rows);
   const out = new Float64Array(Math.min(x.length, y.length)).fill(NaN);
   for (let k = 0; k < n; k++) {
@@ -66,7 +67,7 @@ export interface Integral {
 export function integrate(x: ArrayLike<number>, y: ArrayLike<number>, opts: IntegralOptions = {}): Integral {
   const lo = opts.from ?? -Infinity, hi = opts.to ?? Infinity;
   const rows = validRows(x, y).filter((i) => x[i] >= lo && x[i] <= hi);
-  if (rows.length < 2) throw new Error('são necessários pelo menos 2 pontos no intervalo');
+  if (rows.length < 2) throw new Error(_t('são necessários pelo menos 2 pontos no intervalo'));
   checkMonotonic(x, rows);
   const first = rows[0], last = rows[rows.length - 1];
   const slope = opts.baseline === 'line' ? (y[last] - y[first]) / (x[last] - x[first]) : 0;
@@ -91,7 +92,7 @@ export function signal(values: ArrayLike<number>): number[] {
   while (n > 0 && !Number.isFinite(values[n - 1])) n--;
   const out = Array.from({ length: n }, (_, i) => values[i]);
   const hole = out.findIndex((v) => !Number.isFinite(v));
-  if (hole >= 0) throw new Error(`há uma célula vazia ou inválida no meio dos dados (linha ${hole + 1})`);
+  if (hole >= 0) throw new Error(_t('há uma célula vazia ou inválida no meio dos dados (linha {0})', hole + 1));
   return out;
 }
 
@@ -101,7 +102,7 @@ const DIRECT_LIMIT = 4e6;
 /** Convolução linear (a∗b)[n] = Σ a[k]·b[n − k], com na + nb − 1 pontos. */
 export function convolve(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array {
   const na = a.length, nb = b.length;
-  if (!na || !nb) throw new Error('os dois sinais precisam ter pontos');
+  if (!na || !nb) throw new Error(_t('os dois sinais precisam ter pontos'));
   const out = new Float64Array(na + nb - 1);
   if (na * nb <= DIRECT_LIMIT) {
     for (let i = 0; i < na; i++) for (let j = 0; j < nb; j++) out[i + j] += a[i] * b[j];

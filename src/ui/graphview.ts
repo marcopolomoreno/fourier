@@ -13,6 +13,7 @@ import { axisPartAt, selectionMarks, type Selection } from '../plot/selection';
 import { localNumber } from './prefs';
 import { fitButton, setFitButton } from './fitbutton';
 import type { FitState } from '../core/fit/link';
+import { _t } from '../core/i18n';
 
 export type GraphHit =
   | { kind: 'series'; layer: number; seriesId: string }
@@ -220,7 +221,7 @@ export class GraphView {
   /** Posiciona a bolinha e a etiqueta sobre o ponto; devolve o texto para a barra de estado. */
   private showReader(x: number, y: number): string {
     const pt = this.nearestPoint(x, y);
-    if (!pt) { this.hideReader(); return 'Leitor de dados: aproxime o mouse de uma curva'; }
+    if (!pt) { this.hideReader(); return _t('Leitor de dados: aproxime o mouse de uma curva'); }
     const sc = this.scale;
     Object.assign(this.dot.style, { left: `${pt.px * sc}px`, top: `${pt.py * sc}px`, borderColor: pt.color });
     const z = pt.dz === undefined ? null : fmt(pt.dz);
@@ -452,7 +453,7 @@ export class GraphView {
       Object.assign(legend, { x: (n.x - b.x) / b.w, y: (n.y - b.y) / b.h, font: { ...d.saved!.font, size: n.size } });
       this.draw();
       this.canvas.style.cursor = cornerCursor(d.corner!);
-      this.host.status(`Fonte da legenda: ${localNumber(String(n.size))} px`);
+      this.host.status(_t('Fonte da legenda: {0} px', localNumber(String(n.size))));
     } else if (this.drag?.kind === 'text') {
       const r = this.noteRect(this.drag.id!);
       this.canvas.style.cursor = 'move';
@@ -493,7 +494,7 @@ export class GraphView {
       const gi = this.geoms.findIndex((gg) => inside(gg.box, x, y));
       const g = this.geoms[gi];
       if (this.reader) this.host.status(g ? this.showReader(x, y) : (this.hideReader(), ''));
-      else if (g?.view3d) this.host.status(this.point3d(gi, x, y) || `Arraste para girar   ${viewText(g.view3d)}`);
+      else if (g?.view3d) this.host.status(this.point3d(gi, x, y) || _t('Arraste para girar   {0}', viewText(g.view3d)));
       else if (g) {
         const [dx, dy] = g.fromPx(x, y);
         const z = g.zAt?.(x, y);
@@ -621,6 +622,6 @@ function distance(pts: Float64Array, x: number, y: number): number {
 
 const cornerCursor = (c: Corner) => (c === 'nw' || c === 'se' ? 'nwse-resize' : 'nesw-resize');
 
-const viewText = (v: { azimuth: number; elevation: number }) => `azimute ${Math.round(v.azimuth)}°, elevação ${Math.round(v.elevation)}°`;
+const viewText = (v: { azimuth: number; elevation: number }) => _t('azimute {0}°, elevação {1}°', Math.round(v.azimuth), Math.round(v.elevation));
 
 const fmt = (v: number) => localNumber(Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(4) : Number(v.toPrecision(6)).toString());

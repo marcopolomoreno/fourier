@@ -5,20 +5,21 @@ import { allLayers } from '../plot/model';
 import { keptValues } from './mask';
 import { errFor, newColumn, xFor, type Column, type Project, type Sheet } from './project';
 import { descriptive } from './stats';
+import { _t, variants } from './i18n';
 
 export type ErrorRole = 'yErr' | 'xErr';
 /** Como calcular o erro: % de cada valor, um valor fixo, √|v| (contagens), DP ou erro padrão da coluna. */
 export type ErrorKind = 'percent' | 'constant' | 'sqrt' | 'sd' | 'se';
 
 /** Começo do comentário das colunas criadas aqui: só elas são reescritas num novo cálculo. */
-const GENERATED = 'Barra de erro calculada';
+const GENERATED = _t('Barra de erro calculada');
 
 /** O erro de cada linha (vazio onde não há valor). `sample`: os valores que entram no DP e no EP. */
 export function errorValues(values: ArrayLike<number>, kind: ErrorKind, amount = 0, sample: ArrayLike<number> = values): number[] {
   let fixed = amount;
   if (kind === 'sd' || kind === 'se') {
     const d = descriptive(Array.from(sample));
-    if (d.n < 2) throw new Error('o desvio padrão precisa de pelo menos 2 valores');
+    if (d.n < 2) throw new Error(_t('o desvio padrão precisa de pelo menos 2 valores'));
     fixed = kind === 'sd' ? d.sd : d.se;
   }
   return Array.from(values, (v) => {
@@ -42,12 +43,12 @@ function errorFormula(name: string, kind: ErrorKind, amount: number): string | n
  */
 export function addErrorColumn(p: Project, sheet: Sheet, y: Column, role: ErrorRole, kind: ErrorKind, amount = 0): Column {
   const of = role === 'yErr' ? y : xFor(sheet, y);
-  if (!of && kind !== 'constant') throw new Error('não há coluna X: só o valor constante vale para o número da linha');
+  if (!of && kind !== 'constant') throw new Error(_t('não há coluna X: só o valor constante vale para o número da linha'));
   const base = of ?? y;
   const values = errorValues(base.values, kind, amount, kind === 'sd' || kind === 'se' ? keptValues(base) : base.values);
   const old = errFor(sheet, y, role);
   let col: Column;
-  if (old && old.comment.startsWith(GENERATED)) col = old;
+  if (old && variants('Barra de erro calculada').some((v) => old.comment.startsWith(v))) col = old;
   else {
     col = newColumn(p, sheet, role);
     // depois do erro da outra direção, se houver: as colunas ficam na ordem em que foram criadas
@@ -57,8 +58,8 @@ export function addErrorColumn(p: Project, sheet: Sheet, y: Column, role: ErrorR
   }
   col.values = values;
   col.units = of?.units ?? '';
-  col.longName = `Erro de ${of ? of.longName || of.name : 'Linha'}`;
-  const how = { percent: `${amount}%`, constant: 'valor constante', sqrt: 'raiz do valor', sd: 'desvio padrão', se: 'erro padrão' }[kind];
+  col.longName = _t('Erro de {0}', of ? of.longName || of.name : _t('Linha##row'));
+  const how = { percent: `${amount}%`, constant: _t('valor constante'), sqrt: _t('raiz do valor'), sd: _t('desvio padrão'), se: _t('erro padrão') }[kind];
   col.comment = `${GENERATED}: ${how}`;
   const formula = errorFormula(base.name, kind, amount);
   if (formula) col.formula = formula;

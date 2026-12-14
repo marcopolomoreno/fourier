@@ -9,6 +9,7 @@
  */
 
 import type { MapGrid } from './colormap';
+import { _t } from './i18n';
 
 /** Imagem decodificada: amostras intercaladas (1 canal = cinza, 3 = RGB), linha a linha, de cima. */
 export interface Raster {
@@ -39,7 +40,7 @@ export function imageKind(b: Uint8Array): ImageKind | null {
 
 /** Descompacta zlib (o “deflate” do PNG e do TIFF). */
 export async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === 'undefined') throw new Error('este sistema não descompacta imagens');
+  if (typeof DecompressionStream === 'undefined') throw new Error(_t('este sistema não descompacta imagens'));
   const ds = new DecompressionStream('deflate');
   const writer = ds.writable.getWriter();
   void writer.write(data as BufferSource).catch(() => {});
@@ -54,7 +55,7 @@ export async function inflate(data: Uint8Array): Promise<Uint8Array> {
     }
   } catch {
     // dados truncados: vale o que saiu
-    if (!parts.length) throw new Error('os dados comprimidos da imagem estão danificados');
+    if (!parts.length) throw new Error(_t('os dados comprimidos da imagem estão danificados'));
   }
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
@@ -101,7 +102,7 @@ function paeth(a: number, b: number, c: number): number {
 function unfilter(src: Uint8Array, at: number, rows: number, rowBytes: number, bpp: number): { out: Uint8Array; next: number } {
   const out = new Uint8Array(rows * rowBytes);
   for (let r = 0; r < rows; r++) {
-    if (at >= src.length) throw new Error('a imagem PNG está incompleta');
+    if (at >= src.length) throw new Error(_t('a imagem PNG está incompleta'));
     const type = src[at++];
     const o = r * rowBytes;
     for (let i = 0; i < rowBytes; i++) {
@@ -116,7 +117,7 @@ function unfilter(src: Uint8Array, at: number, rows: number, rowBytes: number, b
         case 2: v = x + b; break;
         case 3: v = x + ((a + b) >> 1); break;
         case 4: v = x + paeth(a, b, c); break;
-        default: throw new Error(`filtro PNG desconhecido (${type})`);
+        default: throw new Error(_t('filtro PNG desconhecido ({0})', type));
       }
       out[o + i] = v & 255;
     }
@@ -135,7 +136,7 @@ function sampleOf(row: Uint8Array, o: number, k: number, bits: number): number {
 
 /** PNG em qualquer profundidade (1–16 bits), paleta e entrelaçamento; o alfa é descartado. */
 export async function decodePng(bytes: Uint8Array): Promise<Raster> {
-  if (imageKind(bytes) !== 'png') throw new Error('não é um arquivo PNG');
+  if (imageKind(bytes) !== 'png') throw new Error(_t('não é um arquivo PNG'));
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let at = 8, w = 0, h = 0, bits = 8, type = 0, interlace = 0;
   let palette: Uint8Array | null = null;
@@ -152,8 +153,8 @@ export async function decodePng(bytes: Uint8Array): Promise<Raster> {
     at += 12 + len;
   }
   const spp = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[type];
-  if (!w || !h || !spp) throw new Error('cabeçalho PNG inválido');
-  if (type === 3 && !palette) throw new Error('PNG de cores indexadas sem paleta');
+  if (!w || !h || !spp) throw new Error(_t('cabeçalho PNG inválido'));
+  if (type === 3 && !palette) throw new Error(_t('PNG de cores indexadas sem paleta'));
   const all = new Uint8Array(idat.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of idat) { all.set(p, o); o += p.length; }
@@ -210,7 +211,7 @@ export function lzwDecode(src: Uint8Array, expected = 0): Uint8Array {
     let entry: Uint8Array;
     if (code < next && table[code]) entry = table[code];
     else if (code === next && prev) { entry = new Uint8Array(prev.length + 1); entry.set(prev); entry[prev.length] = prev[0]; }
-    else throw new Error('dados LZW inválidos no TIFF');
+    else throw new Error(_t('dados LZW inválidos no TIFF'));
     push(entry);
     if (prev && next < 4096) {
       const e = new Uint8Array(prev.length + 1);
@@ -236,13 +237,13 @@ function packBits(src: Uint8Array, expected: number): Uint8Array {
 
 /** TIFF: a primeira imagem do arquivo. Cinza, RGB ou paleta; 1, 8, 16 ou 32 bits (inteiro ou real). */
 export async function decodeTiff(bytes: Uint8Array): Promise<Raster> {
-  if (imageKind(bytes) !== 'tiff') throw new Error('não é um arquivo TIFF');
+  if (imageKind(bytes) !== 'tiff') throw new Error(_t('não é um arquivo TIFF'));
   const le = bytes[0] === 0x49;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u16 = (o: number) => v.getUint16(o, le), u32 = (o: number) => v.getUint32(o, le);
   const SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 };
   const ifd = u32(4);
-  if (ifd + 2 > bytes.length) throw new Error('TIFF inválido');
+  if (ifd + 2 > bytes.length) throw new Error(_t('TIFF inválido'));
   const tags = new Map<number, number[]>();
   const count = u16(ifd);
   for (let e = 0; e < count; e++) {
@@ -268,17 +269,17 @@ export async function decodeTiff(bytes: Uint8Array): Promise<Raster> {
   }
   const one = (t: number, d?: number): number => {
     const x = tags.get(t)?.[0] ?? d;
-    if (x === undefined) throw new Error(`TIFF sem a etiqueta ${t}`);
+    if (x === undefined) throw new Error(_t('TIFF sem a etiqueta {0}', t));
     return x;
   };
   const w = one(256), h = one(257);
   const spp = one(277, 1), bits = one(258, 1), comp = one(259, 1), photo = one(262, 1);
   const planar = one(284, 1), predictor = one(317, 1), fmt = one(339, 1);
-  if (!w || !h) throw new Error('TIFF sem tamanho');
-  if (![1, 8, 16, 32].includes(bits) || (bits === 32 && fmt === 2)) throw new Error(`TIFF de ${bits} bits por amostra ainda não é lido`);
-  if (![0, 1, 2, 3].includes(photo)) throw new Error('TIFF em CMYK, YCbCr ou Lab ainda não é lido');
-  if (![1, 5, 8, 32946, 32773].includes(comp)) throw new Error(`TIFF com compressão ${comp === 7 ? 'JPEG' : comp} ainda não é lido`);
-  if (predictor === 3) throw new Error('TIFF com preditor de ponto flutuante ainda não é lido');
+  if (!w || !h) throw new Error(_t('TIFF sem tamanho'));
+  if (![1, 8, 16, 32].includes(bits) || (bits === 32 && fmt === 2)) throw new Error(_t('TIFF de {0} bits por amostra ainda não é lido', bits));
+  if (![0, 1, 2, 3].includes(photo)) throw new Error(_t('TIFF em CMYK, YCbCr ou Lab ainda não é lido'));
+  if (![1, 5, 8, 32946, 32773].includes(comp)) throw new Error(_t('TIFF com compressão {0} ainda não é lido', comp === 7 ? 'JPEG' : comp));
+  if (predictor === 3) throw new Error(_t('TIFF com preditor de ponto flutuante ainda não é lido'));
   const tiled = tags.has(322);
   const cw = tiled ? one(322) : w, ch = tiled ? one(323) : Math.min(h, one(278, h));
   const offsets = tags.get(tiled ? 324 : 273) ?? [], sizes = tags.get(tiled ? 325 : 279) ?? [];
@@ -288,7 +289,7 @@ export async function decodeTiff(bytes: Uint8Array): Promise<Raster> {
   const used = photo === 2 ? Math.min(3, spp) : 1;
   const data = new Float32Array(w * h * colors);
   const map = photo === 3 ? tags.get(320) : null;
-  if (photo === 3 && (!map || map.length < 3 << bits)) throw new Error('TIFF de paleta sem a tabela de cores');
+  if (photo === 3 && (!map || map.length < 3 << bits)) throw new Error(_t('TIFF de paleta sem a tabela de cores'));
   for (let k = 0; k < offsets.length && k < (planar === 2 ? perPlane * spp : perPlane); k++) {
     const plane = planar === 2 ? Math.floor(k / perPlane) : 0;
     if (planar === 2 && plane >= used) continue;
@@ -348,24 +349,24 @@ export async function decodeImage(bytes: Uint8Array): Promise<Raster | null> {
 /** Paletas de falsa cor que se sabe desfazer: as cores de baixo para cima, em passos iguais. */
 export const FALSE_COLOR: Record<string, { label: string; stops: [number, number, number][] }> = {
   beam: {
-    label: 'Câmera de feixe (preto → azul → verde → amarelo → vermelho → rosa)',
+    label: _t('Câmera de feixe (preto → azul → verde → amarelo → vermelho → rosa)'),
     stops: [[0, 0, 0], [20, 0, 50], [10, 0, 110], [0, 0, 160], [0, 50, 200], [0, 125, 240], [0, 240, 250], [0, 255, 130],
       [0, 255, 0], [130, 255, 0], [255, 240, 0], [255, 125, 0], [255, 0, 0], [255, 0, 140]],
   },
   jet: {
-    label: 'Jet (azul-escuro → ciano → amarelo → vermelho-escuro)',
+    label: _t('Jet (azul-escuro → ciano → amarelo → vermelho-escuro)'),
     stops: [[0, 0, 128], [0, 0, 255], [0, 128, 255], [0, 255, 255], [128, 255, 128], [255, 255, 0], [255, 128, 0], [255, 0, 0], [128, 0, 0]],
   },
   rainbow: {
-    label: 'Arco-íris (azul → verde → vermelho)',
+    label: _t('Arco-íris (azul → verde → vermelho)'),
     stops: [[0, 0, 255], [0, 255, 255], [0, 255, 0], [255, 255, 0], [255, 0, 0]],
   },
   hot: {
-    label: 'Calor (preto → vermelho → amarelo → branco)',
+    label: _t('Calor (preto → vermelho → amarelo → branco)'),
     stops: [[0, 0, 0], [255, 0, 0], [255, 255, 0], [255, 255, 255]],
   },
   viridis: {
-    label: 'Viridis (roxo → amarelo)',
+    label: _t('Viridis (roxo → amarelo)'),
     stops: [[68, 1, 84], [72, 40, 120], [62, 73, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [110, 206, 88], [181, 222, 43], [253, 231, 37]],
   },
 };

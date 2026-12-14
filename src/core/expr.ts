@@ -6,6 +6,7 @@
  * funções (`sin(x)`, `atan2(y, x)`), constantes `pi`, e variáveis (qualquer outro nome).
  */
 import { voigtProfile } from './special';
+import { _t } from './i18n';
 
 export class ExprError extends Error {}
 
@@ -52,7 +53,7 @@ function tokenize(src: string): Token[] {
     if ('+-*/^(),'.includes(c)) { out.push({ t: 'op', v: c, pos: i }); i++; continue; }
     if (c === '×' || c === '·') { out.push({ t: 'op', v: '*', pos: i }); i++; continue; }
     if (c === '−') { out.push({ t: 'op', v: '-', pos: i }); i++; continue; }
-    throw new ExprError(`caractere inesperado "${c}" na posição ${i + 1}`);
+    throw new ExprError(_t('caractere inesperado "{0}" na posição {1}', c, i + 1));
   }
   out.push({ t: 'end', v: '', pos: src.length });
   return out;
@@ -65,12 +66,12 @@ class Parser {
   private next() { return this.toks[this.i++]; }
   private expect(v: string) {
     const t = this.next();
-    if (t.v !== v) throw new ExprError(t.t === 'end' ? `falta "${v}" no fim` : `esperava "${v}" na posição ${t.pos + 1}`);
+    if (t.v !== v) throw new ExprError(t.t === 'end' ? _t('falta "{0}" no fim', v) : _t('esperava "{0}" na posição {1}', v, t.pos + 1));
   }
   parse(): Node {
     const n = this.expr();
     const t = this.peek();
-    if (t.t !== 'end') throw new ExprError(`"${t.v}" inesperado na posição ${t.pos + 1}`);
+    if (t.t !== 'end') throw new ExprError(_t('"{0}" inesperado na posição {1}', t.v, t.pos + 1));
     return n;
   }
   private expr(): Node {
@@ -123,18 +124,18 @@ class Parser {
         this.expect(')');
         const name = t.v.toLowerCase();
         const fn = FUNCS[name];
-        if (!fn) throw new ExprError(`função desconhecida: ${t.v}`);
+        if (!fn) throw new ExprError(_t('função desconhecida: {0}', t.v));
         const [lo, hi] = typeof fn.n === 'number' ? [fn.n, fn.n] : fn.n;
         if (args.length < lo || args.length > hi) {
-          const comma = hi === 1 && args.length > 1 ? ' (nas fórmulas, o separador decimal é o ponto: 0.5)' : '';
-          throw new ExprError(`${name} pede ${lo === hi ? lo : `de ${lo} a ${hi}`} argumento(s)${comma}`);
+          const comma = hi === 1 && args.length > 1 ? _t(' (nas fórmulas, o separador decimal é o ponto: 0.5)') : '';
+          throw new ExprError(_t('{0} pede {1} argumento(s){2}', name, lo === hi ? lo : _t('de {0} a {1}', lo, hi), comma));
         }
         return { k: 'call', name, args };
       }
       return { k: 'var', name: t.v };
     }
     if (t.v === '(') { const e = this.expr(); this.expect(')'); return e; }
-    throw new ExprError(t.t === 'end' ? 'expressão incompleta' : `"${t.v}" inesperado na posição ${t.pos + 1}`);
+    throw new ExprError(t.t === 'end' ? _t('expressão incompleta') : _t('"{0}" inesperado na posição {1}', t.v, t.pos + 1));
   }
 }
 
@@ -160,7 +161,7 @@ export interface Compiled {
 }
 
 export function compile(src: string): Compiled {
-  if (!src.trim()) throw new ExprError('expressão vazia');
+  if (!src.trim()) throw new ExprError(_t('expressão vazia'));
   const ast = new Parser(tokenize(src)).parse();
   const vars: string[] = [];
   const visit = (n: Node) => {

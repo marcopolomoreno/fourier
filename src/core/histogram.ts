@@ -11,14 +11,16 @@ import type { FitResult } from './fit/result';
 import { keptValues } from './mask';
 import { findItem, type Column, type GraphItem, type Project, type Sheet } from './project';
 import { binsByWidth, histogram } from './stats';
+import { _t, variants } from './i18n';
 
 export type HistNorm = 'count' | 'fraction' | 'density';
-export const HIST_Y: Record<HistNorm, string> = { count: 'Contagem', fraction: 'Fração', density: 'Densidade de probabilidade' };
-export const HIST_X = 'Centro do intervalo';
-export const HIST_N = 'Contagem';
+const HIST_Y_KEYS: Record<HistNorm, string> = { count: 'Contagem', fraction: 'Fração', density: 'Densidade de probabilidade' };
+export const HIST_Y: Record<HistNorm, string> = { count: _t('Contagem'), fraction: _t('Fração'), density: _t('Densidade de probabilidade') };
+export const HIST_X = _t('Centro do intervalo');
+export const HIST_N = _t('Contagem');
 /** Começo da nota do relatório do ajuste: é por ele que se reconhece o de um histograma antigo. */
-export const HIST_FIT_NOTE = 'Ajuste às alturas das';
-export const HIST_FIT_SERIES = 'Ajuste: Gaussiana';
+export const HIST_FIT_NOTE = _t('Ajuste às alturas das');
+export const HIST_FIT_SERIES = _t('Ajuste: Gaussiana');
 
 /** Como os intervalos foram pedidos; null = automático. Só um de `bins` e `width` é usado. */
 export interface HistSettings { bins: number | null; width: number | null; from: number | null; to: number | null; norm: HistNorm }
@@ -54,7 +56,7 @@ export function computeHistogram(values: ArrayLike<number>, s: HistSettings): Hi
     let min = Infinity, max = -Infinity;
     for (const x of data) { min = Math.min(min, x); max = Math.max(max, x); }
     const lo = s.from ?? min, hi = s.to ?? max;
-    if (data.length && lo > hi) throw new Error('não há faixa entre o começo e o fim dos intervalos');
+    if (data.length && lo > hi) throw new Error(_t('não há faixa entre o começo e o fim dos intervalos'));
     h = histogram(data, s.bins ?? undefined, lo < hi ? [lo, hi] : undefined);
   }
   const k = s.norm === 'fraction' ? 1 / data.length : s.norm === 'density' ? 1 / (data.length * h.binWidth) : 1;
@@ -78,14 +80,16 @@ const tidy = (v: number) => Number(v.toPrecision(12));
 /** Reconstrói um histograma feito antes de se guardarem as escolhas, a partir da própria planilha. */
 function recognize(p: Project, sheet: Sheet): HistInfo | null {
   const [x, y, c] = sheet.columns;
-  if (!c || x.longName !== HIST_X || c.longName !== HIST_N) return null;
-  const norm = (Object.keys(HIST_Y) as HistNorm[]).find((k) => HIST_Y[k] === y.longName);
+  // o projeto pode ter sido salvo com o app no outro idioma: os nomes valem nos dois
+  const is = (name: string, key: string) => variants(key).includes(name);
+  if (!c || !is(x.longName, 'Centro do intervalo') || !is(c.longName, 'Contagem')) return null;
+  const norm = (Object.keys(HIST_Y) as HistNorm[]).find((k) => is(y.longName, HIST_Y_KEYS[k]));
   const source = p.items.find((i): i is Sheet => i.kind === 'sheet' && i.id === sheet.source);
   if (!norm || !source) return null;
   const centers = x.values.filter(Number.isFinite), n = centers.length;
   if (n < 2) return null; // com um intervalo só não se sabe a largura
   const candidates = source.columns.filter(isNumeric);
-  const named = (col: Column) => sheet.name.startsWith(`Histograma ${col.longName || col.name}`);
+  const named = (col: Column) => variants('Histograma {0}', col.longName || col.name).some((v) => sheet.name.startsWith(v));
   const w = (centers[n - 1] - centers[0]) / (n - 1);
   const from = tidy(centers[0] - w / 2), to = tidy(centers[n - 1] + w / 2);
   const gives = (col: Column) => {
@@ -114,8 +118,8 @@ function oldFit(p: Project, sheet: Sheet): Pick<HistInfo, 'fitSeries' | 'fitRepo
     if (it.kind !== 'graph') continue;
     for (const l of it.graph.layers) {
       if (!l.series.some((s) => s.ref?.sheet === sheet.id)) continue;
-      const curve = l.series.find((s) => s.data && s.name === HIST_FIT_SERIES);
-      const report = p.items.find((r) => r.kind === 'report' && r.source === it.id && r.notes.some((t) => t.startsWith(HIST_FIT_NOTE)));
+      const curve = l.series.find((s) => s.data && variants('Ajuste: Gaussiana').includes(s.name));
+      const report = p.items.find((r) => r.kind === 'report' && r.source === it.id && r.notes.some((note) => variants('Ajuste às alturas das').some((v) => note.startsWith(v))));
       if (curve || report) return { ...(curve ? { fitSeries: curve.id } : {}), ...(report ? { fitReport: report.id } : {}) };
     }
   }
@@ -218,7 +222,7 @@ export function recalculateHistograms(p: Project, notes: HistNotes, forced?: Rea
     const force = !!forced?.has(sheet);
     if (forced ? !force : info.auto === false) continue;
     const src = sourceData(p, info);
-    const now = src ? dataSignature(src.data) : 'sem dados';
+    const now = src ? dataSignature(src.data) : _t('sem dados');
     if (!force && !isHistogramStale(p, sheet)) {
       // os dados voltaram a ser os do último cálculo (ou nunca mudaram): vale o que está lá
       info.signature = now;
@@ -228,7 +232,7 @@ export function recalculateHistograms(p: Project, notes: HistNotes, forced?: Rea
     }
     if (!force && now === info.failed) continue;
     try {
-      if (!src) throw new Error('os dados de origem foram apagados');
+      if (!src) throw new Error(_t('os dados de origem foram apagados'));
       redo(p, sheet, src.column, src.data, notes);
       info.signature = now;
       delete info.error;
