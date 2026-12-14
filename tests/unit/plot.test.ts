@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { histogram } from '../../src/core/stats';
 import { addPanel, allLayers, isInset, newInset, newTextNote, BAND_LABEL, cellOf, newBand, pruneBands, defaultSeries, fontSizes, lighten, newAxis, newGraph, newLayer, panelLabel, panelSpec, usesX2, usesY2, xOwner, type Graph } from '../../src/plot/model';
 import { baseFont, encodeRuns, parseColor, PdfPainter } from '../../src/plot/pdf';
+import { cssFont, fallbackFonts } from '../../src/plot/painter';
 import { axisRange, bandEdges, labelAnchor, noteLayout, renderGraph, type Resolver } from '../../src/plot/render';
 import { parseProject, serialize } from '../../src/core/fpj';
 import { newProject } from '../../src/core/project';
@@ -867,5 +868,14 @@ describe('clique nas barras', () => {
   test('sem barras não há retângulos', () => {
     const [geo] = renderGraph(lineGraph(), new SvgPainter(480, 360), resolve);
     expect(geo.seriesBars).toBeUndefined();
+  });
+});
+
+describe('fontes de reserva', () => {
+  test('a substituta é do mesmo tipo da fonte pedida', () => {
+    for (const f of ['Georgia', 'Palatino', 'Times New Roman']) expect(fallbackFonts(f), f).toMatch(/, serif$/);
+    expect(fallbackFonts('Courier New')).toMatch(/, monospace$/);
+    for (const f of ['Arial', 'Helvetica', 'Verdana']) expect(fallbackFonts(f), f).toMatch(/, sans-serif$/);
+    expect(cssFont({ family: 'Georgia', size: 12 })).toBe("12px Georgia, 'Times New Roman', Times, serif");
   });
 });

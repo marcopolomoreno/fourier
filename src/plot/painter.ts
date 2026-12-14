@@ -37,9 +37,16 @@ export interface Painter {
   unclip(): void;
 }
 
+/** Se a fonte pedida não existe (no Linux, a Georgia), a substituta é do mesmo tipo. */
+export function fallbackFonts(family: string): string {
+  if (/courier|mono/i.test(family)) return 'Courier, monospace';
+  if (/georgia|times|palatino|cambria|garamond/i.test(family)) return "'Times New Roman', Times, serif";
+  return 'Helvetica, Arial, sans-serif';
+}
+
 export function cssFont(f: Font): string {
   const fam = /[\s,]/.test(f.family) && !/["']/.test(f.family) && !f.family.includes(',') ? `"${f.family}"` : f.family;
-  return `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${f.size}px ${fam}, Helvetica, Arial, sans-serif`;
+  return `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${f.size}px ${fam}, ${fallbackFonts(f.family)}`;
 }
 
 let measureCtx: CanvasRenderingContext2D | null | undefined;

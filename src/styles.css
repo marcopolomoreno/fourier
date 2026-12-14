@@ -17,7 +17,7 @@ html, body { height: 100%; margin: 0; }
 body {
   display: flex; flex-direction: column; overflow: hidden;
   background: #fff; color: var(--text);
-  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Ubuntu, sans-serif;
   -webkit-user-select: none; user-select: none;
 }
 [hidden] { display: none !important; }

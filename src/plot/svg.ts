@@ -1,5 +1,5 @@
 /** Painter que gera SVG (exportação vetorial). */
-import { measureText, type Font, type IndexedImage, type Painter, type Stroke } from './painter';
+import { fallbackFonts, measureText, type Font, type IndexedImage, type Painter, type Stroke } from './painter';
 import { base64, encodePng } from './png';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -59,7 +59,7 @@ export class SvgPainter implements Painter {
 
   text(s: string, x: number, y: number, font: Font, color: string): void {
     const style = `${font.italic ? ' font-style="italic"' : ''}${font.bold ? ' font-weight="bold"' : ''}`;
-    this.out.push(`<text x="${num(x)}" y="${num(y)}" font-family="${esc(font.family)}, Helvetica, Arial, sans-serif" font-size="${num(font.size)}" fill="${color}"${style} xml:space="preserve">${esc(s)}</text>`);
+    this.out.push(`<text x="${num(x)}" y="${num(y)}" font-family="${esc(font.family)}, ${fallbackFonts(font.family)}" font-size="${num(font.size)}" fill="${color}"${style} xml:space="preserve">${esc(s)}</text>`);
   }
 
   push(tx: number, ty: number, rot = 0): void {
