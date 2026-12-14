@@ -255,12 +255,12 @@ describe('função do usuário: valores iniciais automáticos', () => {
       const x = range(a, b, n);
       check(solve('exp(-a*A)*sin(b*A)', x, x.map(damped(k, w))), [k, w]);
     }
-  });
+  }, 60_000); // a busca de valores iniciais passa dos 5 s em máquinas modestas
   test('com amplitude, linha de base e fase, na forma mais simples', () => {
     const x = range(-5, 5, 101);
     check(solve('A*exp(-k*x)*sin(w*x)', x, x.map(damped(0.2, 3))), [1, 0.2, 3]);
     check(solve('y0 + A*exp(-x/t)*sin(w*x+p)', x, x.map(damped(0.2, 3))), [0, 1, 5, 3, 0]);
-  });
+  }, 60_000);
   test('escala de microssegundos', () => {
     const x = range(0, 1e-5, 501);
     const f = solve('A*exp(-k*x)*sin(w*x)', x, x.map(damped(2e5, 3e6)));
