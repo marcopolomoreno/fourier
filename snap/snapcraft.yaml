@@ -27,11 +27,6 @@ contact: https://github.com/marcopolomoreno/fourier/issues
 grade: stable
 confinement: strict
 
-layout:
-  # o WebKit procura os processos auxiliares neste caminho fixo
-  /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1:
-    bind: $SNAP/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1
-
 apps:
   # atalho do menu e ícone: snap/gui/
   fourier:
@@ -59,8 +54,8 @@ parts:
       - libssl-dev
       - librsvg2-dev
       - dpkg
-    stage-packages:
-      - libwebkit2gtk-4.1-0
+    # sem stage-packages: o WebKit (e o layout dos processos dele) vem da extensão gnome, no snap
+    # gnome-42-2204, que o atualiza
     override-build: |
       set -eux
       rustup default stable
