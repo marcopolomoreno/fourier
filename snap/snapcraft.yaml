@@ -1,0 +1,69 @@
+# Pacote da Snap Store. Gerar, na raiz do projeto, num Linux: snapcraft
+# Base no guia do Tauri (https://v2.tauri.app/distribute/snapcraft/).
+name: fourier
+title: Fourier
+base: core22
+# a mesma do tauri.conf.json
+version: '1.0.0'
+summary: Scientific data analysis and graphing, in English and Portuguese
+description: |
+  Fourier is a desktop app for scientific data analysis and graphing, in the style of the classic
+  laboratory programs. It works offline, in English or Portuguese.
+
+  - Worksheets with X, Y and error columns, and column formulas
+  - Publication-quality graphs, exported as PNG, SVG or PDF
+  - Linear and nonlinear curve fitting with residuals
+  - Statistics, histograms and FFT
+  - Color maps and 3D trajectories
+  - Imports .txt and .csv data
+
+  Fourier é um programa de análise de dados e gráficos científicos, em português ou inglês.
+license: GPL-3.0-or-later
+icon: snap/gui/fourier.png
+website: https://github.com/marcopolomoreno/fourier
+source-code: https://github.com/marcopolomoreno/fourier
+issues: https://github.com/marcopolomoreno/fourier/issues
+contact: https://github.com/marcopolomoreno/fourier/issues
+grade: stable
+confinement: strict
+
+layout:
+  # o WebKit procura os processos auxiliares neste caminho fixo
+  /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1:
+    bind: $SNAP/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1
+
+apps:
+  # atalho do menu e ícone: snap/gui/
+  fourier:
+    command: usr/bin/fourier
+    extensions: [gnome]
+    plugs:
+      - home
+      # pen drive: não conecta sozinho (sudo snap connect fourier:removable-media)
+      - removable-media
+
+parts:
+  fourier:
+    plugin: nil
+    source: .
+    build-snaps:
+      - node/22/stable
+      - rustup/latest/stable
+    build-packages:
+      - libwebkit2gtk-4.1-dev
+      - build-essential
+      - curl
+      - wget
+      - file
+      - libxdo-dev
+      - libssl-dev
+      - librsvg2-dev
+      - dpkg
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+    override-build: |
+      set -eux
+      rustup default stable
+      npm ci
+      npm run tauri build -- --bundles deb
+      dpkg -x src-tauri/target/release/bundle/deb/*.deb "$CRAFT_PART_INSTALL/"

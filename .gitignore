@@ -8,3 +8,6 @@ src-tauri/gen/schemas/
 
 # artigos do usuário (PDFs, só para referência local)
 artigos/
+
+# pacotes snap gerados
+*.snap

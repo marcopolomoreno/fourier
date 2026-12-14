@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Fourier
+GenericName=Scientific graphing
+GenericName[pt_BR]=Gráficos científicos
+Comment=Scientific data analysis and graphing
+Comment[pt_BR]=Análise de dados e gráficos científicos
+Exec=fourier %F
+Icon=${SNAP}/meta/gui/fourier.png
+Terminal=false
+Categories=Education;Science;DataVisualization;
+MimeType=application/x-fourier-project;
+StartupWMClass=fourier
