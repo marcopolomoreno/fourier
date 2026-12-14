@@ -9,20 +9,24 @@ import { _t } from './core/i18n';
 
 export const inTauri = isTauri();
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const isLinux = !isMac && /Linux/.test(navigator.platform);
 export const APP_NAME = 'Fourier';
 export const WHERE: Where = { mac: isMac, browser: !inTauri };
 /** Um atalho como aparece escrito neste sistema. */
 export const shortcut = (accel: string) => shortcutText(accel, WHERE);
 
+/** No Linux o diálogo diferencia maiúsculas: sem as duas formas, `DADOS.TXT` não aparece. */
+const anyCase = (extensions: string[]) => (isLinux ? [...extensions, ...extensions.map((e) => e.toUpperCase())] : extensions);
+
 // no macOS o diálogo junta as extensões de todos os filtros e apaga o resto ("*" não libera nada)
-const PROJECT_FILTER = [{ name: _t('Projeto do Fourier'), extensions: ['fpj'] }];
-const FOREIGN_FILTER = [{ name: _t('Projeto de outro programa de análise de dados (.opj, .opju)'), extensions: ['opj', 'opju'] }];
+const PROJECT_FILTER = [{ name: _t('Projeto do Fourier'), extensions: anyCase(['fpj']) }];
+const FOREIGN_FILTER = [{ name: _t('Projeto de outro programa de análise de dados (.opj, .opju)'), extensions: anyCase(['opj', 'opju']) }];
 const OPEN_FILTER = [...PROJECT_FILTER, ...FOREIGN_FILTER];
 // Importar aceita também projetos. No macOS vai sem filtro, para dados com qualquer extensão
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'webp'];
-const IMAGE_FILTER = [{ name: _t('Imagem (.png, .jpg, .tif, .bmp)'), extensions: IMAGE_EXT }];
+const IMAGE_FILTER = [{ name: _t('Imagem (.png, .jpg, .tif, .bmp)'), extensions: anyCase(IMAGE_EXT) }];
 const DATA_FILTER = isMac ? [] : [
-  { name: _t('Dados em colunas (.txt, .csv, .dat)'), extensions: ['txt', 'csv', 'dat', 'tsv', 'prn', 'asc'] },
+  { name: _t('Dados em colunas (.txt, .csv, .dat)'), extensions: anyCase(['txt', 'csv', 'dat', 'tsv', 'prn', 'asc']) },
   ...IMAGE_FILTER,
   ...PROJECT_FILTER,
   ...FOREIGN_FILTER,
@@ -142,7 +146,7 @@ export async function pickExport(defaultPath: string, ext: 'png' | 'svg' | 'pdf'
 // ---------------------------------------------------------------- modelos de gráfico
 
 const TEMPLATES_KEY = 'fourier.templates';
-const TEMPLATE_FILTER = [{ name: _t('Modelo de gráfico do Fourier'), extensions: ['fpt'] }];
+const TEMPLATE_FILTER = [{ name: _t('Modelo de gráfico do Fourier'), extensions: anyCase(['fpt']) }];
 
 /** O texto da biblioteca de modelos do usuário (na pasta de dados do app); null se ainda não há. */
 export async function readTemplateStore(): Promise<string | null> {

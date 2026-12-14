@@ -3433,7 +3433,7 @@ export class App {
 
   /**
    * Copia o gráfico ativo. No Mac vai em PDF (vetor: o Word, o PowerPoint e o Keynote colam sem
-   * perder resolução) e em PNG; no Windows e no navegador, só em PNG.
+   * perder resolução) e em PNG; no Windows, em EMF e PNG; no Linux e no navegador, só em PNG.
    */
   async copyGraphImage(): Promise<void> {
     const gi = this.graphItem;
