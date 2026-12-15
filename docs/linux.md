@@ -38,6 +38,22 @@ O que é só do Linux está em `src-tauri/tauri.linux.conf.json` (o Tauri o junt
 - O AppImage leva as bibliotecas junto (cerca de 88 MB). Precisa de `chmod +x` e do `libfuse2`. Ele
   não registra o `.fpj` sozinho.
 
+### Para distribuir fora da loja (GitHub)
+
+Copiar os dois pacotes para `dist-linux/` (fora do git) com a soma de verificação, e anexá-los a uma
+versão no GitHub:
+
+```bash
+mkdir -p dist-linux && cp src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage dist-linux/
+(cd dist-linux && sha256sum *.deb *.AppImage > SHA256SUMS)
+```
+
+- Gerar numa máquina com o sistema mais antigo que se quer atender: os pacotes pedem pelo menos o
+  Ubuntu 22.04 / Mint 21 / Debian 12 (glibc 2.35).
+- O `.deb` é o que faz o duplo clique em `.fpj` funcionar sem passo extra. O AppImage serve a outras
+  distribuições e a quem não tem permissão de administrador, mas não registra o tipo de arquivo.
+- Nenhum dos dois se atualiza sozinho. Só há pacotes `amd64`.
+
 ## Diferenças no Linux
 
 | Assunto | Como é |
@@ -109,8 +125,21 @@ Pontos de atenção:
 
 - `scripts/snap.sh` constrói a partir de uma cópia limpa: o `source: .` do `snapcraft` levaria
   junto `node_modules` e `src-tauri/target` (vários GB).
-- Um snap não pode registrar tipos de arquivo no sistema. Só com o snap, o duplo clique num `.fpj`
-  pode não abrir o Fourier.
+- **Duplo clique num `.fpj`.** Um snap não consegue registrar tipos de arquivo no sistema
+  ([pedido aberto no snapd](https://bugs.launchpad.net/snapd/+bug/1849094)). Confirmado em
+  2026-12-15 num Ubuntu só com o snap: o `.fpj` abre no editor de texto, porque o sistema não sabe
+  que é um projeto do Fourier. O `.deb` registra o tipo e funciona. Quem instalou o snap resolve
+  uma vez, por usuário:
+
+  ```bash
+  mkdir -p ~/.local/share/mime/packages
+  cp /snap/fourier/current/usr/share/mime/packages/com.marcopolomoreno.fourier.xml ~/.local/share/mime/packages/
+  update-mime-database ~/.local/share/mime
+  ```
+
+  Tornar isso automático exigiria que o snap escrevesse em `~/.local/share/mime` (interface
+  `personal-files`, que só a loja aprova, a pedido no fórum) e deixaria o arquivo para trás ao
+  desinstalar. Não foi feito.
 
 ### Publicar uma versão nova
 

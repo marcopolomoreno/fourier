@@ -11,3 +11,4 @@ artigos/
 
 # pacotes snap gerados
 *.snap
+dist-linux/
