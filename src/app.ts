@@ -47,7 +47,7 @@ import { errorsOf, relinkErrors } from './core/errorbars';
 import { imageKind } from './core/image';
 import { familyOptions, fontFields, fontFrom, fontProblem } from './ui/fontfields';
 import { chooseDecimal, chooseLang, chosenDecimal, chosenLang, resetPrefs, type Decimal } from './ui/prefs';
-import { Grid, formatValue } from './ui/grid';
+import { Grid, formatValue, type GridView } from './ui/grid';
 import { MatrixView } from './ui/matrixview';
 import { NoteView } from './ui/noteview';
 import { GraphBar } from './ui/graphbar';
@@ -292,6 +292,16 @@ export class App {
     };
   }
 
+  /** Rolagem e seleção das planilhas fora da tela (trocar de aba não perde o lugar; não vai no arquivo). */
+  private sheetViews = new Map<string, GridView>();
+
+  private sheetGrid(id: string, el: HTMLElement): Grid {
+    const grid = new Grid(el, this.gridHost());
+    const view = this.sheetViews.get(id);
+    if (view) grid.restoreView(view);
+    return grid;
+  }
+
   private openWindow(id: string, at?: WindowState): void {
     const it = findItem(this.project, id);
     if (!it || this.workspace.has(id)) return;
@@ -309,7 +319,7 @@ export class App {
       const tabs = document.createElement('div');
       tabs.className = 'sheet-tabs';
       body.append(gridEl, tabs);
-      this.views.set(id, { kind: 'sheet', grid: new Grid(gridEl, this.gridHost()), tabs });
+      this.views.set(id, { kind: 'sheet', grid: this.sheetGrid(id, gridEl), tabs });
     }
     else if (it.kind === 'graph') {
       this.views.set(id, {
@@ -431,7 +441,11 @@ export class App {
   /** Tira a janela e solta a vista dela (o item continua no projeto). */
   private dropWindow(id: string): void {
     const v = this.views.get(id);
-    if (v?.kind === 'sheet') v.grid.dispose();
+    if (v?.kind === 'sheet') {
+      // a rolagem só se lê com a janela ainda na tela
+      this.sheetViews.set(id, v.grid.viewState());
+      v.grid.dispose();
+    }
     else if (v?.kind === 'graph' || v?.kind === 'matrix') v.view.dispose();
     this.views.delete(id);
     this.workspace.close(id);
@@ -451,7 +465,7 @@ export class App {
   closeAllWindows(forget = false): void {
     closeDialog();
     for (const id of this.workspace.ids()) this.dropWindow(id);
-    if (forget) this.workspace.closeAll(true);
+    if (forget) { this.workspace.closeAll(true); this.sheetViews.clear(); }
     this.current = null;
     this.updateChrome();
   }

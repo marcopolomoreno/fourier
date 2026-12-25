@@ -1,7 +1,7 @@
 /**
  * Planilha: colunas com cabeçalhos (nome curto e papel, nome longo, unidade, fórmula e, se não
- * desligados, minigráficos), linhas virtualizadas (só as visíveis existem no DOM), seleção, edição, copiar e
- * colar (TSV, como o Excel; aceita vírgula decimal).
+ * desligados, minigráficos), linhas virtualizadas (só as visíveis existem no DOM), seleção (colunas
+ * salteadas com Ctrl/⌘+clique), edição, copiar e colar (TSV, como o Excel; aceita vírgula decimal).
  */
 import { parseNumber } from '../core/importer';
 import { maskCells } from '../core/mask';
@@ -10,6 +10,9 @@ import { localNumber } from './prefs';
 import { cell, evaluateFormula, newColumn, ROLE_LABEL, rowCount, showsSparklines, xFor, type Column, type Project, type Sheet } from '../core/project';
 import { sparkline, type Sparkline } from '../plot/sparkline';
 import { _t } from '../core/i18n';
+import { isMac } from '../platform';
+import { copiedHeads, rememberCopy } from './colclip';
+import { columnList, toggleColumn } from './colselect';
 
 export interface GridHost {
   project(): Project;
@@ -48,7 +51,11 @@ interface Spark { shape: Sparkline; against: string }
 
 /** Seleção: retângulo de células; `cols`/`rows` = colunas ou linhas inteiras. */
 /** `none`: nada selecionado (depois de clicar fora); r/c guardam só onde o teclado retoma. */
-export interface Selection { r0: number; c0: number; r1: number; c1: number; cols?: boolean; rows?: boolean; none?: boolean }
+/** `more`: colunas inteiras somadas com Ctrl/⌘+clique, além da faixa c0..c1 (só com `cols`). */
+export interface Selection { r0: number; c0: number; r1: number; c1: number; cols?: boolean; rows?: boolean; none?: boolean; more?: number[] }
+
+/** Onde a planilha estava (rolagem e seleção), para voltar igual quando a aba é reaberta. */
+export interface GridView { top: number; left: number; sel: Selection; anchor: { r: number; c: number } }
 
 export function formatValue(v: number, format?: NumberFormat): string {
   if (!Number.isFinite(v)) return Number.isNaN(v) ? '' : v > 0 ? '∞' : '−∞';
@@ -72,6 +79,7 @@ export class Grid {
   sheet: Sheet | null = null;
   sel: Selection = { r0: 0, c0: 0, r1: 0, c1: 0 };
   private anchor = { r: 0, c: 0 };
+  private pending: GridView | null = null;
   /** Célula do cabeçalho escolhida (nome longo, unidade ou fórmula), em vez de uma célula de dados. */
   private headCell: { key: HeadField; c: number } | null = null;
   /** Minigráficos já calculados; esquecidos quando o app avisa que o projeto mudou (`setSheet`). */
@@ -125,17 +133,32 @@ export class Grid {
   }
 
   setSheet(sheet: Sheet | null): void {
-    if (sheet !== this.sheet) {
-      this.sheet = sheet;
-      this.sel = { r0: 0, c0: 0, r1: 0, c1: 0 };
-      this.anchor = { r: 0, c: 0 };
+    // a mesma planilha em outro objeto (desfazer e refazer) mantém a rolagem e a seleção
+    const other = sheet?.id !== this.sheet?.id;
+    this.sheet = sheet;
+    const back = other ? this.pending : null;
+    if (other) {
+      this.pending = null;
+      this.sel = back ? { ...back.sel } : { r0: 0, c0: 0, r1: 0, c1: 0 };
+      this.anchor = back ? { ...back.anchor } : { r: 0, c: 0 };
       this.headCell = null;
-      this.scroller.scrollTop = 0;
-      this.scroller.scrollLeft = 0;
     }
     this.sparks.clear();
     this.render();
+    if (other) {
+      // só depois de desenhar: antes disso não há largura nem altura para rolar
+      this.scroller.scrollTop = back?.top ?? 0;
+      this.scroller.scrollLeft = back?.left ?? 0;
+      this.renderVisible();
+    }
   }
+
+  viewState(): GridView {
+    return { top: this.scroller.scrollTop, left: this.scroller.scrollLeft, sel: { ...this.sel }, anchor: { ...this.anchor } };
+  }
+
+  /** Vale no próximo `setSheet` (a planilha recém-aberta numa janela). */
+  restoreView(view: GridView): void { this.pending = view; }
 
   focus(): void { this.root.focus({ preventScroll: true }); }
 
@@ -299,18 +322,26 @@ export class Grid {
   private inSel(r: number, c: number): boolean {
     if (this.sel.none) return false;
     const n = this.norm();
-    if (this.sel.cols) return c >= n.c0 && c <= n.c1;
+    if (this.sel.cols) return this.colSelected(c);
     if (this.sel.rows) return r >= n.r0 && r <= n.r1;
     return r >= n.r0 && r <= n.r1 && c >= n.c0 && c <= n.c1;
   }
-  private colSelected(c: number): boolean { if (this.sel.none) return false; const n = this.norm(); return !!this.sel.cols && c >= n.c0 && c <= n.c1; }
+  private colSelected(c: number): boolean {
+    if (this.sel.none || !this.sel.cols) return false;
+    const n = this.norm();
+    return (c >= n.c0 && c <= n.c1) || !!this.sel.more?.includes(c);
+  }
   private rowSelected(r: number): boolean { if (this.sel.none) return false; const n = this.norm(); return !!this.sel.rows && r >= n.r0 && r <= n.r1; }
+
+  /** Índices das colunas da seleção, em ordem (podem ser salteados). */
+  private colIndices(): number[] {
+    return columnList(this.sel.cols ? this.sel : { c0: this.sel.c0, c1: this.sel.c1 }, this.sheet?.columns.length ?? 0);
+  }
 
   /** Colunas selecionadas (inteiras, ou as tocadas pela seleção de células). */
   selectedColumns(): Column[] {
     if (!this.sheet || this.sel.none) return [];
-    const n = this.norm();
-    return this.sheet.columns.slice(n.c0, n.c1 + 1);
+    return this.colIndices().map((c) => this.sheet!.columns[c]);
   }
 
   /** Células selecionadas: as colunas e as linhas (colunas inteiras valem para todas as linhas com dados); null sem seleção. */
@@ -318,7 +349,7 @@ export class Grid {
     if (!this.sheet || this.sel.none) return null;
     const n = this.norm();
     const [r0, r1] = this.sel.cols ? [0, Math.max(0, this.nrows - 1)] : [n.r0, n.r1];
-    return { cols: this.sheet.columns.slice(n.c0, n.c1 + 1), r0, r1 };
+    return { cols: this.colIndices().map((c) => this.sheet!.columns[c]), r0, r1 };
   }
 
   /** Faixa de linhas selecionada, ou null se forem colunas inteiras. */
@@ -389,7 +420,7 @@ export class Grid {
     this.headCell = null;
     c = Math.max(0, Math.min(this.sheet.columns.length - 1, c));
     r = Math.max(0, r);
-    if (extend) { this.sel = { ...this.sel, r1: r, c1: c, cols: false, rows: false }; }
+    if (extend) { this.sel = { ...this.sel, r1: r, c1: c, cols: false, rows: false, more: undefined }; }
     else { this.sel = { r0: r, r1: r, c0: c, c1: c }; this.anchor = { r, c }; }
     if (!extend) this.anchor = { r, c };
     this.scrollTo(extend ? this.sel.r1 : r, extend ? this.sel.c1 : c);
@@ -400,7 +431,7 @@ export class Grid {
   private reportSelection(): void {
     this.host.selection();
     const n = this.norm();
-    if (this.sel.cols) this.host.status(_t('{0} coluna(s) selecionada(s)', n.c1 - n.c0 + 1));
+    if (this.sel.cols) this.host.status(_t('{0} coluna(s) selecionada(s)', this.colIndices().length));
     else if (n.r0 !== n.r1 || n.c0 !== n.c1) this.host.status(_t('{0} × {1} células', n.r1 - n.r0 + 1, n.c1 - n.c0 + 1));
     else this.host.status('');
   }
@@ -446,14 +477,17 @@ export class Grid {
     if (e.target === this.editor || this.onScrollbar(e)) return;
     this.closeEditor(true);
     const h = this.hit(e);
+    // Ctrl (⌘ no Mac) soma colunas; no Mac, Ctrl+clique é o botão direito
+    const add = isMac ? e.metaKey : e.ctrlKey;
+    const context = e.button === 2 || (isMac && e.ctrlKey);
     // duplo clique tratado aqui: o redesenho do 1º clique troca os elementos e o navegador
     // deixaria de gerar o evento dblclick
-    if (e.button === 0 && e.detail === 2 && !e.shiftKey) {
+    if (e.button === 0 && e.detail === 2 && !e.shiftKey && !add && !context) {
       e.preventDefault();
       this.onDouble(h, e);
       return;
     }
-    if (e.button === 2) {
+    if (context) {
       // botão direito: mantém a seleção se o clique cair nela
       if (h.c !== undefined && h.r !== undefined && this.inSel(h.r, h.c)) return;
       if (h.c !== undefined && h.head && this.colSelected(h.c)) return;
@@ -467,6 +501,10 @@ export class Grid {
     e.preventDefault();
     this.focus();
     if (h.head && h.c !== undefined) {
+      if (add && e.button === 0) {
+        this.toggleColumnAt(h.c);
+        return;
+      }
       if (h.head !== 'name' && h.head !== 'spark') {
         // nome longo, unidade e fórmula: um clique já abre o editor
         if (e.button === 0) this.editHead(h.head as HeadField, h.c);
@@ -489,6 +527,23 @@ export class Grid {
       this.setAnchor(h.r, h.c, e.shiftKey);
       this.dragging = 'cells';
     }
+  }
+
+  /** Ctrl/⌘+clique no cabeçalho: soma a coluna à seleção, ou tira. */
+  private toggleColumnAt(c: number): void {
+    if (!this.sheet) return;
+    if (!this.sel.cols || this.sel.none) this.selectColumns(c);
+    else {
+      const next = toggleColumn(this.sel, c, this.sheet.columns.length);
+      if (!next) { this.deselect(); return; }
+      this.sel = { r0: 0, r1: 0, cols: true, ...next };
+      this.anchor = { r: 0, c: next.c0 };
+      this.headCell = null;
+      this.render();
+    }
+    // arrastar depois de somar estende a partir desta coluna
+    if (this.colSelected(c)) this.dragging = 'cols';
+    this.reportSelection();
   }
 
   private onMouseMove(e: MouseEvent): void {
@@ -703,8 +758,9 @@ export class Grid {
     if (!s || this.sel.none) return;
     const n = this.norm();
     const [r0, r1] = this.sel.cols ? [0, this.nrows - 1] : [n.r0, n.r1];
+    const picked = this.colIndices();
     this.host.beginChange();
-    for (let c = n.c0; c <= n.c1; c++) {
+    for (const c of picked) {
       const col = s.columns[c];
       for (let r = r0; r <= r1 && r < Math.max(col.values.length, col.text?.length ?? 0); r++) setCell(col, r, NaN, '');
       // célula apagada deixa de estar mascarada: o que for digitado nela entra nas análises
@@ -723,17 +779,20 @@ export class Grid {
     if (this.sel.none) return; // nada selecionado: nada a copiar
     const n = this.norm();
     const [r0, r1] = this.sel.cols ? [0, this.nrows - 1] : [n.r0, n.r1];
+    const picked = this.colIndices();
     const lines: string[] = [];
     for (let r = r0; r <= r1; r++) {
       const cells: string[] = [];
-      for (let c = n.c0; c <= n.c1; c++) {
+      for (const c of picked) {
         const col = this.sheet.columns[c];
         const v = cell(col, r);
         cells.push(Number.isNaN(v) ? (col.text?.[r] ?? '') : localNumber(String(v)));
       }
       lines.push(cells.join('\t'));
     }
-    e.clipboardData?.setData('text/plain', lines.join('\n') + '\n');
+    const text = lines.join('\n') + '\n';
+    e.clipboardData?.setData('text/plain', text);
+    rememberCopy(text, this.sel.cols ? picked.map((c) => this.sheet!.columns[c]) : null);
     if (cut) this.clearSelection();
   }
 
@@ -748,7 +807,9 @@ export class Grid {
   pasteText(text: string): void {
     const s = this.sheet;
     if (!s || this.sel.none) return;
-    const rows = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => l.split(l.includes('\t') ? '\t' : /;/.test(l) ? ';' : /\s+/));
+    // colunas inteiras copiadas aqui: separadas só por tabulação e sem linha de cabeçalho no texto
+    const heads = copiedHeads(text);
+    const rows = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => l.split(heads || l.includes('\t') ? '\t' : /;/.test(l) ? ';' : /\s+/));
     const flat = rows.flat().map((x) => x.trim()).filter(Boolean);
     const comma = flat.some((x) => /^[+-]?\d*,\d+([eE][+-]?\d+)?$/.test(x)) && !flat.some((x) => /^[+-]?\d*\.\d+([eE][+-]?\d+)?$/.test(x));
     const dec = comma ? ',' : '.';
@@ -756,9 +817,15 @@ export class Grid {
     const r0 = this.sel.cols ? 0 : n.r0;
     const c0 = n.c0;
     this.host.beginChange();
+    // coladas no topo, levam o nome longo e a unidade (os vazios não apagam os do destino)
+    if (r0 === 0) heads?.forEach((h, k) => {
+      const col = this.ensureColumn(c0 + k);
+      if (h.longName) col.longName = h.longName;
+      if (h.units) col.units = h.units;
+    });
     // primeira linha com texto colada no topo das colunas: vira o nome longo
     let start = 0;
-    if (r0 === 0 && rows.length > 1 && rows[0].every((x) => x.trim() === '' || Number.isNaN(parseNumber(x, dec))) && rows[1].some((x) => !Number.isNaN(parseNumber(x, dec)))) {
+    if (!heads && r0 === 0 && rows.length > 1 && rows[0].every((x) => x.trim() === '' || Number.isNaN(parseNumber(x, dec))) && rows[1].some((x) => !Number.isNaN(parseNumber(x, dec)))) {
       rows[0].forEach((name, k) => { this.ensureColumn(c0 + k).longName = name.trim(); });
       start = 1;
     }
