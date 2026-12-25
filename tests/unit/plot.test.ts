@@ -517,6 +517,19 @@ describe('faixas sombreadas', () => {
     expect(bandEdges(g.layers[0], { ...newBand('x', 'a', '#000'), kind: 'between' }, withErr)).toBeNull(); // sem a segunda curva
   });
 
+  test('linha de base encostada na moldura ganha folga em Y; X e barras não', () => {
+    const g = newGraph('l');
+    const l = g.layers[0];
+    l.series = [defaultSeries('a', 'Im', 'line', 0)];
+    const dip: Resolver = () => ({ x: [-600, 0, 600], y: [-2e-7, -0.18, -2e-7] });
+    const [lo, hi] = axisRange(l, dip, 'y');
+    expect(lo).toBeCloseTo(-0.2, 12);  // já sobrava espaço embaixo
+    expect(hi).toBeCloseTo(0.025, 12); // meio passo acima do zero
+    expect(axisRange(l, () => ({ x: [0, 50, 100], y: [1, 3, 1] }), 'x')).toEqual([0, 100]);
+    l.series[0].kind = 'bar';
+    expect(axisRange(l, () => ({ x: [1, 2, 3], y: [2, 7, 4] }), 'y')[0]).toBe(0);
+  });
+
   test('faixa de erro entra na faixa automática de Y (e some dela se oculta)', () => {
     const g = bandGraph();
     g.layers[0].series[0].errorBars = false;

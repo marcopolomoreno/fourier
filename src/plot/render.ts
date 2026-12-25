@@ -361,7 +361,23 @@ export type AxisWhich = 'x' | 'y' | 'x2' | 'y2';
 export const axisOf = (layer: Layer, which: AxisWhich): Axis | null | undefined =>
   which === 'x' ? layer.xAxis : which === 'y' ? layer.yAxis : which === 'x2' ? layer.x2 : layer.y2;
 
-/** Faixa do eixo: a fixada pelo usuário ou a automática (com folga para símbolos). */
+/**
+ * Folga na faixa automática: meio passo no lado em que os dados encostam na moldura. Nos eixos Y
+ * vale para qualquer curva (a linha de base de um espectro sumiria sob o quadro); nos X, só para
+ * símbolos e pontas de trajetória (uma linha pode ir de borda a borda). Barras ficam apoiadas no zero.
+ */
+function breathe(range: [number, number], [lo, hi]: [number, number], series: Series[], dim: 'x' | 'y'): void {
+  const shown = series.filter((s) => s.visible);
+  const symbols = shown.some((s) => s.kind === 'scatter' || s.kind === 'linesymbol' || s.trajectory?.ends);
+  if (!(hi > lo) || (dim === 'x' && !symbols)) return;
+  const bars = dim === 'y' && shown.some((s) => s.kind === 'bar');
+  const half = niceStep(range[1] - range[0], 5) / 2;
+  const tol = (range[1] - range[0]) * (dim === 'y' ? 0.02 : 0.01);
+  if (lo - range[0] < tol && !(bars && lo === 0)) range[0] -= half;
+  if (range[1] - hi < tol && !(bars && hi === 0)) range[1] += half;
+}
+
+/** Faixa do eixo: a fixada pelo usuário ou a automática (com folga onde os dados encostam). */
 export function axisRange(layer: Layer, resolve: Resolver, which: AxisWhich): [number, number] {
   const ax = axisOf(layer, which) ?? layer.xAxis;
   const dim = which[0] as 'x' | 'y';
@@ -396,14 +412,7 @@ export function axisRange(layer: Layer, resolve: Resolver, which: AxisWhich): [n
       // resíduos: faixa simétrica em torno do zero
       if (layer.role === 'residuals' && dim === 'y' && !log) { const a = Math.max(Math.abs(lo), Math.abs(hi)) || 1; lo = -a; hi = a; }
       range = autoRange(lo, hi, log);
-      // símbolos encostados na moldura: meio passo de folga só no lado em que encostam
-      const symbols = mine.some((s) => s.visible && (s.kind === 'scatter' || s.kind === 'linesymbol' || s.trajectory?.ends));
-      if (symbols && !log && hi > lo) {
-        const half = niceStep(range[1] - range[0], 5) / 2;
-        const tol = (range[1] - range[0]) * 0.01;
-        if (lo - range[0] < tol) range[0] -= half;
-        if (range[1] - hi < tol) range[1] += half;
-      }
+      if (!log) breathe(range, [lo, hi], mine, dim);
     }
     if (ax.min !== null && (!log || ax.min > 0)) range[0] = ax.min;
     if (ax.max !== null && (!log || ax.max > 0)) range[1] = ax.max;
