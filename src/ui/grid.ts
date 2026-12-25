@@ -434,8 +434,16 @@ export class Grid {
     return { r, c };
   }
 
+  /** Barras de rolagem: o clique é da própria planilha, mas fora da área das células. */
+  private onScrollbar(e: MouseEvent): boolean {
+    if (e.target !== this.scroller) return false;
+    const rect = this.scroller.getBoundingClientRect();
+    return e.clientX - rect.left >= this.scroller.clientWidth || e.clientY - rect.top >= this.scroller.clientHeight;
+  }
+
   private onMouseDown(e: MouseEvent): void {
-    if (e.target === this.editor) return;
+    // rolar não mexe na seleção (para juntar colunas distantes)
+    if (e.target === this.editor || this.onScrollbar(e)) return;
     this.closeEditor(true);
     const h = this.hit(e);
     // duplo clique tratado aqui: o redesenho do 1º clique troca os elementos e o navegador
