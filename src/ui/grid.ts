@@ -760,9 +760,11 @@ export class Grid {
         const t = x.trim();
         const v = t === '' ? NaN : parseNumber(t, dec);
         setCell(col, r0 + i - start, v, Number.isNaN(v) ? t : '');
+        // o que foi colado vale mais que a fórmula; as outras colunas continuam calculadas
+        delete col.formula;
       });
     }
-    for (const col of s.columns) { trim(col); delete col.formula; }
+    for (const col of s.columns) trim(col);
     this.sel = { r0, c0, r1: r0 + rows.length - 1 - start, c1: c0 + Math.max(...rows.map((r) => r.length)) - 1 };
     this.host.changed();
     this.host.status(_t('{0} linha(s) colada(s)', rows.length - start));
